@@ -80,6 +80,16 @@ pub fn replay_suite(suite: &str, expected_count: usize, call: Call) -> (usize, u
                         &actual,
                     );
                 }
+                if let Some(op) = vector.get("op") {
+                    let op = op.as_str().expect("trace op must be a string");
+                    let args = vector.get("args").expect("trace op must contain args");
+                    let actual = call(op, args)
+                        .unwrap_or_else(|error| panic!("[{suite} {id} final] {op}: {error}"));
+                    let expected = vector
+                        .get("expect")
+                        .expect("trace op must contain a final expect");
+                    assert_values_equal(&format!("[{suite} {id} final] {op}"), expected, &actual);
+                }
             }
             other => panic!("[{suite} {id}] unsupported vector level: {other:?}"),
         }
