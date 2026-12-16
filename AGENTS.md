@@ -23,13 +23,15 @@ rustup run 1.91.0 cargo clippy --offline --all-targets --all-features -- -D warn
 rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取后的常规验证；首次
 构建仍需要可用的 crates.io registry。
 
-当前基线：**46/675**，即 `CoordWarp` **46/46**（43 op + 3 trace），另有 7 项
-Rust 单元测试。未完成 675/675 前，不得宣称完整 NeumeCore 等价。
+当前基线：**189/675**，即 `CoordWarp` **46/46**（43 op + 3 trace）、`Temporal`
+**95/95**（83 op + 12 trace）与 `WarpProvider` **48/48**（14 op + 34 trace），
+另有 13 项 Rust 单元测试。未完成 675/675 前，不得宣称完整 NeumeCore 等价。
 
 ## 2. 目录与依赖边界
 
 ```text
-src/temporal/       精确 Coord、Warp；后续时间映射与运输也在这里向下扩展
+src/temporal/       精确 Coord、Warp、Op、Space、Anchor 与 Transport
+src/editing/        非 ripple WarpProvider 与精确 tick/frame tempo 复合
 src/score.rs        乐谱与轨道的未来边界，不拥有精确坐标
 src/history.rs      原子命令、分支历史与 undo/redo 的未来边界
 src/edit.rs         编辑手势到原子历史提交的未来边界
@@ -37,8 +39,10 @@ src/intervention.rs patch 持久载体的未来边界
 src/pin.rs          pin 身份、裁决与 repatch 的未来边界
 src/phonology.rs    melisma、stable ref 与显式 probe 数据的未来边界
 
-tests/common/       纯 JSON 解码/编码与通用回放器
-tests/coord_warp.rs CoordWarp dispatcher 与套件验收
+tests/common/         纯 JSON 解码/编码与通用回放器
+tests/coord_warp.rs   CoordWarp dispatcher 与套件验收
+tests/temporal.rs     Temporal dispatcher、fixture 与套件验收
+tests/warp_provider.rs WarpProvider dispatcher、fixture 与套件验收
 
 conformance/vectors/neumecore.json  签入的完整 675 条参考向量
 ```
@@ -91,14 +95,13 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 
 ## 5. 当前下一步
 
-M2：`Temporal` 95 条，然后 `WarpProvider` 48 条，累计目标 189/675。
+M3：`History` 47 条、`Workspace` 52 条、`Resolve` 22 条，累计目标 310/675。
 先读 NeumeCore：
 
-- `NeumeCore/Temporal/Op.lean`、`Space.lean`、`Anchor.lean`、`Transport.lean`；
-- `NeumeCore/Editing/WarpProvider.lean`；
-- 对应 `*Checks.lean` 与 `docs/HOST_CONTRACTS.md` 的 HC-01。
+- `NeumeCore/Editing/History.lean`、`Workspace.lean`、`Resolve.lean`；
+- 对应 `*Checks.lean` 与 `docs/HOST_CONTRACTS.md` 的 HC-02、HC-04。
 
-保持 M1 全绿。不要同时展开 History、UI、远程渲染或插件。
+保持 M1、M2 全绿。不要同时展开 SVS、UI、远程渲染或插件。
 
 ## 6. 提交前自检
 

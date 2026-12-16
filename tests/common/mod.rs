@@ -1,10 +1,14 @@
+#![allow(dead_code)] // 各 integration test 只使用共享编解码器的子集。
+
 use num_bigint::BigInt;
 use num_traits::One;
 use parhelion::temporal::{
     coord::{self, Coord},
+    op::Op,
+    space::{Entry, Space, Version},
     warp::{AssemblyError, Coverage, Interval, IntervalError, Piece, Warp},
 };
-use serde_json::{Map, Number, Value};
+use serde_json::{Map, Number, Value, json};
 use std::str::FromStr;
 
 pub type Call = fn(&str, &Value) -> Result<Value, String>;
@@ -118,6 +122,196 @@ fn normalized(value: &Value) -> Value {
         }
         _ => value.clone(),
     }
+}
+
+pub type TestSpace = Space<String>;
+
+pub fn arguments<const N: usize>(value: &Value) -> Result<[&Value; N], String> {
+    let items = array(value)?;
+    if items.len() != N {
+        return Err(format!(
+            "expected {N} arguments, got {} in {value}",
+            items.len()
+        ));
+    }
+    let mut items = items.iter();
+    Ok(std::array::from_fn(|_| {
+        items.next().expect("argument length was checked")
+    }))
+}
+
+pub fn object(value: &Value) -> Result<&Map<String, Value>, String> {
+    value
+        .as_object()
+        .ok_or_else(|| format!("expected object, got {value}"))
+}
+
+pub fn required<'a>(fields: &'a Map<String, Value>, name: &str) -> Result<&'a Value, String> {
+    fields
+        .get(name)
+        .ok_or_else(|| format!("object is missing `{name}`"))
+}
+
+pub fn string(value: &Value) -> Result<String, String> {
+    value
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("expected string, got {value}"))
+}
+
+pub fn version(value: &Value) -> Result<Version, String> {
+    value
+        .as_u64()
+        .ok_or_else(|| format!("expected nonnegative version, got {value}"))
+}
+
+pub fn tagged(value: &Value) -> Result<(&str, &[Value]), String> {
+    let fields = object(value)?;
+    let name = fields
+        .get("$tag")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("expected tagged value, got {value}"))?;
+    let args = match fields.get("$args") {
+        Some(value) => array(value)?,
+        None => &[],
+    };
+    Ok((name, args))
+}
+
+pub fn tagged_arguments<'a, const N: usize>(
+    value: &'a Value,
+    expected_tag: &str,
+) -> Result<[&'a Value; N], String> {
+    let (name, args) = tagged(value)?;
+    if name != expected_tag {
+        return Err(format!("expected tag `{expected_tag}`, got `{name}`"));
+    }
+    if args.len() != N {
+        return Err(format!(
+            "tag `{name}` expects {N} arguments, got {}",
+            args.len()
+        ));
+    }
+    let mut args = args.iter();
+    Ok(std::array::from_fn(|_| {
+        args.next().expect("argument length was checked")
+    }))
+}
+
+pub fn id_list(value: &Value) -> Result<Vec<String>, String> {
+    array(value)?.iter().map(string).collect()
+}
+
+pub fn optional_id(value: &Value) -> Result<Option<String>, String> {
+    if value.is_null() {
+        Ok(None)
+    } else {
+        string(value).map(Some)
+    }
+}
+
+pub fn op_value(value: &Value) -> Result<Op<String>, String> {
+    let (name, _) = tagged(value)?;
+    match name {
+        "NeumeCore.Op.insert" => {
+            let [id, after_id] = tagged_arguments(value, name)?;
+            Ok(Op::Insert {
+                id: string(id)?,
+                after_id: optional_id(after_id)?,
+            })
+        }
+        "NeumeCore.Op.delete" => {
+            let [id] = tagged_arguments(value, name)?;
+            Ok(Op::Delete { id: string(id)? })
+        }
+        "NeumeCore.Op.split" => {
+            let [id, children] = tagged_arguments(value, name)?;
+            Ok(Op::Split {
+                id: string(id)?,
+                children: id_list(children)?,
+            })
+        }
+        "NeumeCore.Op.merge" => {
+            let [ids, into] = tagged_arguments(value, name)?;
+            Ok(Op::Merge {
+                ids: id_list(ids)?,
+                into: string(into)?,
+            })
+        }
+        "NeumeCore.Op.move" => {
+            let [id, after_id] = tagged_arguments(value, name)?;
+            Ok(Op::Move {
+                id: string(id)?,
+                after_id: optional_id(after_id)?,
+            })
+        }
+        "NeumeCore.Op.retime" => {
+            let [id, old_span, new_span] = tagged_arguments(value, name)?;
+            Ok(Op::Retime {
+                id: string(id)?,
+                old_span: Box::new(interval(old_span)?),
+                new_span: Box::new(interval(new_span)?),
+            })
+        }
+        _ => Err(format!("unknown Op constructor: `{name}`")),
+    }
+}
+
+pub fn op_json(op: &Op<String>) -> Value {
+    match op {
+        Op::Insert { id, after_id } => tag("NeumeCore.Op.insert", vec![json!(id), json!(after_id)]),
+        Op::Delete { id } => tag("NeumeCore.Op.delete", vec![json!(id)]),
+        Op::Split { id, children } => tag("NeumeCore.Op.split", vec![json!(id), json!(children)]),
+        Op::Merge { ids, into } => tag("NeumeCore.Op.merge", vec![json!(ids), json!(into)]),
+        Op::Move { id, after_id } => tag("NeumeCore.Op.move", vec![json!(id), json!(after_id)]),
+        Op::Retime {
+            id,
+            old_span,
+            new_span,
+        } => tag(
+            "NeumeCore.Op.retime",
+            vec![json!(id), interval_json(old_span), interval_json(new_span)],
+        ),
+    }
+}
+
+pub fn entry_value(value: &Value) -> Result<Entry<String>, String> {
+    let [version, ops] = arguments(value)?;
+    Ok((
+        self::version(version)?,
+        array(ops)?
+            .iter()
+            .map(op_value)
+            .collect::<Result<Vec<_>, _>>()?,
+    ))
+}
+
+pub fn entry_json(entry: &Entry<String>) -> Value {
+    json!([entry.0, entry.1.iter().map(op_json).collect::<Vec<_>>()])
+}
+
+pub fn space(value: &Value) -> Result<TestSpace, String> {
+    let fields = object(value)?;
+    Ok(TestSpace {
+        ids: id_list(required(fields, "ids")?)?,
+        version: version(required(fields, "version")?)?,
+        log: array(required(fields, "log")?)?
+            .iter()
+            .map(entry_value)
+            .collect::<Result<Vec<_>, _>>()?,
+        base_version: version(required(fields, "baseVersion")?)?,
+        seen: id_list(required(fields, "seen")?)?,
+    })
+}
+
+pub fn space_json(space: &TestSpace) -> Value {
+    json!({
+        "ids": space.ids,
+        "version": space.version,
+        "log": space.log.iter().map(entry_json).collect::<Vec<_>>(),
+        "baseVersion": space.base_version,
+        "seen": space.seen,
+    })
 }
 
 pub fn big_int(value: &Value) -> Result<BigInt, String> {
@@ -298,7 +492,7 @@ fn intervals_json(intervals: &[Interval]) -> Value {
     Value::Array(intervals.iter().map(interval_json).collect())
 }
 
-fn array(value: &Value) -> Result<&[Value], String> {
+pub fn array(value: &Value) -> Result<&[Value], String> {
     value
         .as_array()
         .map(Vec::as_slice)

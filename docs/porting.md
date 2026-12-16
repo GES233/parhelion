@@ -16,7 +16,7 @@ NeumeCore；Equinox 不参与行为裁决。移植定义，不翻译 `*Laws.lean
 | 阶段 | 验收范围 | 累计目标 | 状态 |
 | --- | --- | ---: | --- |
 | M1 | CoordWarp | 46 | **46/46 通过** |
-| M2 | Temporal、WarpProvider | 189 | 未开始 |
+| M2 | Temporal、WarpProvider | 189 | **189/189 通过** |
 | M3 | History、Workspace、Resolve | 310 | 未开始 |
 | M4 | Syllable、PhonologyRef、Windowing | 353 | 未开始 |
 | M5 | Pin、PinBinding、PinLifecycle、PinTransfer、Output | 528 | 未开始 |
@@ -58,6 +58,8 @@ rustup run 1.91.0 cargo clippy --offline --all-targets --all-features -- -D warn
 
 ```powershell
 rustup run 1.91.0 cargo test --offline --test coord_warp -- --nocapture
+rustup run 1.91.0 cargo test --offline --test temporal -- --nocapture
+rustup run 1.91.0 cargo test --offline --test warp_provider -- --nocapture
 ```
 
 `cargo` 为 rustup proxy 时可省略 `rustup run 1.91.0`。离线参数只用于依赖已

@@ -6,6 +6,7 @@
 //! 具体合成运行时、音频处理或 UI。
 
 pub mod edit;
+pub mod editing;
 pub mod history;
 pub mod intervention;
 pub mod phonology;
