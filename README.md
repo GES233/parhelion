@@ -25,13 +25,14 @@ Equinox 仅作为产品背景，不参与行为裁决或向量生成。
 
 已实现精确 Coord、Warp、Space、Anchor、Transport、WarpProvider、泛型 History、
 OperationArchive、Track、Workspace、Command、CheckEngine、Resolve、Syllable、
-PhonologyRef、Windowing 和 JSON 回放器，当前通过 **353/675**：`CoordWarp` **46/46**
-（43 条 op、3 条 trace）、`Temporal` **95/95**（83 条 op、12 条 trace）、
+PhonologyRef、Windowing、Pin、PinBinding 和 JSON 回放器，当前通过 **388/675**：
+`CoordWarp` **46/46**（43 条 op、3 条 trace）、`Temporal` **95/95**（83 条 op、12 条 trace）、
 `WarpProvider` **48/48**（14 条 op、34 条 trace）、`History` **47/47**
 （14 条 op、33 条 trace）、`Workspace` **52/52**（18 条 op、34 条 trace）、
 `Resolve` **22/22**（6 条 op、16 条 trace）、`Syllable` **10/10**（10 条 op）、
 `PhonologyRef` **13/13**（9 条 op、4 条 trace）、`Windowing` **20/20**
-（14 条 op、6 条 trace），另有 39 项 Rust 单元测试。其余未实现模块仍只保留边界；
+（14 条 op、6 条 trace）、`Pin` **18/18**（8 条 op、10 条 trace）、
+`PinBinding` **17/17**（17 条 trace），另有 48 项 Rust 单元测试。其余未实现模块仍只保留边界；
 首个跨层产品验收场景是：
 
 ```text

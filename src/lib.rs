@@ -11,6 +11,7 @@ pub mod history;
 pub mod intervention;
 pub mod phonology;
 pub mod pin;
+pub mod pin_binding;
 pub mod score;
 pub mod temporal;
 pub mod windowing;
