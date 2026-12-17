@@ -23,11 +23,13 @@ rustup run 1.91.0 cargo clippy --offline --all-targets --all-features -- -D warn
 rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取后的常规验证；首次
 构建仍需要可用的 crates.io registry。
 
-当前基线：**310/675**，即 `CoordWarp` **46/46**（43 op + 3 trace）、`Temporal`
+当前基线：**353/675**，即 `CoordWarp` **46/46**（43 op + 3 trace）、`Temporal`
 **95/95**（83 op + 12 trace）、`WarpProvider` **48/48**（14 op + 34 trace）、
-`History` **47/47**（14 op + 33 trace）、`Workspace` **52/52**（18 op + 34 trace）
-与 `Resolve` **22/22**（6 op + 16 trace），另有 31 项 Rust 单元测试。未完成
-675/675 前，不得宣称完整 NeumeCore 等价。
+`History` **47/47**（14 op + 33 trace）、`Workspace` **52/52**（18 op + 34 trace）、
+`Resolve` **22/22**（6 op + 16 trace）、`Syllable` **10/10**（10 op）、
+`PhonologyRef` **13/13**（9 op + 4 trace）与 `Windowing` **20/20**
+（14 op + 6 trace），另有 39 项 Rust 单元测试。未完成 675/675 前，不得宣称完整
+NeumeCore 等价。
 
 ## 2. 目录与依赖边界
 
@@ -39,7 +41,8 @@ src/history.rs      泛型分支历史、checkpoint、squash、undo/redo 与恢�
 src/edit.rs         编辑手势到原子历史提交的未来边界
 src/intervention.rs patch 持久载体的未来边界
 src/pin.rs          pin 身份、裁决与 repatch 的未来边界
-src/phonology.rs    melisma、stable ref 与显式 probe 数据的未来边界
+src/phonology/     melisma 派生、stable segment ref 与显式 probe 输入
+src/windowing.rs    RestSplit3Beats 分窗与显式 render/cache 回调
 
 tests/common/         纯 JSON 解码/编码与通用回放器
 tests/coord_warp.rs   CoordWarp dispatcher 与套件验收
@@ -48,6 +51,9 @@ tests/warp_provider.rs WarpProvider dispatcher、fixture 与套件验收
 tests/history.rs      History dispatcher、fixture 与套件验收
 tests/workspace.rs    Workspace dispatcher、fixture 与套件验收
 tests/resolve.rs      Resolve dispatcher、fixture 与套件验收
+tests/syllable.rs     Syllable dispatcher 与套件验收
+tests/phonology_ref.rs PhonologyRef dispatcher、fixture 与套件验收
+tests/windowing.rs    Windowing dispatcher、fixture 与套件验收
 
 conformance/vectors/neumecore.json  签入的完整 675 条参考向量
 ```
@@ -100,11 +106,10 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 
 ## 5. 当前下一步
 
-M3 已完成：`History` 47 条、`Workspace` 52 条与 `Resolve` 22 条全部通过，
-当前为 310/675。下一层 M4 共 43 条，按 `Syllable`、`PhonologyRef`、`Windowing`
-推进；每关先读 NeumeCore 对应定义、`*Checks.lean` 与涉及的宿主契约。
+M4 已完成：`Syllable` 10 条、`PhonologyRef` 13 条与 `Windowing` 20 条全部通过，
+当前为 353/675。下一关是 M5 的 `Pin`，先阅读对应定义、检查与宿主契约。
 
-保持 M1、M2 与 M3 全绿。不要同时展开 M5、SVS、UI、远程渲染或插件。
+保持 M1、M2、M3 与 M4 全绿。不要同时展开 M6、UI、远程渲染或插件。
 
 ## 6. 提交前自检
 

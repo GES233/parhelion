@@ -1,5 +1,7 @@
 #![allow(dead_code)] // 各 integration test 只使用共享编解码器的子集。
 
+pub mod phonology;
+
 use num_bigint::BigInt;
 use num_traits::One;
 use parhelion::temporal::{
@@ -38,6 +40,13 @@ pub fn load_suite(suite: &str) -> Vec<Value> {
 }
 
 pub fn replay_suite(suite: &str, expected_count: usize, call: Call) -> (usize, usize) {
+    replay_suite_with_id(suite, expected_count, |_, op, args| call(op, args))
+}
+
+pub fn replay_suite_with_id<F>(suite: &str, expected_count: usize, call: F) -> (usize, usize)
+where
+    F: Fn(&str, &str, &Value) -> Result<Value, String>,
+{
     let vectors = load_suite(suite);
     assert_eq!(
         vectors.len(),
@@ -54,8 +63,8 @@ pub fn replay_suite(suite: &str, expected_count: usize, call: Call) -> (usize, u
                 op_count += 1;
                 let op = required_string(&vector, "op");
                 let args = vector.get("args").expect("op vector must contain args");
-                let actual =
-                    call(op, args).unwrap_or_else(|error| panic!("[{suite} {id}] {op}: {error}"));
+                let actual = call(id, op, args)
+                    .unwrap_or_else(|error| panic!("[{suite} {id}] {op}: {error}"));
                 let expected = vector.get("expect").expect("op vector must contain expect");
                 assert_values_equal(&format!("[{suite} {id}] {op}"), expected, &actual);
             }
@@ -68,7 +77,7 @@ pub fn replay_suite(suite: &str, expected_count: usize, call: Call) -> (usize, u
                 for (index, step) in steps.iter().enumerate() {
                     let op = required_string(step, "op");
                     let args = step.get("args").expect("trace step must contain args");
-                    let actual = call(op, args).unwrap_or_else(|error| {
+                    let actual = call(id, op, args).unwrap_or_else(|error| {
                         panic!("[{suite} {id} step {index}] {op}: {error}")
                     });
                     let expected = step
@@ -83,7 +92,7 @@ pub fn replay_suite(suite: &str, expected_count: usize, call: Call) -> (usize, u
                 if let Some(op) = vector.get("op") {
                     let op = op.as_str().expect("trace op must be a string");
                     let args = vector.get("args").expect("trace op must contain args");
-                    let actual = call(op, args)
+                    let actual = call(id, op, args)
                         .unwrap_or_else(|error| panic!("[{suite} {id} final] {op}: {error}"));
                     let expected = vector
                         .get("expect")

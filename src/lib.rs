@@ -13,3 +13,4 @@ pub mod phonology;
 pub mod pin;
 pub mod score;
 pub mod temporal;
+pub mod windowing;
