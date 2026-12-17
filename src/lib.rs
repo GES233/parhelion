@@ -10,6 +10,7 @@ pub mod editing;
 pub mod generic;
 pub mod gestures;
 pub mod history;
+pub mod instances;
 pub mod intervention;
 pub mod output;
 pub mod phonology;

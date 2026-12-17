@@ -23,7 +23,7 @@ rustup run 1.91.0 cargo clippy --offline --all-targets --all-features -- -D warn
 rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取后的常规验证；首次
 构建仍需要可用的 crates.io registry。
 
-当前基线：**565/675**，即 `CoordWarp` **46/46**（43 op + 3 trace）、`Temporal`
+当前基线：**675/675**，即 `CoordWarp` **46/46**（43 op + 3 trace）、`Temporal`
 **95/95**（83 op + 12 trace）、`WarpProvider` **48/48**（14 op + 34 trace）、
 `History` **47/47**（14 op + 33 trace）、`Workspace` **52/52**（18 op + 34 trace）、
 `Resolve` **22/22**（6 op + 16 trace）、`Syllable` **10/10**（10 op）、
@@ -31,15 +31,20 @@ rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取�
 （14 op + 6 trace）、`Pin` **18/18**（8 op + 10 trace）、`PinBinding` **17/17**
 （17 trace）、`PinLifecycle` **33/33**（2 op + 31 trace）、`PinTransfer` **71/71**
 （71 trace）、`Output` **36/36**（36 trace）、`RuntimeSpec` **22/22**
-（15 op + 7 trace）与 `Gestures` **15/15**（15 trace），另有 91 项 Rust 单元测试。
-未完成 675/675 前，不得宣称完整 NeumeCore 等价。
+（15 op + 7 trace）、`Gestures` **15/15**（15 trace）、`Generic` **61/61**
+（61 trace）、`Anchor` **25/25**（25 trace）与 `GridAnchor` **24/24**
+（24 trace），另有 122 项 Rust 单元测试。NeumeCore 675 条向量已全部通过；
+跨层产品场景仍由纵向验收单独检查，不能用向量总数替代。
 
 ## 2. 目录与依赖边界
 
 ```text
 src/temporal/       精确 Coord、Warp、Op、Space、Anchor 与 Transport
 src/editing/        WarpProvider、OperationArchive、Track、Workspace、Command、Resolve 与 Annotation
-src/generic/        不依赖 SVS 的 DependencyGraph
+src/generic/        不依赖 SVS 的公共协议：Anchor、Artifact、Cascade、
+                    CheckPipeline、ComputationView、ContentCache、DependencyGraph、
+                    Intervention、Protocol、Repatch 与 StageGraph
+src/instances/      公共实例：BodyModel、ComputationExamples、GridAnchor 与 ScoreAdapter
 src/score.rs        乐谱与轨道的未来边界，不拥有精确坐标
 src/history.rs      泛型分支历史、checkpoint、squash、undo/redo 与恢复
 src/edit.rs         编辑手势到原子历史提交的未来边界
@@ -71,6 +76,9 @@ tests/pin_transfer.rs PinTransfer dispatcher、fixture 与最终断言验收
 tests/output.rs       Output dispatcher、fixture 与最终断言验收
 tests/runtime_spec.rs RuntimeSpec dispatcher 与套件验收
 tests/gestures.rs     Gestures dispatcher 与套件验收
+tests/generic.rs      Generic dispatcher、fixture 与套件验收
+tests/anchor.rs       Anchor dispatcher 与套件验收
+tests/grid_anchor.rs  GridAnchor dispatcher、fixture 历史与套件验收
 
 conformance/vectors/neumecore.json  签入的完整 675 条参考向量
 ```
@@ -123,11 +131,11 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 
 ## 5. 当前下一步
 
-M6 已完整通过：`RuntimeSpec` 22 条与 `Gestures` 15 条，当前为 565/675。
-下一关是 M7 的 `Generic`、`Anchor` 与 `GridAnchor`，先阅读对应定义、检查与
-宿主契约。
+M7 已完整通过：`Generic` 61 条、`Anchor` 25 条与 `GridAnchor` 24 条，当前为
+675/675。下一步按 `docs/porting.md` 完成跨层纵向验收，并为应用层实现满足
+`docs/HOST_CONTRACTS.md` 的生产宿主适配。
 
-保持 M1 至 M6 全绿。不要越过尚未完成的 M7 提前展开 UI、远程渲染或插件。
+保持 M1 至 M7 全绿。内核范围外不包含 UI、远程渲染或插件。
 
 ## 6. 提交前自检
 
