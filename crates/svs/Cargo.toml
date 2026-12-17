@@ -1,0 +1,17 @@
+[package]
+name = "parhelion-svs"
+description = "Parhelion 的 SVS 领域层：Pin、Output、Gestures、Windowing 与 Instances"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+num-bigint.workspace = true
+num-traits.workspace = true
+parhelion-editing.workspace = true
+parhelion-generic.workspace = true
+parhelion-history.workspace = true
+parhelion-temporal.workspace = true
+
+[lints]
+workspace = true

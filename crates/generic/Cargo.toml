@@ -1,0 +1,9 @@
+[package]
+name = "parhelion-generic"
+description = "Parhelion 的通道无关协议：Anchor、Pipeline、DependencyGraph 与 PinBinding"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

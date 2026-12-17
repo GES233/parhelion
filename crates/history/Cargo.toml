@@ -1,0 +1,9 @@
+[package]
+name = "parhelion-history"
+description = "Parhelion 的泛型分支历史、checkpoint 与精确重放"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

@@ -177,6 +177,36 @@ impl<Payload> EditPatch<Payload> {
     }
 }
 
+impl<Payload> EditPatch<Payload> {
+    /// Patch 的持久 ID；尚未挂载时为零长度字符串。
+    pub fn pid(&self) -> String {
+        self.id.clone().unwrap_or_default()
+    }
+
+    /// 取锚点指向的稳定元素 ID；Metric 锚没有单一元素身份。
+    pub fn note_id(&self) -> String {
+        match &self.anchor {
+            Anchor::Ordinal(ordinal) => ordinal.refs.first().cloned().unwrap_or_default(),
+            Anchor::Relative(relative) => relative.reference.clone(),
+            Anchor::Metric(_) => String::new(),
+        }
+    }
+
+    /// 锚点是否已对齐到给定版本且所有引用仍然存活。
+    pub fn aligned_in(&self, space: &Space<String>) -> bool {
+        match &self.anchor {
+            Anchor::Ordinal(ordinal) => {
+                ordinal.at_version == space.version
+                    && ordinal.refs.iter().all(|id| space.ids.contains(id))
+            }
+            Anchor::Relative(relative) => {
+                relative.at_version == space.version && space.ids.contains(&relative.reference)
+            }
+            Anchor::Metric(metric) => metric.at_version == space.version,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeadReason {
     TransportResult(Box<TransportResult<ElemId, CoordDomain>>),

@@ -11,6 +11,22 @@ NeumeCore；Equinox 不参与行为裁决。移植定义，不翻译 `*Laws.lean
 - 通过数只计算实际消费的向量。未完整达到 675/675 前，不宣称完整 NeumeCore 等价。
 - 向量覆盖采样场景，目标语言仍需为定理表达的一般性质补充自己的测试。
 
+## Crate 布局
+
+workspace 把纯内核切成五个 crate：
+
+| crate | 职责 | 内核内依赖 |
+| --- | --- | --- |
+| `parhelion-temporal` | Coord、Warp、Space、Anchor、Transport | 无 |
+| `parhelion-history` | 泛型分支 History、checkpoint 与重放 | 无 |
+| `parhelion-generic` | Generic 协议与 Generic pin binding | 无 |
+| `parhelion-editing` | WarpProvider、Track、Workspace、Command、Resolve | Temporal、History |
+| `parhelion-svs` | Pin、Output、Gestures、Windowing、RuntimeSpec、Instances | Temporal、History、Generic、Editing |
+
+根 `parhelion` crate 只作门面，按原有模块路径重导出以上分层，integration tests
+和调用方无需切换 import。生产宿主适配另建独立 crate，不向这些纯内核 crate
+引入 IO、运行时或模型依赖。
+
 ## 分层关卡
 
 | 阶段 | 验收范围 | 累计目标 | 状态 |
@@ -24,8 +40,8 @@ NeumeCore；Equinox 不参与行为裁决。移植定义，不翻译 `*Laws.lean
 | M7 | Generic、Anchor、GridAnchor | 675 | **675/675 通过**（Generic 61/61、Anchor 25/25、GridAnchor 24/24） |
 
 每层先扩展 conformance dispatcher 和 JSON 形状支持，再实现定义文件要求的纯数据
-与纯函数。模块可以按 Rust 习惯组织，但依赖方向保持 Temporal → Editing → SVS；
-公共 Generic 不反向依赖 SVS 或 Instances。
+与纯函数。依赖方向由 workspace 的 crate 依赖固定为 Temporal → Editing → SVS；
+公共 Generic 不依赖其它内核 crate。
 
 ## 宿主回调与 fixture
 
@@ -67,9 +83,9 @@ UI、远程渲染、插件和具体工程文件格式不属于当前移植关卡
 ## 常规验证
 
 ```powershell
-rustup run 1.91.0 cargo fmt --check
-rustup run 1.91.0 cargo test --offline
-rustup run 1.91.0 cargo clippy --offline --all-targets --all-features -- -D warnings
+rustup run 1.91.0 cargo fmt --all --check
+rustup run 1.91.0 cargo test --workspace --offline
+rustup run 1.91.0 cargo clippy --workspace --all-targets --all-features --offline -- -D warnings
 ```
 
 单独检查当前套件：

@@ -64,9 +64,53 @@ name = "parhelion"
 version = "0.1.0"
 dependencies = [
  "num-bigint",
+ "num-traits",
+ "parhelion-editing",
+ "parhelion-generic",
+ "parhelion-history",
+ "parhelion-svs",
+ "parhelion-temporal",
+ "serde_json",
+]
+
+[[package]]
+name = "parhelion-editing"
+version = "0.1.0"
+dependencies = [
+ "num-bigint",
  "num-rational",
  "num-traits",
- "serde_json",
+ "parhelion-history",
+ "parhelion-temporal",
+]
+
+[[package]]
+name = "parhelion-generic"
+version = "0.1.0"
+
+[[package]]
+name = "parhelion-history"
+version = "0.1.0"
+
+[[package]]
+name = "parhelion-svs"
+version = "0.1.0"
+dependencies = [
+ "num-bigint",
+ "num-traits",
+ "parhelion-editing",
+ "parhelion-generic",
+ "parhelion-history",
+ "parhelion-temporal",
+]
+
+[[package]]
+name = "parhelion-temporal"
+version = "0.1.0"
+dependencies = [
+ "num-bigint",
+ "num-rational",
+ "num-traits",
 ]
 
 [[package]]

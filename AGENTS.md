@@ -14,9 +14,9 @@ Equinox 只用于了解产品背景，不参与行为裁决、向量生成或常
 ## 1. 30 秒验收
 
 ```powershell
-rustup run 1.91.0 cargo fmt --check
-rustup run 1.91.0 cargo test --offline
-rustup run 1.91.0 cargo clippy --offline --all-targets --all-features -- -D warnings
+rustup run 1.91.0 cargo fmt --all --check
+rustup run 1.91.0 cargo test --workspace --offline
+rustup run 1.91.0 cargo clippy --workspace --all-targets --all-features --offline -- -D warnings
 ```
 
 若 `cargo` 是 rustup proxy，可省略 `rustup run 1.91.0`。本机 Scoop cargo shim 不是
@@ -40,25 +40,16 @@ rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取�
 ## 2. 目录与依赖边界
 
 ```text
-src/temporal/       精确 Coord、Warp、Op、Space、Anchor 与 Transport
-src/editing/        WarpProvider、OperationArchive、Track、Workspace、Command、Resolve 与 Annotation
-src/generic/        不依赖 SVS 的公共协议：Anchor、Artifact、Cascade、
-                    CheckPipeline、ComputationView、ContentCache、DependencyGraph、
-                    Intervention、Protocol、Repatch 与 StageGraph
-src/instances/      公共实例：BodyModel、ComputationExamples、GridAnchor 与 ScoreAdapter
-src/score.rs        乐谱与轨道的未来边界，不拥有精确坐标
-src/history.rs      泛型分支历史、checkpoint、squash、undo/redo 与恢复
-src/edit.rs         编辑手势到原子历史提交的未来边界
-src/intervention.rs patch 持久载体的未来边界
-src/pin.rs          pin 身份底料、payload 分派、替换隔离与 probe 规约
-src/pin_binding.rs  Generic pin 对齐、证据、缓存审查与联合裁决
-src/pin_lifecycle.rs pin 可表达性、身份裁决、repatch 与投影
-src/pin_transfer.rs 标签、移植、来源、标注与 Generation 查询
-src/output.rs       输出投影、合并、管线、输出锚与编辑器
-src/runtime_spec.rs 渲染任务、混音路由、globals 门禁与轨道 extras 同步
-src/gestures.rs     拆分、合并、跨轨拖动与单历史边提交
-src/phonology/     melisma 派生、stable segment ref 与显式 probe 输入
-src/windowing.rs    RestSplit3Beats 分窗与显式 render/cache 回调
+crates/temporal/      parhelion-temporal：精确 Coord、Warp、Op、Space、Anchor 与 Transport
+crates/history/       parhelion-history：泛型分支历史、checkpoint、squash、undo/redo 与恢复
+crates/generic/       parhelion-generic：Generic 协议（Anchor、Artifact、Cascade、
+                      CheckPipeline、ComputationView、ContentCache、DependencyGraph、
+                      Intervention、Protocol、Repatch、StageGraph）与 pin_binding
+crates/editing/       parhelion-editing：WarpProvider、OperationArchive、Track、Workspace、
+                      Command、Resolve 与 Annotation；依赖 temporal、history
+crates/svs/           parhelion-svs：pin、pin_lifecycle、pin_transfer、output、runtime_spec、
+                      gestures、windowing、phonology、instances，以及 edit、intervention、score 边界
+src/lib.rs            parhelion 门面：按原有模块路径重导出上述 crate
 
 tests/common/         纯 JSON 解码/编码与通用回放器
 tests/coord_warp.rs   CoordWarp dispatcher 与套件验收
@@ -85,9 +76,10 @@ tests/vertical_slice.rs 跨层产品场景：编辑、手势、undo/redo、pin �
 conformance/vectors/neumecore.json  签入的完整 675 条参考向量
 ```
 
-依赖方向保持 Temporal → Editing → SVS；Generic 不反向依赖 SVS/Instances。
-核心代码不依赖 Tokio、文件系统、网络、UI 或异步运行时。`serde_json` 只属于测试；
-生产内核不需要 JSON 也能使用。
+依赖方向由 workspace 强制：temporal、history、generic 无内核依赖；editing 依赖
+temporal + history；svs 依赖前四者；根 parhelion 只做门面重导出。核心代码不依赖
+Tokio、文件系统、网络、UI 或异步运行时。`serde_json` 只属于测试；生产内核不需要
+JSON 也能使用。
 
 ## 3. 硬规则
 
@@ -134,8 +126,9 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 ## 5. 当前下一步
 
 M7 已完整通过：`Generic` 61 条、`Anchor` 25 条与 `GridAnchor` 24 条，当前为
-675/675；首个跨层纵向验收也已由 `tests/vertical_slice.rs` 2/2 通过。下一步为应用层
-实现满足 `docs/HOST_CONTRACTS.md` 的生产宿主适配。
+675/675；首个跨层纵向验收也已由 `tests/vertical_slice.rs` 2/2 通过。下一步在
+workspace 中新增独立宿主 crate，按 `docs/HOST_CONTRACTS.md` 落实生产宿主适配；
+不要把 IO、运行时或模型依赖塞回纯内核 crate。
 
 保持 M1 至 M7 全绿。内核范围外不包含 UI、远程渲染或插件。
 

@@ -54,17 +54,32 @@ Protocol、Repatch、StageGraph）、BodyModel、ScoreAdapter、GridAnchor 和 J
 全降级 repatch 的零历史边，以及 stale `history_pin`、死亡 patch ID 和提交期
 ID 冲突均不改状态。该场景不替代逐层 conformance 验收。
 
+## Crate 布局
+
+根 crate `parhelion` 只作门面，按原有模块路径重导出分层内核；调用方仍使用
+`parhelion::editing`、`parhelion::temporal` 等路径。
+
+| crate | 职责 | 内核内依赖 |
+| --- | --- | --- |
+| `parhelion-temporal` | Coord、Warp、Space、Anchor、Transport | 无 |
+| `parhelion-history` | 泛型分支 History、checkpoint 与重放 | 无 |
+| `parhelion-generic` | Generic 协议与 Generic pin binding | 无 |
+| `parhelion-editing` | WarpProvider、Track、Workspace、Command、Resolve | Temporal、History |
+| `parhelion-svs` | Pin、Output、Gestures、Windowing、RuntimeSpec、Instances | Temporal、History、Generic、Editing |
+
+生产宿主适配将另建独立 crate，不向这些纯内核 crate 引入 IO、运行时或模型依赖。
+
 ## Rust 环境
 
-crate 的最低版本为 Rust 1.85（edition 2024）；开发工具链通过
+workspace 的最低 Rust 版本为 1.85（edition 2024）；开发工具链通过
 `rust-toolchain.toml` 固定为 1.91.0，并声明 rustfmt 与 Clippy 组件。
 
 ## 本地验证
 
 ```powershell
-rustup run 1.91.0 cargo fmt --check
-rustup run 1.91.0 cargo test --offline
-rustup run 1.91.0 cargo clippy --offline --all-targets --all-features -- -D warnings
+rustup run 1.91.0 cargo fmt --all --check
+rustup run 1.91.0 cargo test --workspace --offline
+rustup run 1.91.0 cargo clippy --workspace --all-targets --all-features --offline -- -D warnings
 ```
 
 若 `cargo` 本身是 rustup proxy，可省略 `rustup run 1.91.0`；显式写法也兼容

@@ -177,38 +177,22 @@ pub type SvsPatch = EditPatch<PinPayload>;
 pub type SvsCommand = Command<PinNote, (), SvsExtras, PinPayload>;
 pub type SvsHistory = History<SvsWorkspace, SvsCommand>;
 
-impl EditPatch<PinPayload> {
-    pub fn pid(&self) -> String {
-        self.id.clone().unwrap_or_default()
-    }
+/// SVS patch 的只读视图方法。
+///
+/// `EditPatch` 定义在编辑层 crate，SVS 不能为它添加固有 `impl`；这些方法因此作为
+/// 扩展 trait 留在领域层。
+pub trait SvsPatchExt {
+    fn pin_channel(&self) -> Option<PinChannel>;
+    fn semantics_implemented(&self, extras: &SvsExtras) -> bool;
+}
 
-    pub fn note_id(&self) -> String {
-        match &self.anchor {
-            Anchor::Ordinal(ordinal) => ordinal.refs.first().cloned().unwrap_or_default(),
-            Anchor::Relative(relative) => relative.reference.clone(),
-            Anchor::Metric(_) => String::new(),
-        }
-    }
-
-    pub fn pin_channel(&self) -> Option<PinChannel> {
+impl SvsPatchExt for EditPatch<PinPayload> {
+    fn pin_channel(&self) -> Option<PinChannel> {
         PinChannel::parse(&self.channel)
     }
 
-    pub fn semantics_implemented(&self, extras: &SvsExtras) -> bool {
+    fn semantics_implemented(&self, extras: &SvsExtras) -> bool {
         !extras.unimplemented.contains(&self.pid())
-    }
-
-    pub fn aligned_in(&self, space: &Space<String>) -> bool {
-        match &self.anchor {
-            Anchor::Ordinal(ordinal) => {
-                ordinal.at_version == space.version
-                    && ordinal.refs.iter().all(|id| space.ids.contains(id))
-            }
-            Anchor::Relative(relative) => {
-                relative.at_version == space.version && space.ids.contains(&relative.reference)
-            }
-            Anchor::Metric(metric) => metric.at_version == space.version,
-        }
     }
 }
 

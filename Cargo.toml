@@ -1,20 +1,52 @@
 [package]
 name = "parhelion"
 description = "Neume 编辑范式的 Rust 纯编辑内核"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+parhelion-editing.workspace = true
+parhelion-generic.workspace = true
+parhelion-history.workspace = true
+parhelion-svs.workspace = true
+parhelion-temporal.workspace = true
+
+[dev-dependencies]
+num-bigint.workspace = true
+num-traits.workspace = true
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+
+[lints]
+workspace = true
+
+[workspace]
+members = [
+    "crates/temporal",
+    "crates/history",
+    "crates/generic",
+    "crates/editing",
+    "crates/svs",
+]
+resolver = "3"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 
-[dependencies]
+[workspace.dependencies]
 num-bigint = "0.4"
 num-rational = "0.4"
 num-traits = "0.2"
+parhelion-editing = { path = "crates/editing" }
+parhelion-generic = { path = "crates/generic" }
+parhelion-history = { path = "crates/history" }
+parhelion-svs = { path = "crates/svs" }
+parhelion-temporal = { path = "crates/temporal" }
 
-[dev-dependencies]
-serde_json = { version = "1", features = ["arbitrary_precision"] }
-
-[lints.rust]
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = "warn"

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! 泛型分支历史、稀疏 checkpoint、窗口压缩与精确重放。
 
 pub type NodeId = u64;

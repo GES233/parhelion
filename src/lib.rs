@@ -1,24 +1,16 @@
 #![forbid(unsafe_code)]
 
-//! Parhelion 是 Neume 编辑范式的 Rust 实现。
+//! Parhelion 的门面：按原有模块路径重导出分层内核 crate。
 //!
-//! 当前 crate 只固定纯编辑内核的模块边界；不包含渲染节点图、
-//! 具体合成运行时、音频处理或 UI。
+//! 精确值与 Transport 在 `parhelion-temporal`，泛型 History 在
+//! `parhelion-history`，Generic 协议在 `parhelion-generic`，编辑层在
+//! `parhelion-editing`，SVS 领域层在 `parhelion-svs`。
 
-pub mod edit;
-pub mod editing;
-pub mod generic;
-pub mod gestures;
-pub mod history;
-pub mod instances;
-pub mod intervention;
-pub mod output;
-pub mod phonology;
-pub mod pin;
-pub mod pin_binding;
-pub mod pin_lifecycle;
-pub mod pin_transfer;
-pub mod runtime_spec;
-pub mod score;
-pub mod temporal;
-pub mod windowing;
+pub use parhelion_editing::editing;
+pub use parhelion_generic::{generic, pin_binding};
+pub use parhelion_history as history;
+pub use parhelion_svs::{
+    edit, gestures, instances, intervention, output, phonology, pin, pin_lifecycle, pin_transfer,
+    runtime_spec, score, windowing,
+};
+pub use parhelion_temporal::temporal;

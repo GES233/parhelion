@@ -13,8 +13,8 @@ use crate::{
     history::{HistoryError, NodeId},
     pin::PinNote,
     pin_lifecycle::{
-        PinChannel, PinPayload, SvsCommand, SvsHistory, SvsTrack, SvsWorkspace, find_note,
-        track_notes,
+        PinChannel, PinPayload, SvsCommand, SvsHistory, SvsPatchExt, SvsTrack, SvsWorkspace,
+        find_note, track_notes,
     },
     temporal::{coord::Coord, op::Op, warp::Interval},
 };

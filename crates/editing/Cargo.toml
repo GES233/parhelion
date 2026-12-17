@@ -1,0 +1,18 @@
+[package]
+name = "parhelion-editing"
+description = "Parhelion 的 WarpProvider、轨道聚合、工作区、命令与解析"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+num-bigint.workspace = true
+num-traits.workspace = true
+parhelion-history.workspace = true
+parhelion-temporal.workspace = true
+
+[dev-dependencies]
+num-rational.workspace = true
+
+[lints]
+workspace = true
