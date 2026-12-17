@@ -36,15 +36,33 @@ NeumeCore；Equinox 不参与行为裁决。移植定义，不翻译 `*Laws.lean
 
 ## 纵向验收
 
-基础 suite 之后，再实现并验收：
+基础 suite 之后的首个跨层产品场景由 `tests/vertical_slice.rs` 验收，当前 2/2
+通过：
 
 ```text
 insert → edit → split → undo → redo
 → mount pin → 身份冲突 → repatch
 ```
 
+主路径把每次写入都交给同一个 `SvsHistory`，并故意把 checkpoint 间隔设为 4，
+使 undo/redo 和最终 redo 必须从 checkpoint 重放命令。场景同时挂载
+`scorePitchV2` 与 `phonemeDurationV2` 两个 pin，随后 merge 吸收带 pin 的右子：
+
+- score pin 保留 payload，重签后状态为 `Repatched(false)`；
+- duration pin 先把 `member` 机械重定向到合并后的 member，再重签，状态为
+  `Repatched(true)`；
+- 两条 pin 在显式 repatch 前都保留旧底料摘要并报告 `BaseChanged`；lowering
+  失败也独立保留，不被身份冲突覆盖；
+- 一次 undo 同时恢复两条旧 pin 与冲突，redo 重放 repatch 命令并恢复通过状态；
+- stale `history_pin`、已死亡 patch ID 与提交期 patch ID 冲突都显式失败，
+  不改当前历史。
+
+另有一条全降级用例：缩短音符后，越界的 score offset 使 repatch 返回
+`Degraded(PitchOffsetOutOfRange)`，原 patch 不变且不新建历史边。
+
 该场景用于检查跨层产品行为，不替代逐层向量，也不用来倒逼临时数据模型。
-UI、远程渲染、插件和具体工程文件格式不属于当前移植关卡。
+UI、远程渲染、插件和具体工程文件格式不属于当前移植关卡。下一步是应用层的
+生产宿主适配，按 `docs/HOST_CONTRACTS.md` 逐项落实。
 
 ## 常规验证
 
@@ -76,6 +94,7 @@ rustup run 1.91.0 cargo test --offline --test gestures -- --nocapture
 rustup run 1.91.0 cargo test --offline --test generic -- --nocapture
 rustup run 1.91.0 cargo test --offline --test anchor -- --nocapture
 rustup run 1.91.0 cargo test --offline --test grid_anchor -- --nocapture
+rustup run 1.91.0 cargo test --offline --test vertical_slice -- --nocapture
 ```
 
 `cargo` 为 rustup proxy 时可省略 `rustup run 1.91.0`。离线参数只用于依赖已

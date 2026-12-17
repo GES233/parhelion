@@ -42,15 +42,17 @@ Protocol、Repatch、StageGraph）、BodyModel、ScoreAdapter、GridAnchor 和 J
 `RuntimeSpec` **22/22**（15 条 op、7 条 trace）、`Gestures` **15/15**
 （15 条 trace）、`Generic` **61/61**（61 条 trace）、`Anchor` **25/25**
 （25 条 trace）、`GridAnchor` **24/24**（24 条 trace），另有 122 项 Rust
-单元测试。NeumeCore 675 条向量已全部通过；
-首个跨层产品验收场景是：
+单元测试。NeumeCore 675 条向量已全部通过；首个跨层产品验收场景也已通过：
 
 ```text
-插入音符 → 修改 → 拆分 → undo/redo
-→ 挂载 pin → 编辑造成冲突 → repatch
+插入 → 编辑 → split → undo/redo
+→ 挂载 pin → merge 引发身份冲突 → repatch
 ```
 
-该场景排在基础 conformance suite 之后，不替代逐层验收。
+`tests/vertical_slice.rs` 实际穿过 `SvsHistory`、`Gestures` 与 `PinLifecycle`：
+验证 checkpoint 后的命令重放、score pin 的保留重签、duration pin 的机械重定向、
+全降级 repatch 的零历史边，以及 stale `history_pin`、死亡 patch ID 和提交期
+ID 冲突均不改状态。该场景不替代逐层 conformance 验收。
 
 ## Rust 环境
 

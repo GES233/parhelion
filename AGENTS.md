@@ -34,7 +34,8 @@ rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取�
 （15 op + 7 trace）、`Gestures` **15/15**（15 trace）、`Generic` **61/61**
 （61 trace）、`Anchor` **25/25**（25 trace）与 `GridAnchor` **24/24**
 （24 trace），另有 122 项 Rust 单元测试。NeumeCore 675 条向量已全部通过；
-跨层产品场景仍由纵向验收单独检查，不能用向量总数替代。
+`tests/vertical_slice.rs` 的 2 条跨层产品场景也已通过（保留重签、机械重定向、
+全降级零边、checkpoint 重放与失败隔离）。这些场景不能替代逐层向量。
 
 ## 2. 目录与依赖边界
 
@@ -79,6 +80,7 @@ tests/gestures.rs     Gestures dispatcher 与套件验收
 tests/generic.rs      Generic dispatcher、fixture 与套件验收
 tests/anchor.rs       Anchor dispatcher 与套件验收
 tests/grid_anchor.rs  GridAnchor dispatcher、fixture 历史与套件验收
+tests/vertical_slice.rs 跨层产品场景：编辑、手势、undo/redo、pin 冲突与 repatch
 
 conformance/vectors/neumecore.json  签入的完整 675 条参考向量
 ```
@@ -132,8 +134,8 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 ## 5. 当前下一步
 
 M7 已完整通过：`Generic` 61 条、`Anchor` 25 条与 `GridAnchor` 24 条，当前为
-675/675。下一步按 `docs/porting.md` 完成跨层纵向验收，并为应用层实现满足
-`docs/HOST_CONTRACTS.md` 的生产宿主适配。
+675/675；首个跨层纵向验收也已由 `tests/vertical_slice.rs` 2/2 通过。下一步为应用层
+实现满足 `docs/HOST_CONTRACTS.md` 的生产宿主适配。
 
 保持 M1 至 M7 全绿。内核范围外不包含 UI、远程渲染或插件。
 
