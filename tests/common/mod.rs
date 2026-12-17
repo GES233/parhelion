@@ -1,6 +1,9 @@
 #![allow(dead_code)] // 各 integration test 只使用共享编解码器的子集。
 
+pub mod output;
 pub mod phonology;
+pub mod svs;
+pub mod transfer;
 
 use num_bigint::BigInt;
 use num_traits::One;

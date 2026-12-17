@@ -7,11 +7,15 @@
 
 pub mod edit;
 pub mod editing;
+pub mod generic;
 pub mod history;
 pub mod intervention;
+pub mod output;
 pub mod phonology;
 pub mod pin;
 pub mod pin_binding;
+pub mod pin_lifecycle;
+pub mod pin_transfer;
 pub mod score;
 pub mod temporal;
 pub mod windowing;
