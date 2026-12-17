@@ -8,6 +8,7 @@
 pub mod edit;
 pub mod editing;
 pub mod generic;
+pub mod gestures;
 pub mod history;
 pub mod intervention;
 pub mod output;
@@ -16,6 +17,7 @@ pub mod pin;
 pub mod pin_binding;
 pub mod pin_lifecycle;
 pub mod pin_transfer;
+pub mod runtime_spec;
 pub mod score;
 pub mod temporal;
 pub mod windowing;

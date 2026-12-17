@@ -20,7 +20,7 @@ NeumeCore；Equinox 不参与行为裁决。移植定义，不翻译 `*Laws.lean
 | M3 | History、Workspace、Resolve | 310 | **310/310 通过**（History 47/47、Workspace 52/52、Resolve 22/22） |
 | M4 | Syllable、PhonologyRef、Windowing | 353 | **353/353 通过**（Syllable 10/10、PhonologyRef 13/13、Windowing 20/20） |
 | M5 | Pin、PinBinding、PinLifecycle、PinTransfer、Output | 528 | **528/528 通过**（Pin 18/18、PinBinding 17/17、PinLifecycle 33/33、PinTransfer 71/71、Output 36/36） |
-| M6 | RuntimeSpec、Gestures | 565 | 未开始 |
+| M6 | RuntimeSpec、Gestures | 565 | **565/565 通过**（RuntimeSpec 22/22、Gestures 15/15） |
 | M7 | Generic、Anchor、GridAnchor | 675 | 未开始 |
 
 每层先扩展 conformance dispatcher 和 JSON 形状支持，再实现定义文件要求的纯数据
@@ -71,6 +71,8 @@ rustup run 1.91.0 cargo test --offline --test pin_binding -- --nocapture
 rustup run 1.91.0 cargo test --offline --test pin_lifecycle -- --nocapture
 rustup run 1.91.0 cargo test --offline --test pin_transfer -- --nocapture
 rustup run 1.91.0 cargo test --offline --test output -- --nocapture
+rustup run 1.91.0 cargo test --offline --test runtime_spec -- --nocapture
+rustup run 1.91.0 cargo test --offline --test gestures -- --nocapture
 ```
 
 `cargo` 为 rustup proxy 时可省略 `rustup run 1.91.0`。离线参数只用于依赖已

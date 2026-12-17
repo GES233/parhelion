@@ -23,15 +23,16 @@ rustup run 1.91.0 cargo clippy --offline --all-targets --all-features -- -D warn
 rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取后的常规验证；首次
 构建仍需要可用的 crates.io registry。
 
-当前基线：**528/675**，即 `CoordWarp` **46/46**（43 op + 3 trace）、`Temporal`
+当前基线：**565/675**，即 `CoordWarp` **46/46**（43 op + 3 trace）、`Temporal`
 **95/95**（83 op + 12 trace）、`WarpProvider` **48/48**（14 op + 34 trace）、
 `History` **47/47**（14 op + 33 trace）、`Workspace` **52/52**（18 op + 34 trace）、
 `Resolve` **22/22**（6 op + 16 trace）、`Syllable` **10/10**（10 op）、
 `PhonologyRef` **13/13**（9 op + 4 trace）、`Windowing` **20/20**
 （14 op + 6 trace）、`Pin` **18/18**（8 op + 10 trace）、`PinBinding` **17/17**
 （17 trace）、`PinLifecycle` **33/33**（2 op + 31 trace）、`PinTransfer` **71/71**
-（71 trace）与 `Output` **36/36**（36 trace），另有 68 项 Rust 单元测试。未完成
-675/675 前，不得宣称完整 NeumeCore 等价。
+（71 trace）、`Output` **36/36**（36 trace）、`RuntimeSpec` **22/22**
+（15 op + 7 trace）与 `Gestures` **15/15**（15 trace），另有 91 项 Rust 单元测试。
+未完成 675/675 前，不得宣称完整 NeumeCore 等价。
 
 ## 2. 目录与依赖边界
 
@@ -48,6 +49,8 @@ src/pin_binding.rs  Generic pin 对齐、证据、缓存审查与联合裁决
 src/pin_lifecycle.rs pin 可表达性、身份裁决、repatch 与投影
 src/pin_transfer.rs 标签、移植、来源、标注与 Generation 查询
 src/output.rs       输出投影、合并、管线、输出锚与编辑器
+src/runtime_spec.rs 渲染任务、混音路由、globals 门禁与轨道 extras 同步
+src/gestures.rs     拆分、合并、跨轨拖动与单历史边提交
 src/phonology/     melisma 派生、stable segment ref 与显式 probe 输入
 src/windowing.rs    RestSplit3Beats 分窗与显式 render/cache 回调
 
@@ -66,6 +69,8 @@ tests/pin_binding.rs  PinBinding dispatcher、fixture 与套件验收
 tests/pin_lifecycle.rs PinLifecycle dispatcher、fixture 与套件验收
 tests/pin_transfer.rs PinTransfer dispatcher、fixture 与最终断言验收
 tests/output.rs       Output dispatcher、fixture 与最终断言验收
+tests/runtime_spec.rs RuntimeSpec dispatcher 与套件验收
+tests/gestures.rs     Gestures dispatcher 与套件验收
 
 conformance/vectors/neumecore.json  签入的完整 675 条参考向量
 ```
@@ -118,11 +123,11 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 
 ## 5. 当前下一步
 
-M5 已完整通过：`Pin` 18 条、`PinBinding` 17 条、`PinLifecycle` 33 条、
-`PinTransfer` 71 条与 `Output` 36 条，当前为 528/675。下一关是 M6 的
-`RuntimeSpec`，先阅读对应定义、检查与宿主契约。
+M6 已完整通过：`RuntimeSpec` 22 条与 `Gestures` 15 条，当前为 565/675。
+下一关是 M7 的 `Generic`、`Anchor` 与 `GridAnchor`，先阅读对应定义、检查与
+宿主契约。
 
-保持 M1、M2、M3、M4 与 M5 全绿。不要同时展开 M7、UI、远程渲染或插件。
+保持 M1 至 M6 全绿。不要越过尚未完成的 M7 提前展开 UI、远程渲染或插件。
 
 ## 6. 提交前自检
 
