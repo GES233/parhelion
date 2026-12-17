@@ -27,6 +27,7 @@ members = [
     "crates/generic",
     "crates/editing",
     "crates/svs",
+    "crates/host",
 ]
 resolver = "3"
 
@@ -39,6 +40,7 @@ rust-version = "1.85"
 num-bigint = "0.4"
 num-rational = "0.4"
 num-traits = "0.2"
+sha2 = "0.10"
 parhelion-editing = { path = "crates/editing" }
 parhelion-generic = { path = "crates/generic" }
 parhelion-history = { path = "crates/history" }

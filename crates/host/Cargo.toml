@@ -1,0 +1,14 @@
+[package]
+name = "parhelion-host"
+description = "Parhelion 生产宿主的纯参考适配：稳定摘要与持久 patch ID"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+num-bigint.workspace = true
+parhelion = { path = "../.." }
+sha2.workspace = true
+
+[lints]
+workspace = true

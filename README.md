@@ -41,8 +41,9 @@ Protocol、Repatch、StageGraph）、BodyModel、ScoreAdapter、GridAnchor 和 J
 `PinTransfer` **71/71**（71 条 trace）、`Output` **36/36**（36 条 trace）、
 `RuntimeSpec` **22/22**（15 条 op、7 条 trace）、`Gestures` **15/15**
 （15 条 trace）、`Generic` **61/61**（61 条 trace）、`Anchor` **25/25**
-（25 条 trace）、`GridAnchor` **24/24**（24 条 trace），另有 122 项 Rust
-单元测试。NeumeCore 675 条向量已全部通过；首个跨层产品验收场景也已通过：
+（25 条 trace）、`GridAnchor` **24/24**（24 条 trace），另有 130 项 Rust
+单元测试（内核 122、宿主 8）。NeumeCore 675 条向量已全部通过；首个跨层产品
+验收场景也已通过：
 
 ```text
 插入 → 编辑 → split → undo/redo
@@ -59,15 +60,18 @@ ID 冲突均不改状态。该场景不替代逐层 conformance 验收。
 根 crate `parhelion` 只作门面，按原有模块路径重导出分层内核；调用方仍使用
 `parhelion::editing`、`parhelion::temporal` 等路径。
 
-| crate | 职责 | 内核内依赖 |
+| crate | 职责 | 依赖 |
 | --- | --- | --- |
 | `parhelion-temporal` | Coord、Warp、Space、Anchor、Transport | 无 |
 | `parhelion-history` | 泛型分支 History、checkpoint 与重放 | 无 |
 | `parhelion-generic` | Generic 协议与 Generic pin binding | 无 |
 | `parhelion-editing` | WarpProvider、Track、Workspace、Command、Resolve | Temporal、History |
 | `parhelion-svs` | Pin、Output、Gestures、Windowing、RuntimeSpec、Instances | Temporal、History、Generic、Editing |
+| `parhelion-host` | 生产宿主的纯参考适配 | `parhelion` 门面 |
 
-生产宿主适配将另建独立 crate，不向这些纯内核 crate 引入 IO、运行时或模型依赖。
+`parhelion-host` 只依赖内核，反向没有依赖。当前提供 HC-03 的稳定 SHA-256
+摘要（`PinBase` 与 `OutputBase`）和 HC-02 的 workspace 作用域 patch ID
+铸造；运行期 probe、渲染与缓存适配仍留给后续宿主层。
 
 ## Rust 环境
 

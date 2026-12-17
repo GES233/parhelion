@@ -33,7 +33,7 @@ rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取�
 （71 trace）、`Output` **36/36**（36 trace）、`RuntimeSpec` **22/22**
 （15 op + 7 trace）、`Gestures` **15/15**（15 trace）、`Generic` **61/61**
 （61 trace）、`Anchor` **25/25**（25 trace）与 `GridAnchor` **24/24**
-（24 trace），另有 122 项 Rust 单元测试。NeumeCore 675 条向量已全部通过；
+（24 trace），另有 130 项 Rust 单元测试（内核 122、宿主 8）。NeumeCore 675 条向量已全部通过；
 `tests/vertical_slice.rs` 的 2 条跨层产品场景也已通过（保留重签、机械重定向、
 全降级零边、checkpoint 重放与失败隔离）。这些场景不能替代逐层向量。
 
@@ -49,6 +49,7 @@ crates/editing/       parhelion-editing：WarpProvider、OperationArchive、Trac
                       Command、Resolve 与 Annotation；依赖 temporal、history
 crates/svs/           parhelion-svs：pin、pin_lifecycle、pin_transfer、output、runtime_spec、
                       gestures、windowing、phonology、instances，以及 edit、intervention、score 边界
+crates/host/          parhelion-host：生产宿主的纯参考适配（当前为稳定 digest 与 scope minter）
 src/lib.rs            parhelion 门面：按原有模块路径重导出上述 crate
 
 tests/common/         纯 JSON 解码/编码与通用回放器
@@ -77,9 +78,9 @@ conformance/vectors/neumecore.json  签入的完整 675 条参考向量
 ```
 
 依赖方向由 workspace 强制：temporal、history、generic 无内核依赖；editing 依赖
-temporal + history；svs 依赖前四者；根 parhelion 只做门面重导出。核心代码不依赖
-Tokio、文件系统、网络、UI 或异步运行时。`serde_json` 只属于测试；生产内核不需要
-JSON 也能使用。
+temporal + history；svs 依赖前四者；根 parhelion 只做门面重导出；host 只依赖
+内核且不反向进入依赖链。核心代码不依赖 Tokio、文件系统、网络、UI 或异步运行时。
+`sha2` 只属于 host crate；`serde_json` 只属于测试；生产内核不需要 JSON 也能使用。
 
 ## 3. 硬规则
 
@@ -126,9 +127,10 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 ## 5. 当前下一步
 
 M7 已完整通过：`Generic` 61 条、`Anchor` 25 条与 `GridAnchor` 24 条，当前为
-675/675；首个跨层纵向验收也已由 `tests/vertical_slice.rs` 2/2 通过。下一步在
-workspace 中新增独立宿主 crate，按 `docs/HOST_CONTRACTS.md` 落实生产宿主适配；
-不要把 IO、运行时或模型依赖塞回纯内核 crate。
+675/675；首个跨层纵向验收也已由 `tests/vertical_slice.rs` 2/2 通过。宿主 crate
+已落地 HC-02（workspace scoped patch ID minter）与 HC-03（稳定 digest）；下一步
+继续按 `docs/HOST_CONTRACTS.md` 实现 WarpProvider/FrameContext、重放与运行期
+probe 等契约，不要把 IO、运行时或模型依赖塞回纯内核 crate。
 
 保持 M1 至 M7 全绿。内核范围外不包含 UI、远程渲染或插件。
 

@@ -13,19 +13,20 @@ NeumeCore；Equinox 不参与行为裁决。移植定义，不翻译 `*Laws.lean
 
 ## Crate 布局
 
-workspace 把纯内核切成五个 crate：
+workspace 含五个纯内核 crate 与独立的宿主 crate：
 
-| crate | 职责 | 内核内依赖 |
+| crate | 职责 | 依赖 |
 | --- | --- | --- |
 | `parhelion-temporal` | Coord、Warp、Space、Anchor、Transport | 无 |
 | `parhelion-history` | 泛型分支 History、checkpoint 与重放 | 无 |
 | `parhelion-generic` | Generic 协议与 Generic pin binding | 无 |
 | `parhelion-editing` | WarpProvider、Track、Workspace、Command、Resolve | Temporal、History |
 | `parhelion-svs` | Pin、Output、Gestures、Windowing、RuntimeSpec、Instances | Temporal、History、Generic、Editing |
+| `parhelion-host` | 生产宿主的纯参考适配 | `parhelion` 门面 |
 
 根 `parhelion` crate 只作门面，按原有模块路径重导出以上分层，integration tests
-和调用方无需切换 import。生产宿主适配另建独立 crate，不向这些纯内核 crate
-引入 IO、运行时或模型依赖。
+和调用方无需切换 import。`parhelion-host` 只依赖内核，反向不进入内核依赖链；
+后续运行期适配也不得把 IO、运行时或模型依赖塞回纯内核 crate。
 
 ## 分层关卡
 
@@ -49,6 +50,16 @@ workspace 把纯内核切成五个 crate：
 不是生产实现。回放时按 NeumeCore 对应 `*Checks.lean` 的同名定义注入等价行为；
 生产实现可以更换算法，但必须另行满足 NeumeCore `docs/HOST_CONTRACTS.md`。
 `CoordWarp` 不需要宿主 fixture。
+
+`parhelion-host` 当前落地两项纯适配：
+
+- HC-03：`pin_base_digest`、`output_base_digest` 使用带版本信封、schema 域隔离、
+  字段长度前缀的 SHA-256 规范编码；golden 测试固定中英文与精确有理数/整数的
+  编码结果，Unicode 不做隐式规范化。`tagged_sha256` 供宿主自定义底料按同一
+  规则扩展。
+- HC-02：`WorkspaceScopedMinter` 由 workspace ID、`seq`、`idx` 确定性铸造
+  `parhelion.patch.v1:...`，不依赖进程内随机数；已用/已删除 ID 的冲突仍由
+  内核墓碑检查拒绝，宿主必须持久保存 workspace 身份与单调序号。
 
 ## 纵向验收
 
@@ -77,8 +88,9 @@ insert → edit → split → undo → redo
 `Degraded(PitchOffsetOutOfRange)`，原 patch 不变且不新建历史边。
 
 该场景用于检查跨层产品行为，不替代逐层向量，也不用来倒逼临时数据模型。
-UI、远程渲染、插件和具体工程文件格式不属于当前移植关卡。下一步是应用层的
-生产宿主适配，按 `docs/HOST_CONTRACTS.md` 逐项落实。
+UI、远程渲染、插件和具体工程文件格式不属于当前移植关卡。宿主 crate 已开始
+落地 HC-02 与 HC-03；下一步继续按 `docs/HOST_CONTRACTS.md` 实现
+provider/FrameContext、重放与运行期 probe 等剩余契约。
 
 ## 常规验证
 
