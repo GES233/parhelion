@@ -33,7 +33,7 @@ rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取�
 （71 trace）、`Output` **36/36**（36 trace）、`RuntimeSpec` **22/22**
 （15 op + 7 trace）、`Gestures` **15/15**（15 trace）、`Generic` **61/61**
 （61 trace）、`Anchor` **25/25**（25 trace）与 `GridAnchor` **24/24**
-（24 trace），另有 130 项 Rust 单元测试（内核 122、宿主 8）。NeumeCore 675 条向量已全部通过；
+（24 trace），另有 137 项 Rust 单元测试（内核 122、宿主 8、应用 7）与 4 项应用层集成测试。NeumeCore 675 条向量已全部通过；
 `tests/vertical_slice.rs` 的 2 条跨层产品场景也已通过（保留重签、机械重定向、
 全降级零边、checkpoint 重放与失败隔离）。这些场景不能替代逐层向量。
 
@@ -49,6 +49,7 @@ crates/editing/       parhelion-editing：WarpProvider、OperationArchive、Trac
                       Command、Resolve 与 Annotation；依赖 temporal、history
 crates/svs/           parhelion-svs：pin、pin_lifecycle、pin_transfer、output、runtime_spec、
                       gestures、windowing、phonology、instances，以及 edit、intervention、score 边界
+crates/app/           parhelion-app：面向编辑器的工程级 SvsSession、音符用例、undo/redo 与界面快照
 crates/host/          parhelion-host：生产宿主的纯参考适配（当前为稳定 digest 与 scope minter）
 src/lib.rs            parhelion 门面：按原有模块路径重导出上述 crate
 
@@ -128,9 +129,13 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 
 M7 已完整通过：`Generic` 61 条、`Anchor` 25 条与 `GridAnchor` 24 条，当前为
 675/675；首个跨层纵向验收也已由 `tests/vertical_slice.rs` 2/2 通过。宿主 crate
-已落地 HC-02（workspace scoped patch ID minter）与 HC-03（稳定 digest）；下一步
-继续按 `docs/HOST_CONTRACTS.md` 实现 WarpProvider/FrameContext、重放与运行期
-probe 等契约，不要把 IO、运行时或模型依赖塞回纯内核 crate。
+已落地 HC-02（workspace scoped patch ID minter）与 HC-03（稳定 digest）。
+
+当前新增产品应用层 crate `parhelion-app`：当前暴露工程级 `SvsSession`
+（添加声乐轨、显式轨道地址的音符编辑、跨轨原子内容修改、undo/redo 和工程快照），不把底层命令、泛型或
+History 重放暴露给 UI。下一步在该层补 split/merge、pin 挂载/检查/显式 repatch
+和最小宿主端口，再让 UI 与 Host 对着同一份用例契约并行。暂停为形式化完整性
+继续扩大内核表面；不要把 IO、运行时或模型依赖塞回纯内核 crate。
 
 保持 M1 至 M7 全绿。内核范围外不包含 UI、远程渲染或插件。
 

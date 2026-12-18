@@ -28,6 +28,7 @@ members = [
     "crates/editing",
     "crates/svs",
     "crates/host",
+    "crates/app",
 ]
 resolver = "3"
 

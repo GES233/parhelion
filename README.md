@@ -41,8 +41,8 @@ Protocol、Repatch、StageGraph）、BodyModel、ScoreAdapter、GridAnchor 和 J
 `PinTransfer` **71/71**（71 条 trace）、`Output` **36/36**（36 条 trace）、
 `RuntimeSpec` **22/22**（15 条 op、7 条 trace）、`Gestures` **15/15**
 （15 条 trace）、`Generic` **61/61**（61 条 trace）、`Anchor` **25/25**
-（25 条 trace）、`GridAnchor` **24/24**（24 条 trace），另有 130 项 Rust
-单元测试（内核 122、宿主 8）。NeumeCore 675 条向量已全部通过；首个跨层产品
+（25 条 trace）、`GridAnchor` **24/24**（24 条 trace），另有 137 项 Rust
+单元测试（内核 122、宿主 8、应用 7）。NeumeCore 675 条向量已全部通过；首个跨层产品
 验收场景也已通过：
 
 ```text
@@ -54,6 +54,16 @@ Protocol、Repatch、StageGraph）、BodyModel、ScoreAdapter、GridAnchor 和 J
 验证 checkpoint 后的命令重放、score pin 的保留重签、duration pin 的机械重定向、
 全降级 repatch 的零历史边，以及 stale `history_pin`、死亡 patch ID 和提交期
 ID 冲突均不改状态。该场景不替代逐层 conformance 验收。
+
+`parhelion-app` 提供工程级 `SvsSession`，默认创建一条声乐轨，支持可撤销地
+添加声乐轨。音符编辑显式指定轨道，跨轨内容修改共用一份原子 History；UI
+读取按轨组织的快照，不接触底层命令、版本旁表或 History 重放入口。
+应用层另有 4 项公开 API 集成验收，覆盖轨道隔离、跨轨整体撤销与失败原子性。
+
+时间轴快照投影内核的全局速度事件（整数 milli-BPM）和 TPQN，音符保留乐谱 tick。
+初始速度事件为空，表示未设置速度，不隐式补默认 BPM；试听倍率留给宿主。
+速度编辑、pin、probe、repatch 和真实引擎适配尚未从应用层开放。
+应用边界与 Demo 后续步骤见 [应用层契约](docs/application.md)。
 
 ## Crate 布局
 
@@ -67,11 +77,13 @@ ID 冲突均不改状态。该场景不替代逐层 conformance 验收。
 | `parhelion-generic` | Generic 协议与 Generic pin binding | 无 |
 | `parhelion-editing` | WarpProvider、Track、Workspace、Command、Resolve | Temporal、History |
 | `parhelion-svs` | Pin、Output、Gestures、Windowing、RuntimeSpec、Instances | Temporal、History、Generic、Editing |
+| `parhelion-app` | 应用层：工程级 SvsSession、多轨音符编辑、undo/redo 与快照 | `parhelion` 门面 |
 | `parhelion-host` | 生产宿主的纯参考适配 | `parhelion` 门面 |
 
 `parhelion-host` 只依赖内核，反向没有依赖。当前提供 HC-03 的稳定 SHA-256
 摘要（`PinBase` 与 `OutputBase`）和 HC-02 的 workspace 作用域 patch ID
-铸造；运行期 probe、渲染与缓存适配仍留给后续宿主层。
+铸造；运行期 probe、渲染与缓存适配仍留给后续宿主层。`parhelion-app` 目前只
+依赖领域门面，后续通过显式端口接收宿主能力，不反向依赖具体模型或 UI。
 
 ## Rust 环境
 
@@ -79,6 +91,10 @@ workspace 的最低 Rust 版本为 1.85（edition 2024）；开发工具链通�
 `rust-toolchain.toml` 固定为 1.91.0，并声明 rustfmt 与 Clippy 组件。
 
 ## 本地验证
+
+编辑交互实验见 [独立 egui Demo](demos/editor/README.md)。它通过应用层调用内核，
+使用独立 workspace，不参与下面的内核常规构建。当前可验证中文填词、音高拖动、
+多轨切换和撤销重做，尚未接入声音合成或工程存盘。
 
 ```powershell
 rustup run 1.91.0 cargo fmt --all --check

@@ -13,7 +13,7 @@ NeumeCore；Equinox 不参与行为裁决。移植定义，不翻译 `*Laws.lean
 
 ## Crate 布局
 
-workspace 含五个纯内核 crate 与独立的宿主 crate：
+workspace 含五个纯内核 crate、独立的宿主 crate 与产品应用层 crate：
 
 | crate | 职责 | 依赖 |
 | --- | --- | --- |
@@ -22,11 +22,13 @@ workspace 含五个纯内核 crate 与独立的宿主 crate：
 | `parhelion-generic` | Generic 协议与 Generic pin binding | 无 |
 | `parhelion-editing` | WarpProvider、Track、Workspace、Command、Resolve | Temporal、History |
 | `parhelion-svs` | Pin、Output、Gestures、Windowing、RuntimeSpec、Instances | Temporal、History、Generic、Editing |
+| `parhelion-app` | 应用层：工程级 SvsSession、多轨音符用例、undo/redo 与界面快照 | `parhelion` 门面 |
 | `parhelion-host` | 生产宿主的纯参考适配 | `parhelion` 门面 |
 
 根 `parhelion` crate 只作门面，按原有模块路径重导出以上分层，integration tests
 和调用方无需切换 import。`parhelion-host` 只依赖内核，反向不进入内核依赖链；
-后续运行期适配也不得把 IO、运行时或模型依赖塞回纯内核 crate。
+`parhelion-app` 只依赖领域门面，不反向依赖具体引擎或 UI。后续运行期适配也不得
+把 IO、运行时或模型依赖塞回纯内核 crate。
 
 ## 分层关卡
 
@@ -61,6 +63,22 @@ workspace 含五个纯内核 crate 与独立的宿主 crate：
   `parhelion.patch.v1:...`，不依赖进程内随机数；已用/已删除 ID 的冲突仍由
   内核墓碑检查拒绝，宿主必须持久保存 workspace 身份与单调序号。
 
+## 应用层当前切片
+
+`parhelion-app` 提供工程级声乐编辑入口，默认初始化单轨：
+
+- `add_vocal_track` 可撤销地添加声乐轨；所有轨道共享同一份 History；
+- `insert_note` / `update_note` 显式接受轨道 ID；`update_notes` 把多轨内容
+  修改合并成一条历史边，重复地址或任意无效目标使整批失败；
+- 每次写入检查 `HistoryPin`；失败不改状态，无变化不新增历史边；
+- 快照按轨返回音符，时间轴直接投影全局 tempo 事件和 TPQN；未设置速度时
+  事件列表为空，不隐式补默认速度，音符 tick 与宿主试听倍率相互独立；
+- 7 项应用单元测试和 4 项公开 API 集成测试覆盖基础编辑、多轨隔离、跨轨
+  撤销重做、失败原子性与速度投影；
+- 速度编辑、pin、probe、显式 repatch、split/merge 和宿主端口尚未开放。
+
+具体调用契约见 [application.md](application.md)。
+
 ## 纵向验收
 
 基础 suite 之后的首个跨层产品场景由 `tests/vertical_slice.rs` 验收，当前 2/2
@@ -88,9 +106,9 @@ insert → edit → split → undo → redo
 `Degraded(PitchOffsetOutOfRange)`，原 patch 不变且不新建历史边。
 
 该场景用于检查跨层产品行为，不替代逐层向量，也不用来倒逼临时数据模型。
-UI、远程渲染、插件和具体工程文件格式不属于当前移植关卡。宿主 crate 已开始
-落地 HC-02 与 HC-03；下一步继续按 `docs/HOST_CONTRACTS.md` 实现
-provider/FrameContext、重放与运行期 probe 等剩余契约。
+UI、远程渲染、插件和具体工程文件格式不属于当前移植关卡。宿主 crate 已落地
+HC-02 与 HC-03；形式化契约不再自动扩成产品路线图。当前先扩展
+`parhelion-app` 的窄用例，再通过显式宿主端口接入真实 probe 与引擎。
 
 ## 常规验证
 

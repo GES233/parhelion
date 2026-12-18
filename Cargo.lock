@@ -134,6 +134,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "parhelion-app"
+version = "0.1.0"
+dependencies = [
+ "num-bigint",
+ "num-traits",
+ "parhelion",
+]
+
+[[package]]
 name = "parhelion-editing"
 version = "0.1.0"
 dependencies = [
