@@ -1,5 +1,12 @@
+mod pipeline;
+mod synth;
+
+use std::time::Duration;
+
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use parhelion_app::{EditOutcome, HistoryPin, NewNote, NoteContent, SvsSession};
+use pipeline::PitchEngineKind;
+use synth::{AudioPlayer, PlaybackState, VoiceBody};
 
 const LOW: i64 = 48;
 const HIGH: i64 = 83;
@@ -36,6 +43,10 @@ struct Editor {
     status: String,
     font_loaded: bool,
     drag_pin: Option<(HistoryPin, f32)>,
+    player: AudioPlayer,
+    voice_body: VoiceBody,
+    pitch_engine: PitchEngineKind,
+    preview_bpm: f64,
 }
 
 impl Editor {
@@ -105,6 +116,39 @@ impl Editor {
             status: "已载入示例乐句 · 双击空白添加音符，点击音符编辑".into(),
             font_loaded,
             drag_pin: None,
+            player: AudioPlayer::new(),
+            voice_body: VoiceBody::Female,
+            pitch_engine: PitchEngineKind::ChimeraDefault,
+            preview_bpm: 120.0,
+        }
+    }
+
+    fn toggle_playback(&mut self) {
+        match self.player.state() {
+            PlaybackState::Idle => {
+                let snapshot = self.session.snapshot();
+                let Some(track) = snapshot.track(&self.track) else {
+                    self.status = "未找到当前声乐轨".into();
+                    return;
+                };
+                let notes = track.notes.clone();
+                let tpqn = snapshot.timeline.tpqn;
+                let pitch_stage = self.pitch_engine.build();
+                match self.player.start_render(
+                    notes,
+                    tpqn,
+                    self.preview_bpm,
+                    self.voice_body,
+                    pitch_stage,
+                ) {
+                    Ok(()) => self.status = "Chimera 渲染中…".into(),
+                    Err(error) => self.status = error,
+                }
+            }
+            PlaybackState::Rendering | PlaybackState::Playing => {
+                self.player.stop();
+                self.status = "已停止试听".into();
+            }
         }
     }
 
@@ -338,12 +382,23 @@ impl Editor {
 
 impl eframe::App for Editor {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if let Some(result) = self.player.poll() {
+            self.status = match result {
+                Ok(message) | Err(message) => message,
+            };
+        }
+        if !matches!(self.player.state(), PlaybackState::Idle) {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
         if !ctx.wants_keyboard_input() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
                 self.history(false);
             }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)) {
                 self.history(true);
+            }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+                self.toggle_playback();
             }
         }
         let snapshot = self.session.snapshot();
@@ -366,7 +421,38 @@ impl eframe::App for Editor {
                     self.history(true);
                 }
                 ui.separator();
-                ui.label("BPM：未设置");
+                let play_label = match self.player.state() {
+                    PlaybackState::Idle => "▶ 试听",
+                    PlaybackState::Rendering => "⏳ 渲染中…",
+                    PlaybackState::Playing => "⏹ 停止",
+                };
+                if ui.button(play_label).clicked() {
+                    self.toggle_playback();
+                }
+                egui::ComboBox::from_id_salt("voice-body")
+                    .width(68.0)
+                    .selected_text(self.voice_body.label())
+                    .show_ui(ui, |ui| {
+                        for body in VoiceBody::ALL {
+                            ui.selectable_value(&mut self.voice_body, body, body.label());
+                        }
+                    });
+                egui::ComboBox::from_id_salt("pitch-engine")
+                    .width(132.0)
+                    .selected_text(self.pitch_engine.label())
+                    .show_ui(ui, |ui| {
+                        for engine in PitchEngineKind::ALL {
+                            ui.selectable_value(&mut self.pitch_engine, engine, engine.label());
+                        }
+                    });
+                ui.label("试听 BPM");
+                ui.add(
+                    egui::DragValue::new(&mut self.preview_bpm)
+                        .range(40.0..=240.0)
+                        .speed(1.0)
+                        .max_decimals(0),
+                );
+                ui.separator();
                 egui::ComboBox::from_label("吸附")
                     .selected_text(format!("1/{}", 1920 / self.snap))
                     .show_ui(ui, |ui| {
@@ -382,7 +468,7 @@ impl eframe::App for Editor {
             ui.horizontal(|ui| {
                 ui.label(&self.status);
                 ui.separator();
-                ui.weak("未接歌声引擎 · 暂不可试听 · 关闭后不保存");
+                ui.weak("Chimera 物理建模引擎 · 空格键试听/停止 · 关闭后不保存");
             });
             if !self.font_loaded {
                 ui.colored_label(
