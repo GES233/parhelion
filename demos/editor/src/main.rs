@@ -1,12 +1,17 @@
 mod pipeline;
+mod project;
 mod synth;
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use parhelion_app::{EditOutcome, HistoryPin, NewNote, NoteContent, SvsSession};
-use pipeline::PitchEngineKind;
+use pipeline::{LEAD_IN_SEC, PitchEngineKind};
 use synth::{AudioPlayer, PlaybackState, VoiceBody};
+
+const DEFAULT_PROJECT_FILE: &str = "parhelion-demo.json";
+const DEFAULT_WAV_FILE: &str = "parhelion-demo.wav";
 
 const LOW: i64 = 48;
 const HIGH: i64 = 83;
@@ -150,6 +155,46 @@ impl Editor {
                 self.status = "已停止试听".into();
             }
         }
+    }
+
+    fn save_to_disk(&mut self) {
+        let path = PathBuf::from(DEFAULT_PROJECT_FILE);
+        let snapshot = self.session.snapshot();
+        self.status = match project::save_project(
+            &path,
+            &snapshot,
+            self.preview_bpm,
+            self.voice_body,
+            self.pitch_engine,
+        ) {
+            Ok(()) => format!("已保存工程至 {}", path.display()),
+            Err(error) => error,
+        };
+    }
+
+    fn load_from_disk(&mut self) {
+        let path = PathBuf::from(DEFAULT_PROJECT_FILE);
+        match project::load_project(&path) {
+            Ok(loaded) => {
+                self.player.stop();
+                self.session = loaded.session;
+                self.track = loaded.initial_track;
+                self.preview_bpm = loaded.preview_bpm;
+                self.voice_body = loaded.voice_body;
+                self.pitch_engine = loaded.pitch_engine;
+                self.draft = None;
+                self.status = format!("已载入工程 {}", path.display());
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn export_wav(&mut self) {
+        let path = PathBuf::from(DEFAULT_WAV_FILE);
+        self.status = match self.player.export_last_wav(&path) {
+            Ok(secs) => format!("已导出 WAV（{secs:.1}s）至 {}", path.display()),
+            Err(error) => error,
+        };
     }
 
     fn report(&mut self, result: Result<EditOutcome, parhelion_app::AppError>, action: &str) {
@@ -346,6 +391,20 @@ impl Editor {
                         note.end_tick
                     ));
                 }
+                if let Some(secs) = self.player.playback_seconds() {
+                    let song_sec = (secs - LEAD_IN_SEC).max(0.0);
+                    let playhead_beats = song_sec * (self.preview_bpm / 60.0);
+                    let playhead_x = rect.left() + KEY + playhead_beats as f32 * beat;
+                    if playhead_x >= rect.left() + KEY && playhead_x <= rect.right() {
+                        painter.line_segment(
+                            [
+                                Pos2::new(playhead_x, rect.top()),
+                                Pos2::new(playhead_x, rect.bottom()),
+                            ],
+                            Stroke::new(2.0, Color32::from_rgb(245, 95, 95)),
+                        );
+                    }
+                }
                 if response.double_clicked()
                     && let Some(pos) = response.interact_pointer_pos()
                 {
@@ -388,7 +447,7 @@ impl eframe::App for Editor {
             };
         }
         if !matches!(self.player.state(), PlaybackState::Idle) {
-            ctx.request_repaint_after(Duration::from_millis(50));
+            ctx.request_repaint_after(Duration::from_millis(16));
         }
         if !ctx.wants_keyboard_input() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
@@ -396,6 +455,9 @@ impl eframe::App for Editor {
             }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)) {
                 self.history(true);
+            }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
+                self.save_to_disk();
             }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
                 self.toggle_playback();
@@ -453,6 +515,22 @@ impl eframe::App for Editor {
                         .max_decimals(0),
                 );
                 ui.separator();
+                if ui.button("保存").clicked() {
+                    self.save_to_disk();
+                }
+                if ui.button("打开").clicked() {
+                    self.load_from_disk();
+                }
+                if ui
+                    .add_enabled(
+                        self.player.has_rendered_audio(),
+                        egui::Button::new("导出 WAV"),
+                    )
+                    .clicked()
+                {
+                    self.export_wav();
+                }
+                ui.separator();
                 egui::ComboBox::from_label("吸附")
                     .selected_text(format!("1/{}", 1920 / self.snap))
                     .show_ui(ui, |ui| {
@@ -468,7 +546,7 @@ impl eframe::App for Editor {
             ui.horizontal(|ui| {
                 ui.label(&self.status);
                 ui.separator();
-                ui.weak("Chimera 物理建模引擎 · 空格键试听/停止 · 关闭后不保存");
+                ui.weak("Chimera 物理建模引擎 · 空格键试听/停止 · Ctrl+S 保存工程");
             });
             if !self.font_loaded {
                 ui.colored_label(

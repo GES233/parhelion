@@ -13,11 +13,12 @@ use chimera::phonetics::sing::{SongOptions, SungNote, midi_to_hz, plan_song};
 use chimera::phonetics::syllables::{Lang, lyrics_in};
 use chimera::voice::human_voice::{HumanVoice, SourcePatch};
 use parhelion_app::NoteView;
+use serde::{Deserialize, Serialize};
 
 use crate::synth::{SAMPLE_RATE, VoiceBody, load_mandarin_lexicon};
 
 const FS: f64 = SAMPLE_RATE as f64;
-const LEAD_IN_SEC: f64 = 0.15;
+pub const LEAD_IN_SEC: f64 = 0.15;
 
 /// 引擎无关的音符时间轴输入（Stage 0 Artifact）。
 #[derive(Clone, Debug)]
@@ -68,7 +69,7 @@ pub trait PitchStage: Send + Sync {
     fn run(&self, notes: &[TimelineNote], end_sec: f64) -> Result<PitchCurve, String>;
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum PitchEngineKind {
     ChimeraDefault,
     Portamento,

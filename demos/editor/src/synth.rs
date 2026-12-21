@@ -1,5 +1,6 @@
+use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
@@ -7,13 +8,14 @@ use std::time::Duration;
 use chimera::anatomy::human::{BODY_CHILD, BODY_FEMALE, BODY_MALE, HumanBody};
 use chimera::phonetics::mandarin::MandarinLexicon;
 use parhelion_app::NoteView;
-use rodio::{OutputStream, Sink, buffer::SamplesBuffer};
+use rodio::{OutputStream, Sink, Source};
+use serde::{Deserialize, Serialize};
 
 use crate::pipeline::{PipelineCache, PipelineOutput, PitchStage, run_pipeline};
 
 pub const SAMPLE_RATE: u32 = 48_000;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum VoiceBody {
     Male,
     Female,
@@ -64,10 +66,51 @@ struct PendingRender {
     cancel: Arc<AtomicBool>,
 }
 
+/// 带采样计数器的单声道音频源：每真正向声卡输出一个采样就累加 `played_samples`。
+struct TrackedSamples {
+    samples: Vec<f32>,
+    index: usize,
+    sample_rate: u32,
+    played_samples: Arc<AtomicU64>,
+}
+
+impl Iterator for TrackedSamples {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let sample = *self.samples.get(self.index)?;
+        self.index += 1;
+        self.played_samples.fetch_add(1, Ordering::Relaxed);
+        Some(sample)
+    }
+}
+
+impl Source for TrackedSamples {
+    fn current_frame_len(&self) -> Option<usize> {
+        Some(self.samples.len().saturating_sub(self.index))
+    }
+
+    fn channels(&self) -> u16 {
+        1
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        Some(Duration::from_secs_f64(
+            self.samples.len() as f64 / self.sample_rate as f64,
+        ))
+    }
+}
+
 pub struct AudioPlayer {
     audio_tx: Sender<AudioCmd>,
     audio_err_rx: Receiver<String>,
     playing: Arc<AtomicBool>,
+    played_samples: Arc<AtomicU64>,
+    last_samples: Option<Vec<f32>>,
     pending: Option<PendingRender>,
     cache: PipelineCache,
 }
@@ -79,9 +122,18 @@ impl AudioPlayer {
         let (err_tx, audio_err_rx) = mpsc::channel::<String>();
         let playing = Arc::new(AtomicBool::new(false));
         let playing_worker = Arc::clone(&playing);
+        let played_samples = Arc::new(AtomicU64::new(0));
+        let played_worker = Arc::clone(&played_samples);
 
         thread::spawn(move || {
-            let mut output: Option<(OutputStream, Sink)> = None;
+            // 启动时预热音频输出流，消除首次试听的设备冷启动延迟
+            let mut output: Option<(OutputStream, Sink)> = OutputStream::try_default()
+                .and_then(|(stream, handle)| {
+                    Sink::try_new(&handle)
+                        .map(|sink| (stream, sink))
+                        .map_err(|_| rodio::StreamError::NoDevice)
+                })
+                .ok();
             loop {
                 match cmd_rx.recv_timeout(Duration::from_millis(50)) {
                     Ok(AudioCmd::Play(samples)) => {
@@ -101,7 +153,13 @@ impl AudioPlayer {
                         }
                         if let Some((_, sink)) = &output {
                             sink.stop();
-                            sink.append(SamplesBuffer::new(1, SAMPLE_RATE, samples));
+                            played_worker.store(0, Ordering::Relaxed);
+                            sink.append(TrackedSamples {
+                                samples,
+                                index: 0,
+                                sample_rate: SAMPLE_RATE,
+                                played_samples: Arc::clone(&played_worker),
+                            });
                             sink.play();
                             playing_worker.store(true, Ordering::Relaxed);
                         }
@@ -110,6 +168,7 @@ impl AudioPlayer {
                         if let Some((_, sink)) = &output {
                             sink.stop();
                         }
+                        played_worker.store(0, Ordering::Relaxed);
                         playing_worker.store(false, Ordering::Relaxed);
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -128,6 +187,8 @@ impl AudioPlayer {
             audio_tx,
             audio_err_rx,
             playing,
+            played_samples,
+            last_samples: None,
             pending: None,
             cache: PipelineCache::default(),
         }
@@ -149,6 +210,26 @@ impl AudioPlayer {
         }
         let _ = self.audio_tx.send(AudioCmd::Stop);
         self.playing.store(false, Ordering::Relaxed);
+        self.played_samples.store(0, Ordering::Relaxed);
+    }
+
+    pub fn playback_seconds(&self) -> Option<f64> {
+        if !self.playing.load(Ordering::Relaxed) {
+            return None;
+        }
+        Some(self.played_samples.load(Ordering::Relaxed) as f64 / SAMPLE_RATE as f64)
+    }
+
+    pub fn has_rendered_audio(&self) -> bool {
+        self.last_samples.is_some()
+    }
+
+    pub fn export_last_wav(&self, path: &Path) -> Result<f64, String> {
+        let Some(samples) = &self.last_samples else {
+            return Err("请先点击“试听”渲染音频后再导出 WAV".into());
+        };
+        write_wav_pcm16(path, samples, SAMPLE_RATE)?;
+        Ok(samples.len() as f64 / SAMPLE_RATE as f64)
     }
 
     pub fn start_render(
@@ -193,6 +274,9 @@ impl AudioPlayer {
             Ok(Ok(output)) => {
                 self.pending = None;
                 self.cache = output.cache;
+                self.last_samples = Some(output.samples.clone());
+                self.played_samples.store(0, Ordering::Relaxed);
+                self.playing.store(true, Ordering::Relaxed);
                 let _ = self.audio_tx.send(AudioCmd::Play(output.samples));
                 Some(Ok(output.summary))
             }
@@ -255,4 +339,29 @@ pub fn load_mandarin_lexicon() -> MandarinLexicon {
         lex.load(&text);
     }
     lex
+}
+
+/// 将单声道 f32 采样写入标准 16-bit PCM WAV 文件。
+pub fn write_wav_pcm16(path: &Path, samples: &[f32], sample_rate: u32) -> Result<(), String> {
+    let data_bytes = (samples.len() * 2) as u32;
+    let mut buf = Vec::with_capacity(44 + data_bytes as usize);
+    buf.extend_from_slice(b"RIFF");
+    buf.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    buf.extend_from_slice(b"WAVE");
+    buf.extend_from_slice(b"fmt ");
+    buf.extend_from_slice(&16u32.to_le_bytes()); // PCM chunk size
+    buf.extend_from_slice(&1u16.to_le_bytes()); // PCM format
+    buf.extend_from_slice(&1u16.to_le_bytes()); // mono
+    buf.extend_from_slice(&sample_rate.to_le_bytes());
+    buf.extend_from_slice(&(sample_rate * 2).to_le_bytes()); // byte rate
+    buf.extend_from_slice(&2u16.to_le_bytes()); // block align
+    buf.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    buf.extend_from_slice(b"data");
+    buf.extend_from_slice(&data_bytes.to_le_bytes());
+    for &sample in samples {
+        let clamped = sample.clamp(-1.0, 1.0);
+        let pcm = (clamped * i16::MAX as f32).round() as i16;
+        buf.extend_from_slice(&pcm.to_le_bytes());
+    }
+    std::fs::write(path, buf).map_err(|error| format!("写入 WAV 失败：{error}"))
 }
