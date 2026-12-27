@@ -10,5 +10,8 @@ num-bigint.workspace = true
 num-traits.workspace = true
 parhelion = { path = "../.." }
 
+[dev-dependencies]
+parhelion-host = { path = "../host" }
+
 [lints]
 workspace = true

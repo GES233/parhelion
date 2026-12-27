@@ -6,10 +6,23 @@
 //! 插入或修改音符、undo/redo，以及读取界面快照。领域对象的泛型参数、底层
 //! `SvsCommand` 的构造、版本旁表和 `History` 重放入口都留在门内。
 //!
-//! 首版刻意只覆盖乐谱编辑与历史。pin、probe、repatch 以及宿主端口尚未从这里
-//! 暴露；它们会在具体用例明确后加入，而不是先把内核的全部表面抄到应用层。
+//! 当前已覆盖多轨音符编辑、时值/手势（拆/合/跨轨拖动与预检）、全局速度写入、
+//! 经 [`PinHost`] 显式注入的手调（pin）检查/挂载/重适配/越界比例重排，以及
+//! 历史节点投影与游标跳转。
 
 use std::fmt;
+
+mod pins;
+mod score_edit;
+
+pub use pins::{
+    CurvePoint, DurationSegmentView, LocalPoint, PinCheckReport, PinDraft, PinHost, PinIssueReason,
+    PinIssueView, PinKind, PinStatus, PinUpsert, PinView, RepatchAction, RepatchItemView,
+    RepatchOutcome, RepatchPreview, note_member_index,
+};
+pub use score_edit::{
+    GesturePreview, GestureRequest, HistoryNodeView, InitialTrack, NoteAddress, NoteRetime,
+};
 
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
@@ -19,9 +32,10 @@ use parhelion::{
         track::{Delta, SideChanges, TrackElement, TrackKind},
         workspace::{TrackBatch, WorkspaceError},
     },
+    gestures::GestureError,
     history::{DEFAULT_CHECKPOINT_INTERVAL, DEFAULT_MAX_EDGES, HistoryError},
     pin::PinNote,
-    pin_lifecycle::{SvsCommand, SvsExtras, SvsHistory, SvsTrack, SvsWorkspace},
+    pin_lifecycle::{LifecycleError, SvsCommand, SvsExtras, SvsHistory, SvsTrack, SvsWorkspace},
     temporal::{coord::Coord, op::Op},
 };
 
@@ -189,6 +203,8 @@ pub enum AppError {
     },
     NothingToUndo,
     NothingToRedo,
+    Pin(LifecycleError),
+    Gesture(GestureError),
     Rejected(String),
     InvariantViolation(String),
 }
@@ -208,6 +224,8 @@ impl fmt::Display for AppError {
             ),
             Self::NothingToUndo => formatter.write_str("there is nothing to undo"),
             Self::NothingToRedo => formatter.write_str("there is nothing to redo"),
+            Self::Pin(error) => write!(formatter, "pin operation was rejected: {error:?}"),
+            Self::Gesture(error) => write!(formatter, "gesture was rejected: {error:?}"),
             Self::Rejected(reason) => write!(formatter, "the edit was rejected: {reason}"),
             Self::InvariantViolation(reason) => {
                 write!(formatter, "application invariant was violated: {reason}")
@@ -254,35 +272,12 @@ impl SvsSession {
 
     /// 读取当前工程在应用层可见的投影。
     pub fn snapshot(&self) -> SessionSnapshot {
-        let workspace = &self.history.present;
-        let tracks = workspace
-            .tracks
-            .iter()
-            .map(|(id, track)| TrackView {
-                id: id.clone(),
-                notes: track
-                    .space
-                    .ids
-                    .iter()
-                    .filter_map(|id| note_by_id(track, id))
-                    .map(note_view)
-                    .collect(),
-            })
-            .collect();
-        SessionSnapshot {
-            history_pin: self.history_pin(),
-            tracks,
-            timeline: TimelineSnapshot {
-                tpqn: workspace.tpqn,
-                tempo_events: workspace
-                    .current_tempo_steps()
-                    .into_iter()
-                    .map(|(tick, milli_bpm)| TempoEvent { tick, milli_bpm })
-                    .collect(),
-            },
-            can_undo: self.history.cursor > self.history.root_seq,
-            can_redo: self.history.cursor < self.history.seq,
-        }
+        project_snapshot(
+            &self.history.present,
+            self.history_pin(),
+            self.history.cursor > self.history.root_seq,
+            self.history.cursor < self.history.seq,
+        )
     }
 
     /// 插入一个音符。新音符必须带非空时间跨度。
@@ -524,6 +519,42 @@ impl SvsSession {
             history_pin: self.history_pin(),
             changed: true,
         })
+    }
+}
+
+fn project_snapshot(
+    workspace: &SvsWorkspace,
+    history_pin: HistoryPin,
+    can_undo: bool,
+    can_redo: bool,
+) -> SessionSnapshot {
+    let tracks = workspace
+        .tracks
+        .iter()
+        .map(|(id, track)| TrackView {
+            id: id.clone(),
+            notes: track
+                .space
+                .ids
+                .iter()
+                .filter_map(|id| note_by_id(track, id))
+                .map(note_view)
+                .collect(),
+        })
+        .collect();
+    SessionSnapshot {
+        history_pin,
+        tracks,
+        timeline: TimelineSnapshot {
+            tpqn: workspace.tpqn,
+            tempo_events: workspace
+                .current_tempo_steps()
+                .into_iter()
+                .map(|(tick, milli_bpm)| TempoEvent { tick, milli_bpm })
+                .collect(),
+        },
+        can_undo,
+        can_redo,
     }
 }
 

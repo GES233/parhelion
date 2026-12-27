@@ -140,6 +140,7 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "parhelion",
+ "parhelion-host",
 ]
 
 [[package]]
