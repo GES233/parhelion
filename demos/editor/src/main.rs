@@ -10,6 +10,7 @@ mod curve;
 mod hero;
 mod icons;
 mod inspector;
+mod midi;
 mod phonetics;
 mod pipeline;
 mod project;
@@ -2161,6 +2162,31 @@ impl Editor {
             self.flash("请填写工程文件路径", StatusKind::Warn, ctx);
             return;
         }
+        let is_midi = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"));
+        if is_midi {
+            let snap = self.session.snapshot();
+            match midi::export_midi(&snap).and_then(|bytes| {
+                std::fs::write(&path, bytes).map_err(|e| format!("写入 MIDI 失败：{e}"))
+            }) {
+                Ok(()) => {
+                    self.file_modal = None;
+                    self.flash(
+                        format!(
+                            "已导出标准 MIDI 至 {}（{} 轨）",
+                            path.display(),
+                            snap.tracks.len()
+                        ),
+                        StatusKind::Good,
+                        ctx,
+                    );
+                }
+                Err(error) => self.flash(error, StatusKind::Error, ctx),
+            }
+            return;
+        }
         match project::save_project(
             &path,
             &self.session,
@@ -2184,6 +2210,67 @@ impl Editor {
 
     pub fn load_project_now(&mut self, ctx: &egui::Context) {
         let path = PathBuf::from(self.file_path_input.trim());
+        let is_midi = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"));
+        if is_midi {
+            let result = std::fs::read(&path)
+                .map_err(|e| format!("读取 MIDI 失败：{e}"))
+                .and_then(|bytes| midi::import_midi(&bytes))
+                .and_then(|imported| {
+                    let track_count = imported.tracks.len();
+                    let first_track = imported
+                        .tracks
+                        .first()
+                        .map(|t| t.id.clone())
+                        .unwrap_or_else(|| "lead".to_owned());
+                    let tempo = imported.tempo_milli_bpm;
+                    SvsSession::from_score(
+                        "parhelion-midi",
+                        imported.tracks,
+                        midi::TARGET_TPQN,
+                        Some(u64::from(tempo)),
+                        Vec::new(),
+                        &self.pin_host(),
+                    )
+                    .map(|session| (session, first_track, track_count, tempo))
+                    .map_err(|e| format!("构建会话失败：{e:?}"))
+                });
+            match result {
+                Ok((session, first_track, track_count, tempo)) => {
+                    self.player.stop();
+                    self.session = session;
+                    self.track = first_track;
+                    self.selected.clear();
+                    self.draft = None;
+                    self.preview_node = None;
+                    self.pending_gesture = None;
+                    self.file_modal = None;
+                    self.project_path = self.file_path_input.trim().to_owned();
+                    self.displayed_pin = self.session.history_pin();
+                    self.saved_history_pin = self.displayed_pin;
+                    self.score_cache_key = None;
+                    self.curve_cache_key = None;
+                    self.receipt_key = None;
+                    self.scene = DemoScene::Studio;
+                    self.select_first_note_or_clear();
+                    self.refresh_caches();
+                    self.flash(
+                        format!(
+                            "已导入 MIDI {} · {} 轨 · {:.1} BPM",
+                            path.display(),
+                            track_count,
+                            tempo as f64 / 1000.0
+                        ),
+                        StatusKind::Good,
+                        ctx,
+                    );
+                }
+                Err(error) => self.flash(error, StatusKind::Error, ctx),
+            }
+            return;
+        }
         match project::load_project(&path, &self.pin_host()) {
             Ok(loaded) => {
                 self.player.stop();
@@ -3418,6 +3505,24 @@ impl Editor {
                 } else {
                     "有未存盘改动"
                 };
+                if let Some(adapter) = self
+                    .adapters
+                    .ids()
+                    .first()
+                    .and_then(|id| self.adapters.get(id))
+                {
+                    let dag = adapter.dag_spec();
+                    ui.label(rich_mono(
+                        format!(
+                            "DAG: {} ({} 阶段)",
+                            adapter.display_name(),
+                            dag.stages.len()
+                        ),
+                        11.0,
+                        SKY,
+                    ));
+                    ui.label(rich("·", 11.0, TEXT_MUTED));
+                }
                 ui.label(rich(dirty, 11.0, TEXT_MUTED));
                 ui.separator();
                 let hint = if ctx.wants_keyboard_input() {
@@ -3442,8 +3547,8 @@ impl Editor {
         if let Some(mode) = self.file_modal {
             let mut open = true;
             egui::Window::new(match mode {
-                FileModalMode::Open => "打开工程 JSON",
-                FileModalMode::SaveAs => "另存工程",
+                FileModalMode::Open => "打开工程 JSON / 导入 MIDI",
+                FileModalMode::SaveAs => "另存工程 JSON / 导出 MIDI",
             })
             .open(&mut open)
             .collapsible(false)
@@ -3467,7 +3572,7 @@ impl Editor {
                 );
                 ui.add_space(6.0);
                 ui.label(rich(
-                    "工程 JSON 保存音符、读音、速度与全部手调状态；重新打开后撤销栈从干净初始版本开始。",
+                    "支持 .json 工程（含全部手调与冲突状态）及标准 .mid MIDI 导入导出；重新打开后撤销栈从干净初始版本开始。",
                     11.0,
                     TEXT_MUTED,
                 ));

@@ -20,6 +20,7 @@ demo-harness = ["dep:image"]
 chimera = { git = "https://github.com/jamesondh/chimera-vocal-synth" }
 eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+midly = "0.5"
 parhelion-app = { path = "../../crates/app" }
 parhelion-host = { path = "../../crates/host" }
 rodio = { version = "0.20", default-features = false }
