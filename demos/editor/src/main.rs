@@ -2,9 +2,11 @@
 
 mod adapter;
 mod audio;
+#[cfg(feature = "demo-harness")]
 mod automation;
 mod controller;
 mod curve;
+#[cfg(feature = "demo-harness")]
 mod hero;
 mod icons;
 mod inspector;
@@ -492,7 +494,10 @@ pub struct Editor {
     pub receipt_plan: Option<RepatchPreview>,
 
     pub host_mint: &'static (dyn Fn(u64, u64) -> String + 'static),
+    pub adapters: adapter::AdapterRegistry,
+    #[cfg(feature = "demo-harness")]
     pub capture: Option<automation::CaptureRunner>,
+    #[cfg(feature = "demo-harness")]
     pub play: Option<automation::PlayDriver>,
     pub sim_time_override: Option<f64>,
     pub virtual_playhead_tick: Option<f64>,
@@ -667,14 +672,32 @@ fn scene_session(scene: DemoScene, host: &PinHost<'_>) -> SvsSession {
 }
 
 impl Editor {
+    pub fn is_sequence_capture(&self) -> bool {
+        #[cfg(feature = "demo-harness")]
+        {
+            self.capture.as_ref().is_some_and(|c| c.is_sequence())
+        }
+        #[cfg(not(feature = "demo-harness"))]
+        {
+            false
+        }
+    }
+
     pub fn new(
         cc: &eframe::CreationContext<'_>,
-        capture: Option<automation::CaptureRunner>,
+        #[cfg(feature = "demo-harness")] capture: Option<automation::CaptureRunner>,
         initial_scene: Option<DemoScene>,
     ) -> Self {
         theme::configure(&cc.egui_ctx);
-        let offline = capture.is_some();
+        #[cfg(feature = "demo-harness")]
         let capture_mode = capture.is_some();
+        #[cfg(not(feature = "demo-harness"))]
+        let capture_mode = false;
+        let offline = capture_mode;
+        let mut adapters = adapter::AdapterRegistry::new();
+        adapters
+            .register(std::sync::Arc::new(adapter::chimera::ChimeraAdapter::new()))
+            .expect("built-in Chimera adapter DAG must be valid");
         let session = scene_session(
             DemoScene::Studio,
             &PinHost {
@@ -763,7 +786,10 @@ impl Editor {
             receipt_key: None,
             receipt_plan: None,
             host_mint: static_mint_port(),
+            adapters,
+            #[cfg(feature = "demo-harness")]
             capture,
+            #[cfg(feature = "demo-harness")]
             play: automation::PlayDriver::from_args(&std::env::args().collect::<Vec<_>>()),
             sim_time_override: None,
             virtual_playhead_tick: None,
@@ -2313,7 +2339,7 @@ impl Editor {
     /// 供后台交互回放 ack 使用的只读 UI 几何与状态投影（不进入生产语义路径）。
     pub fn debug_ui_state(&self, ctx: &egui::Context) -> serde_json::Value {
         let screen = ctx.screen_rect();
-        let is_seq = self.capture.as_ref().is_some_and(|c| c.is_sequence());
+        let is_seq = self.is_sequence_capture();
         let status_h = if is_seq { 62.0 } else { 26.0 };
         let area = Rect::from_min_max(
             Pos2::new(214.0, 56.0),
@@ -3569,10 +3595,16 @@ pub fn track_display_name(id: &str) -> String {
 }
 
 fn main() -> eframe::Result {
-    let args: Vec<String> = std::env::args().collect();
-    let initial_scene = automation::initial_scene_from_args(&args);
-    let capture = automation::CaptureRunner::from_args(&args);
-    let is_capture = capture.is_some();
+    #[cfg(feature = "demo-harness")]
+    let (initial_scene, capture, is_capture) = {
+        let args: Vec<String> = std::env::args().collect();
+        let initial_scene = automation::initial_scene_from_args(&args);
+        let capture = automation::CaptureRunner::from_args(&args);
+        let is_capture = capture.is_some();
+        (initial_scene, capture, is_capture)
+    };
+    #[cfg(not(feature = "demo-harness"))]
+    let (initial_scene, is_capture): (Option<DemoScene>, bool) = (None, false);
     // 125% DPI 下 1536×864 逻辑点 = 1920×1080 物理像素；无边框避免标题栏挤占工作区。
     let initial_size = if is_capture {
         Vec2::new(1536.0, 864.0)
@@ -3600,7 +3632,13 @@ fn main() -> eframe::Result {
             persist_window: false,
             ..Default::default()
         },
-        Box::new(move |cc| Ok(Box::new(Editor::new(cc, capture, initial_scene)))),
+        Box::new(move |cc| {
+            #[cfg(feature = "demo-harness")]
+            let app = Editor::new(cc, capture, initial_scene);
+            #[cfg(not(feature = "demo-harness"))]
+            let app = Editor::new(cc, initial_scene);
+            Ok(Box::new(app))
+        }),
     )
 }
 
@@ -3624,6 +3662,7 @@ impl eframe::App for Editor {
             }
         }
         // 截图回读与确定性脚本推进放在最前，保证每个逻辑帧只推进一次模拟时间。
+        #[cfg(feature = "demo-harness")]
         if self.capture.is_some() {
             let mut cap = self.capture.take().expect("capture checked above");
             cap.process_before_ui(ctx, self);
@@ -3642,8 +3681,11 @@ impl eframe::App for Editor {
         }
 
         self.displayed_pin = self.session.history_pin();
-        let is_seq_cap = self.capture.as_ref().is_some_and(|c| c.is_sequence());
+        let is_seq_cap = self.is_sequence_capture();
+        #[cfg(feature = "demo-harness")]
         let cap_drives = self.capture.as_ref().is_some_and(|c| c.drives_simulation());
+        #[cfg(not(feature = "demo-harness"))]
+        let cap_drives = false;
         if !cap_drives || is_seq_cap {
             // 序列模式同样运行真实快捷键处理，使注入的 Ctrl+Z / Esc / V 等事件走真实处理路径。
             self.handle_shortcuts(ctx);
@@ -3667,7 +3709,7 @@ impl eframe::App for Editor {
             .show(ctx, |root| {
                 let screen = root.max_rect();
                 let top_h = 56.0;
-                let is_seq_capture = self.capture.as_ref().is_some_and(|c| c.is_sequence());
+                let is_seq_capture = self.is_sequence_capture();
                 let status_h = if is_seq_capture { 62.0 } else { 26.0 };
                 let left_w = 214.0;
                 let right_w = 340.0;
@@ -3744,6 +3786,7 @@ impl eframe::App for Editor {
         self.card_spotlight
             .retain(|(_, at)| now - *at < EXPLAIN_ANIM_SEC);
 
+        #[cfg(feature = "demo-harness")]
         if self.play.is_some() {
             let mut play = self.play.take().expect("play checked above");
             let ui_state = self.debug_ui_state(ctx);
@@ -3751,6 +3794,7 @@ impl eframe::App for Editor {
             self.play = Some(play);
         }
 
+        #[cfg(feature = "demo-harness")]
         if self.capture.is_some() {
             let mut cap = self.capture.take().expect("capture checked above");
             cap.after_ui_rendered(ctx);
@@ -3758,6 +3802,7 @@ impl eframe::App for Editor {
         }
     }
 
+    #[cfg(feature = "demo-harness")]
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if let Some(play) = self.play.as_mut() {
             play.raw_input_hook(ctx, raw_input);

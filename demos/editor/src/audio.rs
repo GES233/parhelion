@@ -219,6 +219,7 @@ pub fn apply_room_reverb(pcm: &mut StereoPcm, wet: f32) {
 }
 
 /// 温暖低音量的合成 pad 底床（用于非试听段落消除数字死寂，电平远低于歌声与旁白）。
+#[cfg(feature = "demo-harness")]
 pub fn synth_pad(freqs: &[f64], dur_sec: f64, amp: f32) -> StereoPcm {
     let n = (dur_sec * SR).round() as usize;
     let mut left = vec![0.0f32; n];
@@ -259,6 +260,7 @@ pub fn synth_pad(freqs: &[f64], dur_sec: f64, amp: f32) -> StereoPcm {
     StereoPcm { left, right }
 }
 
+#[cfg(feature = "demo-harness")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiSfxKind {
     Tick,
@@ -271,8 +273,10 @@ pub enum UiSfxKind {
     Whoosh,
 }
 
+#[cfg(feature = "demo-harness")]
 struct Lcg(u64);
 
+#[cfg(feature = "demo-harness")]
 impl Lcg {
     fn next_unit(&mut self) -> f32 {
         self.0 = self
@@ -284,6 +288,7 @@ impl Lcg {
 }
 
 /// 克制的界面反馈音效（供分镜关键动作使用，时长 0.03s–0.55s）。
+#[cfg(feature = "demo-harness")]
 pub fn synth_ui_sfx(kind: UiSfxKind) -> Vec<f32> {
     let mut rng = Lcg(0x9E3779B97F4A7C15);
     match kind {

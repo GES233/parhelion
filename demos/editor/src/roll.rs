@@ -401,7 +401,7 @@ impl Editor {
         ));
 
         // 字幕专用底带：sequence 模式布局已全局预留底部 62px，底带常显保持边框稳定。
-        let is_seq = self.capture.as_ref().is_some_and(|c| c.is_sequence());
+        let is_seq = self.is_sequence_capture();
         if is_seq || self.capture_caption.is_some() {
             let band = Rect::from_min_max(
                 Pos2::new(screen.left(), screen.bottom() - 62.0),
@@ -2159,7 +2159,7 @@ impl Editor {
             Sense::click_and_drag(),
         );
 
-        if self.capture.as_ref().is_none_or(|c| !c.is_sequence())
+        if !self.is_sequence_capture()
             && response.hovered()
             && self.note_drag.is_none()
             && self.curve_stroke.is_none()
@@ -4259,9 +4259,7 @@ impl Editor {
                 .find(|h| (h.x - pos.x).abs() < 7.0 && (h.y - pos.y).abs() < 14.0)
         {
             ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            if self.duration_boundary_drag.is_none()
-                && self.capture.as_ref().is_none_or(|c| !c.is_sequence())
-            {
+            if self.duration_boundary_drag.is_none() && !self.is_sequence_capture() {
                 let tip = if hit.drag_left_edge {
                     "拖左缘改提前量 · 主韵起点不动"
                 } else {
