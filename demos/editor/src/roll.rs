@@ -1387,18 +1387,37 @@ impl Editor {
             } else if ph_tick
                 .is_some_and(|t| t >= note.start_tick as f64 && t < note.end_tick as f64)
             {
-                fill = Color32::from_rgb(66, 94, 140);
+                fill = Color32::from_rgb(62, 120, 192);
             }
-            tp.rect_filled(r, cr(3.0), fill);
+            if selected {
+                tp.rect_filled(
+                    r.expand(2.0),
+                    cr(6.5),
+                    Color32::from_rgba_unmultiplied(104, 178, 242, 42),
+                );
+            }
+            tp.rect_filled(r, cr(5.0), fill);
+            // 顶部极细镜面高光带，赋予音符玻璃质感与纵深层次。
+            if r.width() > 8.0 && r.height() > 6.0 {
+                let spec = Rect::from_min_max(
+                    Pos2::new(r.left() + 3.0, r.top() + 1.0),
+                    Pos2::new(r.right() - 3.0, r.top() + 2.5),
+                );
+                tp.rect_filled(
+                    spec,
+                    cr(1.0),
+                    Color32::from_rgba_unmultiplied(186, 224, 255, if selected { 95 } else { 52 }),
+                );
+            }
             tp.rect_stroke(
                 r,
-                cr(3.0),
+                cr(5.0),
                 Stroke::new(
                     if selected { 1.5 } else { 1.0 },
                     if selected {
                         SELECTION
                     } else {
-                        NOTE_BORDER.gamma_multiply(0.85)
+                        NOTE_BORDER.gamma_multiply(0.78)
                     },
                 ),
                 StrokeKind::Inside,
@@ -1493,10 +1512,7 @@ impl Editor {
             for pts in segments_in_view(&curves.base_segments, geom, |m| {
                 pitch_to_y_f(m, roll_top, top_pitch, row_h)
             }) {
-                tp.add(Shape::line(
-                    pts,
-                    Stroke::new(1.2, CURVE_BASE.gamma_multiply(0.5)),
-                ));
+                draw_glow_polyline(&tp, &pts, CURVE_BASE.gamma_multiply(0.78), 1.4, 38);
             }
         }
 
@@ -1527,12 +1543,11 @@ impl Editor {
                     })
                     .collect();
                 if pts.len() >= 2 {
-                    let stroke = if belongs {
-                        Stroke::new(2.4, HUMAN_GOLD)
+                    if belongs {
+                        draw_glow_polyline(&tp, &pts, HUMAN_GOLD, 2.5, 76);
                     } else {
-                        Stroke::new(1.7, HUMAN_GOLD.gamma_multiply(0.78))
-                    };
-                    tp.add(Shape::line(pts, stroke));
+                        draw_glow_polyline(&tp, &pts, HUMAN_GOLD.gamma_multiply(0.82), 1.8, 42);
+                    }
                 }
             }
             for (_, pts) in &check.lowered_pitch_offsets {
@@ -1541,6 +1556,11 @@ impl Editor {
                         let pos = Pos2::new(
                             geom.tick_to_x(p.tick as f64),
                             pitch_to_y_f(m, roll_top, top_pitch, row_h),
+                        );
+                        tp.circle_filled(
+                            pos,
+                            7.0,
+                            Color32::from_rgba_unmultiplied(255, 214, 102, 42),
                         );
                         tp.circle_filled(pos, 4.6, WELL_BG);
                         tp.circle_filled(pos, 3.2, HUMAN_GOLD);
@@ -2122,7 +2142,7 @@ impl Editor {
                     Pos2::new(play_x, rect.top()),
                     Pos2::new(play_x, rect.bottom()),
                 ],
-                Stroke::new(3.4, WELL_BG),
+                Stroke::new(6.0, Color32::from_rgba_unmultiplied(120, 200, 255, 28)),
             );
             tp.line_segment(
                 [
@@ -3146,7 +3166,15 @@ impl Editor {
                     seg.push(Pos2::new(geom.tick_to_x(t), val_to_y(m_final - m_base)));
                     t += 6.0;
                 }
-                draw_poly_or_dashed(&bp, &seg, Stroke::new(2.3, HUMAN_GOLD), false);
+                // 0 音分基线与手调偏移曲线之间的半透明暖金面积带，让音高包络一眼可读。
+                let zero_y = val_to_y(0.0);
+                let area_fill = Color32::from_rgba_unmultiplied(255, 214, 102, 28);
+                for pair in seg.windows(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    let quad = vec![Pos2::new(a.x, zero_y), a, b, Pos2::new(b.x, zero_y)];
+                    bp.add(Shape::convex_polygon(quad, area_fill, Stroke::NONE));
+                }
+                draw_glow_polyline(&bp, &seg, HUMAN_GOLD, 2.3, 68);
                 for (idx, p) in pin.points.iter().enumerate() {
                     let abs_tick = note.start_tick as f64 + p.offset_tick as f64;
                     let pos = Pos2::new(

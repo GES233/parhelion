@@ -2703,10 +2703,10 @@ impl Editor {
             ui.add_space(6.0);
 
             let track_colors = [
-                NOTE_BORDER,
-                Color32::from_rgb(111, 168, 158),
-                Color32::from_rgb(184, 140, 168),
-                Color32::from_rgb(181, 155, 106),
+                SKY,
+                HARMONY_ACCENT,
+                HUMAN_GOLD,
+                Color32::from_rgb(116, 224, 198),
             ];
             let display_snap = self.display_snapshot();
             for (idx, track) in display_snap.tracks.iter().enumerate() {
@@ -2720,18 +2720,23 @@ impl Editor {
                     rect,
                     CornerRadius::ZERO,
                     if is_active {
-                        Color32::from_rgb(35, 43, 59)
+                        Color32::from_rgb(24, 31, 46)
                     } else {
                         PANEL_BG
                     },
                 );
-                if is_active {
-                    ui.painter().rect_filled(
-                        Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())),
-                        0.0,
-                        color,
-                    );
-                }
+                ui.painter().rect_filled(
+                    Rect::from_min_size(
+                        rect.min,
+                        Vec2::new(if is_active { 3.5 } else { 2.0 }, rect.height()),
+                    ),
+                    0.0,
+                    if is_active {
+                        color
+                    } else {
+                        color.gamma_multiply(0.38)
+                    },
+                );
                 ui.painter().text(
                     rect.left_top() + Vec2::new(12.0, 10.0),
                     egui::Align2::LEFT_TOP,
@@ -2783,13 +2788,13 @@ impl Editor {
                         pts.push(Pos2::new(x, y));
                     }
                     if pts.len() > 1 {
-                        ui.painter().add(egui::Shape::line(
-                            pts,
-                            Stroke::new(
-                                1.4,
-                                color.gamma_multiply(if is_active { 1.0 } else { 0.6 }),
-                            ),
-                        ));
+                        draw_glow_polyline(
+                            ui.painter(),
+                            &pts,
+                            color.gamma_multiply(if is_active { 1.0 } else { 0.55 }),
+                            1.5,
+                            if is_active { 56 } else { 22 },
+                        );
                     }
                 }
                 if resp.clicked() && self.preview_node.is_none() {

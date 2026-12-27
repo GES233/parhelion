@@ -8,39 +8,40 @@ use eframe::egui::{
     Vec2,
 };
 
-pub const CHROME_BG: Color32 = Color32::from_rgb(20, 24, 33);
-pub const PANEL_BG: Color32 = Color32::from_rgb(26, 31, 43);
-pub const WELL_BG: Color32 = Color32::from_rgb(16, 20, 28);
-pub const ELEVATED_BG: Color32 = Color32::from_rgb(35, 42, 56);
-pub const ROW_DARK: Color32 = Color32::from_rgb(22, 27, 38);
-pub const ROW_LIGHT: Color32 = Color32::from_rgb(29, 35, 49);
-pub const ROW_SCALE_DARK: Color32 = Color32::from_rgb(25, 33, 45);
-pub const ROW_SCALE_LIGHT: Color32 = Color32::from_rgb(32, 41, 56);
-pub const GRID_SUB: Color32 = Color32::from_rgb(39, 47, 66);
-pub const GRID_BEAT: Color32 = Color32::from_rgb(54, 65, 90);
-pub const GRID_BAR: Color32 = Color32::from_rgb(94, 110, 142);
-pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(46, 55, 74);
-pub const BORDER_CONTROL: Color32 = Color32::from_rgb(101, 115, 141);
-pub const ELEVATED_BORDER: Color32 = Color32::from_rgb(61, 74, 99);
+pub const CHROME_BG: Color32 = Color32::from_rgb(13, 16, 23);
+pub const PANEL_BG: Color32 = Color32::from_rgb(18, 22, 32);
+pub const WELL_BG: Color32 = Color32::from_rgb(10, 13, 19);
+pub const ELEVATED_BG: Color32 = Color32::from_rgb(26, 32, 46);
+pub const ROW_DARK: Color32 = Color32::from_rgb(14, 18, 26);
+pub const ROW_LIGHT: Color32 = Color32::from_rgb(19, 24, 35);
+pub const ROW_SCALE_DARK: Color32 = Color32::from_rgb(16, 22, 33);
+pub const ROW_SCALE_LIGHT: Color32 = Color32::from_rgb(22, 29, 43);
+pub const GRID_SUB: Color32 = Color32::from_rgb(28, 35, 50);
+pub const GRID_BEAT: Color32 = Color32::from_rgb(42, 52, 74);
+pub const GRID_BAR: Color32 = Color32::from_rgb(78, 94, 128);
+pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(35, 43, 60);
+pub const BORDER_CONTROL: Color32 = Color32::from_rgb(72, 86, 114);
+pub const ELEVATED_BORDER: Color32 = Color32::from_rgb(50, 62, 86);
 
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(237, 241, 247);
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(167, 177, 196);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(139, 150, 172);
-pub const TEXT_ON_AMBER: Color32 = Color32::from_rgb(26, 20, 8);
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(242, 245, 252);
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(166, 178, 200);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(116, 129, 154);
+pub const TEXT_ON_AMBER: Color32 = Color32::from_rgb(22, 16, 6);
 
-pub const CURVE_BASE: Color32 = Color32::from_rgb(110, 137, 179);
-pub const HUMAN_GOLD: Color32 = Color32::from_rgb(255, 217, 112);
-pub const HUMAN_GOLD_DIM: Color32 = Color32::from_rgb(201, 168, 83);
-pub const NOTE_FILL: Color32 = Color32::from_rgb(46, 68, 104);
-pub const NOTE_BORDER: Color32 = Color32::from_rgb(118, 146, 186);
-pub const NOTE_SELECTED_FILL: Color32 = Color32::from_rgb(59, 89, 136);
-pub const SELECTION: Color32 = Color32::from_rgb(244, 246, 250);
-pub const PLAYHEAD: Color32 = Color32::from_rgb(244, 246, 250);
+pub const CURVE_BASE: Color32 = Color32::from_rgb(96, 188, 255);
+pub const HUMAN_GOLD: Color32 = Color32::from_rgb(255, 214, 102);
+pub const HUMAN_GOLD_DIM: Color32 = Color32::from_rgb(209, 168, 72);
+pub const NOTE_FILL: Color32 = Color32::from_rgb(34, 68, 114);
+pub const NOTE_BORDER: Color32 = Color32::from_rgb(104, 178, 242);
+pub const NOTE_SELECTED_FILL: Color32 = Color32::from_rgb(48, 98, 158);
+pub const SELECTION: Color32 = Color32::from_rgb(245, 248, 255);
+pub const PLAYHEAD: Color32 = Color32::from_rgb(245, 248, 255);
 
-pub const SKY: Color32 = Color32::from_rgb(98, 182, 232);
-pub const AMBER_ORANGE: Color32 = Color32::from_rgb(242, 142, 43);
-pub const CORAL: Color32 = Color32::from_rgb(255, 140, 128);
-pub const CORAL_BG: Color32 = Color32::from_rgb(42, 27, 28);
+pub const SKY: Color32 = Color32::from_rgb(94, 204, 255);
+pub const HARMONY_ACCENT: Color32 = Color32::from_rgb(176, 132, 255);
+pub const AMBER_ORANGE: Color32 = Color32::from_rgb(248, 152, 56);
+pub const CORAL: Color32 = Color32::from_rgb(255, 122, 122);
+pub const CORAL_BG: Color32 = Color32::from_rgb(44, 22, 28);
 pub const SAND: Color32 = Color32::from_rgb(200, 194, 180);
 
 pub fn mono_font(size: f32) -> FontId {
@@ -154,7 +155,7 @@ pub fn configure(ctx: &egui::Context) {
         &mut visuals.widgets.active,
         &mut visuals.widgets.open,
     ] {
-        w.corner_radius = CornerRadius::same(4);
+        w.corner_radius = CornerRadius::same(6);
         w.expansion = 0.0;
     }
     visuals.widgets.noninteractive.bg_fill = PANEL_BG;
@@ -162,18 +163,18 @@ pub fn configure(ctx: &egui::Context) {
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER_SUBTLE);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
 
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(32, 39, 54);
-    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(32, 39, 54);
+    visuals.widgets.inactive.bg_fill = Color32::from_rgb(24, 30, 44);
+    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(24, 30, 44);
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER_SUBTLE);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
 
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(43, 53, 72);
-    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(43, 53, 72);
+    visuals.widgets.hovered.bg_fill = Color32::from_rgb(34, 43, 62);
+    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(34, 43, 62);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, BORDER_CONTROL);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
 
-    visuals.widgets.active.bg_fill = Color32::from_rgb(52, 64, 88);
-    visuals.widgets.active.weak_bg_fill = Color32::from_rgb(52, 64, 88);
+    visuals.widgets.active.bg_fill = Color32::from_rgb(42, 54, 78);
+    visuals.widgets.active.weak_bg_fill = Color32::from_rgb(42, 54, 78);
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, HUMAN_GOLD_DIM);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
 
@@ -220,9 +221,9 @@ pub fn frame_fill(fill: Color32, margin_x: i8, margin_y: i8) -> egui::Frame {
 
 pub fn well_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(WELL_BG)
+        .fill(Color32::from_rgb(13, 17, 25))
         .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(4))
+        .corner_radius(CornerRadius::same(7))
         .inner_margin(Margin::symmetric(11, 9))
 }
 
@@ -257,20 +258,20 @@ pub fn button_styled(
             (HUMAN_GOLD, Stroke::new(1.0, HUMAN_GOLD), TEXT_ON_AMBER)
         } else {
             (
-                Color32::from_rgb(30, 36, 50),
+                Color32::from_rgb(22, 27, 39),
                 Stroke::new(1.0, BORDER_SUBTLE),
                 TEXT_MUTED,
             )
         }
     } else if active {
         (
-            Color32::from_rgb(48, 58, 79),
+            Color32::from_rgb(36, 46, 68),
             Stroke::new(1.0, HUMAN_GOLD_DIM),
             TEXT_PRIMARY,
         )
     } else {
         (
-            Color32::from_rgb(32, 39, 54),
+            Color32::from_rgb(23, 29, 42),
             Stroke::new(1.0, BORDER_SUBTLE),
             TEXT_SECONDARY,
         )
@@ -278,7 +279,7 @@ pub fn button_styled(
     let btn = egui::Button::new(rich_semi(text, 12.0, color))
         .fill(fill)
         .stroke(stroke)
-        .corner_radius(CornerRadius::same(4))
+        .corner_radius(CornerRadius::same(6))
         .min_size(Vec2::new(0.0, 26.0));
     if enabled {
         ui.add(btn)
@@ -299,9 +300,9 @@ pub fn small_button(ui: &mut egui::Ui, text: impl Into<String>, enabled: bool) -
             Color32::from_rgb(130, 141, 163)
         },
     ))
-    .fill(Color32::from_rgb(28, 33, 45))
-    .stroke(Stroke::new(1.0, Color32::from_rgb(50, 58, 76)))
-    .corner_radius(CornerRadius::same(4))
+    .fill(Color32::from_rgb(21, 26, 38))
+    .stroke(Stroke::new(1.0, Color32::from_rgb(40, 49, 68)))
+    .corner_radius(CornerRadius::same(5))
     .min_size(Vec2::new(0.0, 23.0));
     if enabled {
         ui.add(btn)
@@ -451,25 +452,65 @@ pub fn dashed_line(painter: &egui::Painter, a: Pos2, b: Pos2, stroke: Stroke, da
     }
 }
 
+/// 渲染双层辉光折线（用于音高曲线与手调曲线，让声学曲线在暗色画布上通透发光）。
+pub fn draw_glow_polyline(
+    painter: &egui::Painter,
+    pts: &[Pos2],
+    core_color: Color32,
+    core_width: f32,
+    glow_alpha: u8,
+) {
+    if pts.len() < 2 {
+        return;
+    }
+    let outer = Color32::from_rgba_unmultiplied(
+        core_color.r(),
+        core_color.g(),
+        core_color.b(),
+        glow_alpha / 3,
+    );
+    let mid =
+        Color32::from_rgba_unmultiplied(core_color.r(), core_color.g(), core_color.b(), glow_alpha);
+    painter.add(egui::Shape::line(
+        pts.to_vec(),
+        Stroke::new(core_width + 5.5, outer),
+    ));
+    painter.add(egui::Shape::line(
+        pts.to_vec(),
+        Stroke::new(core_width + 2.2, mid),
+    ));
+    painter.add(egui::Shape::line(
+        pts.to_vec(),
+        Stroke::new(core_width, core_color),
+    ));
+}
+
 pub fn draw_logo(painter: &egui::Painter, rect: Rect) {
     let center = rect.center();
     let r = rect.width().min(rect.height()) * 0.31;
-    painter.circle_filled(center, r, Color32::from_rgb(242, 245, 250));
-    let mut arc = Vec::new();
-    for i in 0..=24 {
-        let a = -0.65 + (i as f32 / 24.0) * 3.4;
-        arc.push(Pos2::new(
-            center.x + r * 2.05 * a.cos(),
-            center.y + r * 2.05 * a.sin(),
-        ));
+    // 幻日外晕（极淡冰蓝光环）
+    painter.circle_stroke(
+        center,
+        r * 2.05,
+        Stroke::new(1.1, Color32::from_rgba_unmultiplied(96, 188, 255, 110)),
+    );
+    // 中心太阳柔光
+    painter.circle_filled(
+        center,
+        r * 1.35,
+        Color32::from_rgba_unmultiplied(242, 246, 255, 36),
+    );
+    painter.circle_filled(center, r * 0.92, Color32::from_rgb(244, 247, 255));
+    // 左右双幻日（Parhelia）暖金光点
+    for dir in [-1.0_f32, 1.0_f32] {
+        let dog = Pos2::new(center.x + dir * r * 2.05, center.y);
+        painter.circle_filled(
+            dog,
+            r * 0.95,
+            Color32::from_rgba_unmultiplied(255, 214, 102, 55),
+        );
+        painter.circle_filled(dog, r * 0.52, HUMAN_GOLD);
     }
-    painter.add(egui::Shape::line(
-        arc,
-        Stroke::new(1.2, Color32::from_rgb(91, 108, 138)),
-    ));
-    let sun_dog = Pos2::new(center.x + r * 2.05, center.y - r * 0.32);
-    painter.circle_filled(sun_dog, r * 0.62, HUMAN_GOLD);
-    painter.circle_stroke(sun_dog, r * 0.62, Stroke::new(1.0, CHROME_BG));
 }
 
 pub fn note_name(pitch: i64) -> String {
