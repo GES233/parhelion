@@ -1,38 +1,117 @@
-# Parhelion 编辑交互原型
+# Parhelion Studio · 幻日调声台（独立 UI / 宿主原型）
 
-独立的 egui 桌面程序，直接调用 `parhelion-app`。GUI 依赖和构建产物不进入
-内核 workspace；此目录是用户授权的 UI 实验，不改变纯内核的依赖边界。
+独立的 egui 桌面程序，直接调用 `parhelion-app` 的窄用例 API，并显式传入 `PinHost`
+宿主端口（稳定 digest 来自 `parhelion-host`，mint ID 使用 workspace 作用域铸造器）。
+GUI、音频、TTS 与工程文件依赖都在独立 workspace / 工具脚本中，不进入内核 workspace，
+也不改变纯内核的依赖边界。
 
 ```powershell
-# 首次运行需要下载 GUI 依赖；覆盖本机可能设置的离线环境变量。
-rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --config net.offline=false
-# 已缓存依赖后
-rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --offline
+# 首次运行需要下载 GUI 依赖；依赖已缓存时可加 --offline
+rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --offline
 ```
 
-启动时载入“风吹过窗边的云”示例。点击音符，在右侧修改歌词和音高并点击
-“应用修改”；上下拖动音符可直接改变音高，松手才提交，一次拖动对应一次撤销。
-双击空白添加音符，使用顶部吸附和缩放调整工作区。可添加声乐轨并切换，所有
-轨道共享撤销/重做。文本框外可用 Ctrl+Z / Ctrl+Y 操作工程历史。
+## 当前可用能力
 
-本轮验证编辑手感和布局。尚不支持横向移动、时值拉伸、曲线、音素编辑、工程
-存盘。关闭窗口会丢失此次编辑，重启重新载入示例。
-工程速度尚未设置，标尺显示四分音符拍位置；顶部“试听 BPM”仅用于 Chimera
-物理建模引擎的即时试听，不写入内核工程速度轨。点击“▶ 试听”或按空格键可渲染
-并播放当前声乐轨，支持男声/女声/童声切换。默认内置示例乐句及常用汉字词典，
-也可通过 `CHIMERA_MANDARIN_DICT` 指定完整普通话词典文件。
+启动载入示例乐句「风吹过窗边的云」，包含主旋律与和声伴唱两条声乐轨，以及三个可切换
+示范切片（弯音跟随改词、拆开再合回、超范围手调不硬塞）：
 
-中文字体优先读取 `PARHELION_FONT` 指定路径，否则尝试 Windows 微软雅黑、
-Linux Noto Sans CJK、macOS PingFang。字体在宿主读取，不随仓库分发。未找到
-字体时显示英文提示；必要时指定支持中文的 TTF/TTC 文件。
+- 音符编辑：选择 / Shift 加选、拖动改音高或横移（重叠原子拒绝）、拖动左右边缘改时值、
+  双击音符歌词原位改词（中文输入法 Preedit/Commit 序列守卫、显式音素 IPA/拼音查看）、
+  双击空白插入音符、Delete 删除、`M` 合并相邻音符、`S` 拆分工具点选切点；
+- 音画同源的音高手调：按 `B` 在音符或下方偏移轨手绘，松手一次原子提交 `PitchOffset`；
+  尾音上挑等手调曲线经同一条 `PinPitchStage` 直接作为 F0 送进 Chimera 声道（不是只画屏），
+  末点后保持末点偏移并在末尾 60ms 平滑收回基线（边界无跳变咔哒）；下方参数轨支持拖动点、双击加点、右键删点；
+- 前发声（preutterance）与音素时长：声母在字首拍点前唱、从上一音符尾部借时。卷帘用低半高
+  半透明影条显示声母真实区间；「音素时长」泳道按真实声学时间分三行展示（歌词 / 前发声横条 /
+  韵母韵尾块，韵母左端浅青色标出拍前过渡），前发声拖**左缘**改提前量（声母右缘与主韵起点不动），其余段拖右缘；
+  支持 IPA / 拼音两态标签（默认拼音）；所有时长改动按不动拍点的分段线性时间扭曲真实改变
+  `plan.gestures` 与发声 PCM；
+- 手调对账（预检 → 勾选确认 → 一次撤销）：`Keep`（保留局部参数）/ `Redirect`（重新挂到目标
+  位置，含槽位与卷帘移动解释动画）/ `Degrade`（暂不生效，原数据保留）卡片把方案与当前状态
+  分离；**跨音素角色的机械改挂（如韵母 index 0 落到声母 index 0）默认不勾选**，必须用户
+  显式勾选后点主按钮才应用，未勾选不动；超范围卡画出当前绑定段与延续段空间关系，主按钮
+  「按比例收进音符时长」多笔也只落一条历史边，验证按钮只读不改数据；痊愈后有真 A/B 对比；
+- 历史时光机：顶栏「历史」打开抽屉胶片卡，点击卡片只读预览快照（左栏同步快照音符数与手调
+  统计、右栏显示版本差异与 A/B 试听），`Esc` 或顶部主按钮优先退出预览；`Ctrl+Z` /
+  `Ctrl+Shift+Z` 遵循 NeumeCore `History` 数值游标扫掠定律，应用层不另造历史语义；
+- 工程存取与速度：读写 demo 私有 JSON v2（含手调底料摘要与未解决冲突状态；打开后从干净根
+  恢复，不静默重签旧冲突）；顶栏 `BPM` 写入内核全局速度轨（同一 History 可撤销）；
+- 歌声试听与混音：点击「试听」或 `Space` 用 Chimera 物理建模声道在后台分轨合成所有声乐轨
+  并做立体声混音（主唱居中，和声偏左 + Haas 拉宽与房间混响），支持女声/男声/童声、基底
+  唱法与试听倍率切换、随时取消；「导出 WAV」写出最近一次渲染的 **48kHz 立体声 PCM16 WAV**。
+  默认内置示例词典，可用环境变量 `CHIMERA_MANDARIN_DICT` 指定完整普通话词典；无音频输出
+  设备时仍完成 PCM 渲染并提示，可正常导出 WAV。
 
-请重点试：中文输入法候选态、选中与滚动、125%/150% DPI、拖动是否跟手、
-一次拖动一次撤销是否符合预期，以及右侧属性是否挤占卷帘。未应用的属性输入
-在切换音符/轨道或撤销时放弃，界面对此有提示。
+字体：内嵌 Inter、JetBrains Mono、Noto Sans SC 的 OFL 子集（`assets/fonts/` 附许可），
+额外汉字与 IPA 扩展字符回退到宿主系统字体。`PARHELION_FONT` 可指定额外 CJK 字体路径；
+`python tools/build_fonts.py --src-dir <源 TTF 目录>` 可重新生成子集（纯开发工具）。
 
-验证命令：
+## 快捷键
+
+`V` 选择、`B` 手绘音高、`S` 拆分、`M` 合并相邻音符、`Delete`/`Backspace` 删除、方向键按吸附
+微调、`Space` 试听/暂停、`Esc` 取消预检/退出预览/切回选择、`Ctrl+Z` 撤销、`Ctrl+Y` 或
+`Ctrl+Shift+Z` 重做、`Ctrl+S` 保存、`Ctrl+滚轮` 缩放；文本框与 IME 候选态下快捷键自动隔离。
+
+## 离线与确定性检查模式（仅命令行显式启用）
+
+请先预建输出目录（本机仓库 `target/` 继承 `DENY (DC)` ACL，子进程不便新建子目录）：
 
 ```powershell
-rustup run 1.91.0 cargo fmt --manifest-path demos/editor/Cargo.toml --check
-rustup run 1.91.0 cargo clippy --manifest-path demos/editor/Cargo.toml --offline -- -D warnings
+# 16 张 1920x1080 画廊截图 + manifest（每张带内核状态不变量断言，失败非零退出）
+./target/release/parhelion-studio.exe --gallery <已预建目录>
+
+# 序列全逻辑机检（不开像素回读，秒级验证全部分镜里程碑、字幕-模型逐帧机检与卷帘几何恒定）
+./target/release/parhelion-studio.exe --sequence hero --sim-check --fps 30 `
+  --hero-timeline <hero_timeline.json> --out-dir <已预建目录>
+# 加 --sim-audio 可额外把整片立体声底轨 soundtrack.wav 与 manifest.json 写出
+
+# 原生后台交互事件注入（不移动系统鼠标），由 tools/interactive_play_test.py 驱动
+./target/release/parhelion-studio.exe --play-ctl <已预建控制目录>
+```
+
+## 导览视频与混音工具链（`tools/`）
+
+| 脚本 | 作用 |
+| --- | --- |
+| `narration_tts.py` | 调 edge-tts 合成神经旁白并取 WordBoundary 词边界、真实语音跨度；相邻语音重叠则非零退出 |
+| `build_hero_timeline.py` | 两遍构建 `hero_timeline.json` 与 `narration_manifest.json`：所有动作 `marks`、字幕（每条 <=20 字、>=1.8s、带模型机检标签）、静止视口平台期与词对齐旁白同源生成 |
+| `render_sequence.py` | 驱动 GUI `--stdout-frames` 原始帧编码 H.264 MP4，核对帧序号与 1920x1080 尺寸；传 `--narration` 时调混音并 mux AAC 立体声 |
+| `mix_narration.py` | 底轨按语音区间 duck + 叠加旁白 + 软膝限幅 + 两遍 EBU R128 loudnorm（优先纯线性 `linear`，记录 `_loudness.json` 并断言 I/TP） |
+| `qa_inspect_video.py` | 对成片做 ffprobe 帧数/声道核对、AAC 后响度/真峰值/静音检测、弯音 A/B 与云尾 F0 实测、卷帘纵向位移亚像素跟踪、章节切场景连续帧不闪机检与精确关键帧/2x2 拼图抽取 |
+| `check_flicker.py` | 逐帧扫描成片 A-B-A 闪回、顶部区域突变尖峰与播放头移动时卷帘冻结区间 |
+| `build_intro.py` | 生成约 37s 的作品介绍片头（4 段：是什么/三个不同/对账与超范围/底座指标与正片导览，同源字体配色与 TTS 音色、线性响度母带），并以 `xfade` + 无损母带 `acrossfade` 与主体 MP4 拼接成自带介绍的完整视频 |
+| `interactive_play_test.py` | 通过 `--play-ctl` 原生事件驱动的交互回归（覆盖拖移/IME 改词/手绘/拆合对账默认不勾与勾选/前发声左缘拖拽/时光机/泳道开关/立体声导出/最小窗口） |
+
+TTS 依赖隔离虚拟环境（`demos/editor/target/venv-tts` 内安装 `edge-tts`，需一次性联网合成）：
+
+```powershell
+# 1) 生成时间线与旁白 WAV/manifest（不带 --skip-tts 时全量重录；--skip-tts 复用已有 pass1 WAV 离线重算）
+demos/editor/target/venv-tts/Scripts/python.exe tools/build_hero_timeline.py --out-dir <构建目录>
+
+# 2) 渲染 MP4（含旁白混音与线性响度归一）
+python -X utf8 tools/render_sequence.py --exe target/release/parhelion-studio.exe --cut hero `
+  --fps 30 --crf 16 --preset slow `
+  --hero-timeline <构建目录>/hero_timeline.json `
+  --narration <构建目录>/narration_manifest.json `
+  --narration-gain 0.78 --duck 0.62 `
+  --work-dir <已预建工作目录> --out <输出.mp4>
+
+# 3) 成片 QA（用系统 python，需 numpy 与 Pillow）
+python -X utf8 tools/qa_inspect_video.py --mp4 <输出.mp4> --work-dir <工作目录> `
+  --timeline <构建目录>/hero_timeline.json --narration <构建目录>/narration_manifest.json `
+  --out-dir <QA 输出目录> --fps 30
+
+# 4) 连续帧闪烁/冻结复查（A-B-A 闪回、顶部尖峰、播放头移动时卷帘冻结）
+python -X utf8 tools/check_flicker.py --mp4 <输出.mp4> --work-dir <工作目录> `
+  --timeline <构建目录>/hero_timeline.json --out-json <QA 输出目录>/flicker.json
+```
+
+## 常规验证命令
+
+```powershell
+cd demos/editor
+rustup run 1.91.0 cargo fmt --all --check
+rustup run 1.91.0 cargo test --release --offline --bin parhelion-studio
+rustup run 1.91.0 cargo clippy --offline --all-targets -- -D warnings
+python -X utf8 tools/interactive_play_test.py   # 需先 release build，且独占桌面运行约 1 分钟
 ```

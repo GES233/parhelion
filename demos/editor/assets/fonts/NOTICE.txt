@@ -1,0 +1,32 @@
+Parhelion bundled font subsets
+==============================
+
+These TrueType fonts are subsets built for the Parhelion editor demo and embedded into
+the demo executable. All are licensed under the SIL Open Font License, Version 1.1
+(full license texts are included next to this file).
+
+1. ParhelionSans-Regular.ttf, ParhelionSans-SemiBold.ttf
+   Source: Inter (variable TrueType font from Google Fonts / rsms/inter)
+   Copyright 2020 The Inter Project Authors
+   Changes: instantiated at wght=400/600, opsz=14; subsetted; hinting removed;
+   renamed internal font family names to "Parhelion Sans".
+   License: OFL-Inter.txt
+
+2. ParhelionMono-Regular.ttf
+   Source: JetBrains Mono (variable TrueType font from Google Fonts / JetBrains)
+   Copyright 2020 The JetBrains Mono Project Authors
+   Changes: instantiated at wght=400; subsetted (Latin, IPA, symbols); hinting removed;
+   ligature/calt features omitted for unambiguous code and phoneme tokens;
+   renamed internal font family name to "Parhelion Mono".
+   License: OFL-JetBrainsMono.txt
+
+3. ParhelionCJK-Regular.ttf, ParhelionCJK-Medium.ttf
+   Source: Noto Sans SC (variable TrueType font from Google Fonts / Adobe Source Han)
+   Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'
+   Changes: instantiated at wght=400/500; subsetted to UI strings and common lyric
+   characters; hinting removed; renamed internal font family names to "Parhelion CJK"
+   (no Reserved Font Name is used).
+   License: OFL-NotoSansSC.txt
+
+Any glyphs outside the CJK subset fall back at runtime to a host CJK font (for example
+Microsoft YaHei on Windows, Noto Sans CJK on Linux, or PingFang SC on macOS).

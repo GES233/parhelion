@@ -22,7 +22,7 @@ workspace 含五个纯内核 crate、独立的宿主 crate 与产品应用层 cr
 | `parhelion-generic` | Generic 协议与 Generic pin binding | 无 |
 | `parhelion-editing` | WarpProvider、Track、Workspace、Command、Resolve | Temporal、History |
 | `parhelion-svs` | Pin、Output、Gestures、Windowing、RuntimeSpec、Instances | Temporal、History、Generic、Editing |
-| `parhelion-app` | 应用层：工程级 SvsSession、多轨音符用例、undo/redo 与界面快照 | `parhelion` 门面 |
+| `parhelion-app` | 应用层：工程级 SvsSession、音符/时值/拆并用例、手调与重适配、undo/redo 与快照 | `parhelion` 门面 |
 | `parhelion-host` | 生产宿主的纯参考适配 | `parhelion` 门面 |
 
 根 `parhelion` crate 只作门面，按原有模块路径重导出以上分层，integration tests
@@ -65,17 +65,24 @@ workspace 含五个纯内核 crate、独立的宿主 crate 与产品应用层 cr
 
 ## 应用层当前切片
 
-`parhelion-app` 提供工程级声乐编辑入口，默认初始化单轨：
+`parhelion-app` 提供工程级声乐编辑入口，所有轨道共享同一份 History：
 
-- `add_vocal_track` 可撤销地添加声乐轨；所有轨道共享同一份 History；
-- `insert_note` / `update_note` 显式接受轨道 ID；`update_notes` 把多轨内容
-  修改合并成一条历史边，重复地址或任意无效目标使整批失败；
+- `add_vocal_track`、`insert_note`、`update_notes` 显式指定轨道；跨轨内容修改只落一条
+  历史边，重复地址或无效目标使整批失败；
+- `retime_notes`（横移/时值/音高原子批量）、`delete_notes`、`split_note`、`merge_notes`、
+  `drag_note_across` 与 `preview_gesture` 支持操作前预演与预检；
+- `set_tempo_milli_bpm` 通过同一 History 修改内核全局 tempo 轨，不另存速度状态；快照投影
+  速度事件（整数 milli-BPM）与 TPQN；未设置速度时列表为空，不隐式补默认速度；
+- `PinHost` 以显式参数传入底料摘要、声库/音系摘要、音素闭包与 patch ID 铸造端口；支持
+  `upsert_pin(s)`、`discard_pins`、`inspect_pins(_at)`、`preview_repatch`、`apply_repatch`
+  （全降级零历史边）与 `rescale_pitch_pin_into_note` / `rescale_pitch_pins_into_notes`
+  （多笔比例重排一次原子提交）；
+- `undo`/`redo` 复用内核 `History` 的数值游标扫掠规则；历史视图提供 `history_nodes`、
+  `snapshot_at` 只读物化与 `jump_to` 游标移动，不把 History 重放暴露给 UI；
 - 每次写入检查 `HistoryPin`；失败不改状态，无变化不新增历史边；
-- 快照按轨返回音符，时间轴直接投影全局 tempo 事件和 TPQN；未设置速度时
-  事件列表为空，不隐式补默认速度，音符 tick 与宿主试听倍率相互独立；
-- 7 项应用单元测试和 4 项公开 API 集成测试覆盖基础编辑、多轨隔离、跨轨
-  撤销重做、失败原子性与速度投影；
-- 速度编辑、pin、probe、显式 repatch、split/merge 和宿主端口尚未开放。
+- 7 项应用单元测试和 13 项公开 API 集成测试覆盖上述用例、原子性、pin 冲突/降级/恢复、
+  批量重排、速度投影与历史纪律。工程 JSON 读写、音频合成与 UI 属于 `demos/editor`
+  宿主侧实验，不进入纯应用层。
 
 具体调用契约见 [application.md](application.md)。
 

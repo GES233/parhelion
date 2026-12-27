@@ -33,7 +33,7 @@ rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取�
 （71 trace）、`Output` **36/36**（36 trace）、`RuntimeSpec` **22/22**
 （15 op + 7 trace）、`Gestures` **15/15**（15 trace）、`Generic` **61/61**
 （61 trace）、`Anchor` **25/25**（25 trace）与 `GridAnchor` **24/24**
-（24 trace），另有 137 项 Rust 单元测试（内核 122、宿主 8、应用 7）与 4 项应用层集成测试。NeumeCore 675 条向量已全部通过；
+（24 trace），另有 137 项 Rust 单元测试（内核 122、宿主 8、应用 7）与 13 项应用层集成测试。NeumeCore 675 条向量已全部通过；
 `tests/vertical_slice.rs` 的 2 条跨层产品场景也已通过（保留重签、机械重定向、
 全降级零边、checkpoint 重放与失败隔离）。这些场景不能替代逐层向量。
 
@@ -49,7 +49,7 @@ crates/editing/       parhelion-editing：WarpProvider、OperationArchive、Trac
                       Command、Resolve 与 Annotation；依赖 temporal、history
 crates/svs/           parhelion-svs：pin、pin_lifecycle、pin_transfer、output、runtime_spec、
                       gestures、windowing、phonology、instances，以及 edit、intervention、score 边界
-crates/app/           parhelion-app：面向编辑器的工程级 SvsSession、音符用例、undo/redo 与界面快照
+crates/app/           parhelion-app：面向编辑器的工程级 SvsSession、音符/时值/拆并用例、手调与重适配、历史投影
 crates/host/          parhelion-host：生产宿主的纯参考适配（当前为稳定 digest 与 scope minter）
 src/lib.rs            parhelion 门面：按原有模块路径重导出上述 crate
 
@@ -131,13 +131,22 @@ M7 已完整通过：`Generic` 61 条、`Anchor` 25 条与 `GridAnchor` 24 条�
 675/675；首个跨层纵向验收也已由 `tests/vertical_slice.rs` 2/2 通过。宿主 crate
 已落地 HC-02（workspace scoped patch ID minter）与 HC-03（稳定 digest）。
 
-当前新增产品应用层 crate `parhelion-app`：当前暴露工程级 `SvsSession`
-（添加声乐轨、显式轨道地址的音符编辑、跨轨原子内容修改、undo/redo 和工程快照），不把底层命令、泛型或
-History 重放暴露给 UI。下一步在该层补 split/merge、pin 挂载/检查/显式 repatch
-和最小宿主端口，再让 UI 与 Host 对着同一份用例契约并行。暂停为形式化完整性
-继续扩大内核表面；不要把 IO、运行时或模型依赖塞回纯内核 crate。
+当前产品应用层 crate `parhelion-app` 已暴露工程级 `SvsSession`：多轨与显式轨道地址
+音符编辑、`retime_notes`/`delete_notes`/`split_note`/`merge_notes`/`drag_note_across`
+与 `preview_gesture` 预检、全局速度写入（`set_tempo_milli_bpm`）、手调挂载/卸载/检查
+（`PinHost` 显式端口）、`preview_repatch`/`apply_repatch`、越界音高手调显式比例重排
+（单笔与多笔原子批次），以及历史投影（`history_nodes`/`snapshot_at`/`jump_to`），
+不把底层命令、泛型或 History 重放暴露给 UI。内核 `History` 的 `undo`/`redo` 保持
+NeumeCore 的数值游标扫掠定律，应用层不另造历史语义。
 
-保持 M1 至 M7 全绿。内核范围外不包含 UI、远程渲染或插件。
+桌面交互原型在独立 workspace `demos/editor`（直接调用 `parhelion-app` 与显式宿主端口，
+用 Chimera 物理建模做主唱+和声多轨立体声即时试听与 48kHz 双声道 WAV 导出，支持工程 JSON
+存取、IME 内联改词和确定性画廊/序列/交互事件回读）；它是宿主/UI 实验，不把 IO、音频、UI
+或模型依赖塞回纯内核 crate。手调音高与音素时长（含拍点前的声母前发声 preutterance）通过
+同一条时间规划/扭曲与曲线管线进入 Chimera 声道；对账单把方案与当前状态分离，跨音素角色的
+机械改挂默认不勾选、须用户显式勾选确认。导览序列工具链位于 `demos/editor/tools/`
+（神经 TTS 词边界时间表、母带切片紧挨 A/B、线性 EBU R128 混音与像素/音频 QA 脚本），
+详见 `demos/editor/README.md`。保持 M1 至 M7 全绿；内核范围外不包含 UI、远程渲染或插件。
 
 ## 6. 提交前自检
 

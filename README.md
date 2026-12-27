@@ -55,14 +55,15 @@ Protocol、Repatch、StageGraph）、BodyModel、ScoreAdapter、GridAnchor 和 J
 全降级 repatch 的零历史边，以及 stale `history_pin`、死亡 patch ID 和提交期
 ID 冲突均不改状态。该场景不替代逐层 conformance 验收。
 
-`parhelion-app` 提供工程级 `SvsSession`，默认创建一条声乐轨，支持可撤销地
-添加声乐轨。音符编辑显式指定轨道，跨轨内容修改共用一份原子 History；UI
-读取按轨组织的快照，不接触底层命令、版本旁表或 History 重放入口。
-应用层另有 4 项公开 API 集成验收，覆盖轨道隔离、跨轨整体撤销与失败原子性。
+`parhelion-app` 提供工程级 `SvsSession`：添加声乐轨、显式轨道地址的音符编辑、
+横移/时值/删除原子批量、拆合与跨轨拖动预检、全局速度写入、手调挂载/卸载/检查
+（`PinHost` 显式端口）、重适配预演与提交、越界手调显式比例重排（含多笔单条历史边批次）
+和历史时光机只读投影；UI 不接触底层命令、版本旁表或 History 重放入口。应用层另有
+13 项公开 API 集成验收，覆盖上述用例、轨道隔离、跨轨整体撤销、pin 冲突/降级/恢复与失败原子性。
 
 时间轴快照投影内核的全局速度事件（整数 milli-BPM）和 TPQN，音符保留乐谱 tick。
-初始速度事件为空，表示未设置速度，不隐式补默认 BPM；试听倍率留给宿主。
-速度编辑、pin、probe、repatch 和真实引擎适配尚未从应用层开放。
+初始速度事件为空表示未设置速度，不隐式补默认 BPM；`set_tempo_milli_bpm` 可经同一
+History 写入速度轨。音频合成与引擎适配留在宿主侧，不进入纯应用层。
 应用边界与 Demo 后续步骤见 [应用层契约](docs/application.md)。
 
 ## Crate 布局
@@ -77,7 +78,7 @@ ID 冲突均不改状态。该场景不替代逐层 conformance 验收。
 | `parhelion-generic` | Generic 协议与 Generic pin binding | 无 |
 | `parhelion-editing` | WarpProvider、Track、Workspace、Command、Resolve | Temporal、History |
 | `parhelion-svs` | Pin、Output、Gestures、Windowing、RuntimeSpec、Instances | Temporal、History、Generic、Editing |
-| `parhelion-app` | 应用层：工程级 SvsSession、多轨音符编辑、undo/redo 与快照 | `parhelion` 门面 |
+| `parhelion-app` | 应用层：工程级 SvsSession、音符/时值/拆并用例、手调与重适配、undo/redo 与快照 | `parhelion` 门面 |
 | `parhelion-host` | 生产宿主的纯参考适配 | `parhelion` 门面 |
 
 `parhelion-host` 只依赖内核，反向没有依赖。当前提供 HC-03 的稳定 SHA-256
@@ -92,9 +93,10 @@ workspace 的最低 Rust 版本为 1.85（edition 2024）；开发工具链通�
 
 ## 本地验证
 
-编辑交互实验见 [独立 egui Demo](demos/editor/README.md)。它通过应用层调用内核，
-使用独立 workspace，不参与下面的内核常规构建。当前可验证中文填词、音高拖动、
-多轨切换和撤销重做，尚未接入声音合成或工程存盘。
+桌面原型见 [Parhelion Studio 独立 Demo](demos/editor/README.md)。它直接调用应用层窄用例
+与显式宿主端口，使用独立 workspace，不参与下面的内核常规构建。当前已支持横向移动、
+时值拉伸、手绘音高、音素/时长泳道、拆分合并与显式重适配、时光机、Chimera 物理建模试听、
+WAV 导出与工程 JSON 存取；这些宿主与 UI 能力不进入纯内核依赖链。
 
 ```powershell
 rustup run 1.91.0 cargo fmt --all --check

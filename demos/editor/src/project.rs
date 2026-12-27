@@ -1,6 +1,14 @@
+//! Demo 私有 JSON 工程文件 v2（非 NeumeCore 正式交换格式）。
+//!
+//! 保存：轨道音符（含显式音素与连音标志）、工程速度、试听配置与全部存活手调（含原底料摘要）。
+//! 恢复：经 `SvsSession::from_score` 建立干净根 History（打开工程不污染撤销栈），
+//! 原有未解决冲突与越界手调原样恢复，绝不静默重签或丢弃。
+
 use std::path::Path;
 
-use parhelion_app::{NewNote, NoteContent, SessionSnapshot, SvsSession};
+use parhelion_app::{
+    LocalPoint, NewNote, NoteContent, PinDraft, PinHost, PinUpsert, PinView, SvsSession,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::pipeline::PitchEngineKind;
@@ -10,7 +18,10 @@ use crate::synth::VoiceBody;
 pub struct ProjectFile {
     pub version: u32,
     pub tpqn: u64,
-    pub preview_bpm: f64,
+    #[serde(default)]
+    pub project_tempo_milli_bpm: Option<u64>,
+    #[serde(default)]
+    pub preview_bpm: Option<f64>,
     pub voice_body: VoiceBody,
     pub pitch_engine: PitchEngineKind,
     pub tracks: Vec<SavedTrack>,
@@ -20,6 +31,8 @@ pub struct ProjectFile {
 pub struct SavedTrack {
     pub id: String,
     pub notes: Vec<SavedNote>,
+    #[serde(default)]
+    pub pins: Vec<SavedPin>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -29,146 +42,367 @@ pub struct SavedNote {
     pub end_tick: u64,
     pub pitch: i64,
     pub lyric: Option<String>,
+    #[serde(default)]
+    pub explicit_phonemes: Option<Vec<(String, String)>>,
+    #[serde(default)]
     pub melisma_flag: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SavedPinKind {
+    PitchOffset,
+    ScorePitch,
+    Duration,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SavedPin {
+    pub note_id: String,
+    pub kind: SavedPinKind,
+    #[serde(default)]
+    pub points: Vec<(i64, i64)>,
+    pub duration: Option<(u64, i64)>,
+    #[serde(default)]
+    pub segment_unit: Option<String>,
+    #[serde(default)]
+    pub segment_member: Option<u64>,
+    pub base_digest: String,
+}
+
+fn saved_pin_from_view(pin: &PinView) -> Option<SavedPin> {
+    match pin.kind {
+        parhelion_app::PinKind::PitchOffset => Some(SavedPin {
+            note_id: pin.note_id.clone(),
+            kind: SavedPinKind::PitchOffset,
+            points: pin
+                .points
+                .iter()
+                .map(|p| (p.offset_tick, p.value_milli))
+                .collect(),
+            duration: None,
+            segment_unit: None,
+            segment_member: None,
+            base_digest: pin.base_digest.clone(),
+        }),
+        parhelion_app::PinKind::ScorePitch => Some(SavedPin {
+            note_id: pin.note_id.clone(),
+            kind: SavedPinKind::ScorePitch,
+            points: pin
+                .points
+                .iter()
+                .map(|p| (p.offset_tick, p.value_milli))
+                .collect(),
+            duration: None,
+            segment_unit: None,
+            segment_member: None,
+            base_digest: pin.base_digest.clone(),
+        }),
+        parhelion_app::PinKind::Duration => {
+            let seg = pin.durations.first()?;
+            Some(SavedPin {
+                note_id: pin.note_id.clone(),
+                kind: SavedPinKind::Duration,
+                points: Vec::new(),
+                duration: Some((seg.index, seg.duration_tick)),
+                segment_unit: Some(seg.unit.clone()),
+                segment_member: Some(seg.member),
+                base_digest: pin.base_digest.clone(),
+            })
+        }
+        parhelion_app::PinKind::PitchCurve | parhelion_app::PinKind::ModelOutput => None,
+    }
 }
 
 pub fn save_project(
     path: &Path,
-    snapshot: &SessionSnapshot,
-    preview_bpm: f64,
+    session: &SvsSession,
     voice_body: VoiceBody,
     pitch_engine: PitchEngineKind,
+    host: &PinHost<'_>,
 ) -> Result<(), String> {
-    let json = encode_project(snapshot, preview_bpm, voice_body, pitch_engine)?;
-    std::fs::write(path, json).map_err(|error| format!("写入工程文件失败：{error}"))
+    let text = encode_project(session, voice_body, pitch_engine, host)?;
+    std::fs::write(path, text)
+        .map_err(|error| format!("写入工程文件失败（{}）：{error}", path.display()))
 }
 
 pub fn encode_project(
-    snapshot: &SessionSnapshot,
-    preview_bpm: f64,
+    session: &SvsSession,
     voice_body: VoiceBody,
     pitch_engine: PitchEngineKind,
+    host: &PinHost<'_>,
 ) -> Result<String, String> {
+    let snapshot = session.snapshot();
+    let tempo = snapshot
+        .timeline
+        .tempo_events
+        .iter()
+        .find(|event| event.tick == 0)
+        .map(|event| event.milli_bpm)
+        .unwrap_or(120_000);
+    let mut tracks = Vec::with_capacity(snapshot.tracks.len());
+    for track in &snapshot.tracks {
+        let check = session
+            .inspect_pins(&track.id, host)
+            .map_err(|error| format!("读取轨道手调失败：{error}"))?;
+        let pins: Vec<SavedPin> = check.pins.iter().filter_map(saved_pin_from_view).collect();
+        tracks.push(SavedTrack {
+            id: track.id.clone(),
+            notes: track
+                .notes
+                .iter()
+                .map(|note| SavedNote {
+                    id: note.id.clone(),
+                    start_tick: note.start_tick,
+                    end_tick: note.end_tick,
+                    pitch: note.content.pitch,
+                    lyric: note.content.lyric.clone(),
+                    explicit_phonemes: note.content.explicit_phonemes.clone(),
+                    melisma_flag: note.content.melisma_flag,
+                })
+                .collect(),
+            pins,
+        });
+    }
     let project = ProjectFile {
-        version: 1,
+        version: 2,
         tpqn: snapshot.timeline.tpqn,
-        preview_bpm,
+        project_tempo_milli_bpm: Some(tempo),
+        preview_bpm: None,
         voice_body,
         pitch_engine,
-        tracks: snapshot
-            .tracks
-            .iter()
-            .map(|track| SavedTrack {
-                id: track.id.clone(),
-                notes: track
-                    .notes
-                    .iter()
-                    .map(|note| SavedNote {
-                        id: note.id.clone(),
-                        start_tick: note.start_tick,
-                        end_tick: note.end_tick,
-                        pitch: note.content.pitch,
-                        lyric: note.content.lyric.clone(),
-                        melisma_flag: note.content.melisma_flag,
-                    })
-                    .collect(),
-            })
-            .collect(),
+        tracks,
     };
     serde_json::to_string_pretty(&project).map_err(|error| format!("序列化工程失败：{error}"))
 }
 
 pub struct LoadedProject {
     pub session: SvsSession,
-    pub preview_bpm: f64,
+    pub project_tempo_milli_bpm: u64,
     pub voice_body: VoiceBody,
     pub pitch_engine: PitchEngineKind,
     pub initial_track: String,
+    pub non_effective_pins: usize,
 }
 
-pub fn load_project(path: &Path) -> Result<LoadedProject, String> {
-    let text =
-        std::fs::read_to_string(path).map_err(|error| format!("读取工程文件失败：{error}"))?;
-    decode_project(&text)
+pub fn load_project(path: &Path, host: &PinHost<'_>) -> Result<LoadedProject, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("读取工程文件失败（{}）：{error}", path.display()))?;
+    decode_project(&text, host)
 }
 
-pub fn decode_project(text: &str) -> Result<LoadedProject, String> {
+pub fn decode_project(text: &str, host: &PinHost<'_>) -> Result<LoadedProject, String> {
     let project: ProjectFile =
         serde_json::from_str(text).map_err(|error| format!("解析工程 JSON 失败：{error}"))?;
-    let Some(first_track) = project.tracks.first() else {
-        return Err("工程文件中没有声乐轨".into());
-    };
-    let mut session = SvsSession::new("loaded", &first_track.id, project.tpqn)
-        .map_err(|error| format!("重建工程会话失败：{error}"))?;
-    for track in project.tracks.iter().skip(1) {
-        session
-            .add_vocal_track(session.history_pin(), &track.id)
-            .map_err(|error| format!("重建轨道 {} 失败：{error}", track.id))?;
+    if project.version != 1 && project.version != 2 {
+        return Err(format!("不支持的工程版本 {}", project.version));
     }
-    for track in &project.tracks {
-        let mut previous = None;
-        for saved in &track.notes {
+    let first_track = project
+        .tracks
+        .first()
+        .ok_or_else(|| "工程文件中没有声乐轨".to_owned())?;
+    let tempo = project.project_tempo_milli_bpm.unwrap_or_else(|| {
+        let bpm = project.preview_bpm.unwrap_or(120.0).clamp(40.0, 240.0);
+        (bpm * 1000.0).round() as u64
+    });
+
+    let mut tracks = Vec::with_capacity(project.tracks.len());
+    let mut initial_pins = Vec::new();
+    for saved_track in &project.tracks {
+        let mut notes_sorted = saved_track.notes.clone();
+        notes_sorted.sort_by_key(|n| (n.start_tick, n.id.clone()));
+        let mut new_notes = Vec::with_capacity(notes_sorted.len());
+        let mut previous: Option<String> = None;
+        for saved in &notes_sorted {
             let mut note = NewNote::new(&saved.id, saved.start_tick, saved.end_tick, saved.pitch);
             note.content = NoteContent {
                 pitch: saved.pitch,
                 lyric: saved.lyric.clone(),
-                explicit_phonemes: None,
+                explicit_phonemes: saved.explicit_phonemes.clone(),
                 melisma_flag: saved.melisma_flag,
             };
-            note.after_id = previous;
+            note.after_id = previous.clone();
             previous = Some(saved.id.clone());
-            session
-                .insert_note(session.history_pin(), &track.id, note)
-                .map_err(|error| format!("重建音符 {} 失败：{error}", saved.id))?;
+            new_notes.push(note);
         }
+        for pin in &saved_track.pins {
+            let draft = match pin.kind {
+                SavedPinKind::PitchOffset => PinDraft::PitchOffset(
+                    pin.points
+                        .iter()
+                        .map(|(offset, value)| LocalPoint {
+                            offset_tick: *offset,
+                            value_milli: *value,
+                        })
+                        .collect(),
+                ),
+                SavedPinKind::ScorePitch => PinDraft::ScorePitch(
+                    pin.points
+                        .iter()
+                        .map(|(offset, value)| LocalPoint {
+                            offset_tick: *offset,
+                            value_milli: *value,
+                        })
+                        .collect(),
+                ),
+                SavedPinKind::Duration => {
+                    let (index, duration_tick) = pin
+                        .duration
+                        .ok_or_else(|| "工程中的时长手调缺少 duration 字段".to_owned())?;
+                    match (&pin.segment_unit, pin.segment_member) {
+                        (Some(unit), Some(member)) => PinDraft::DurationRef {
+                            unit: unit.clone(),
+                            member,
+                            index,
+                            duration_tick,
+                        },
+                        _ => PinDraft::Duration {
+                            index,
+                            duration_tick,
+                        },
+                    }
+                }
+            };
+            let mut upsert = PinUpsert::new(&saved_track.id, &pin.note_id, draft);
+            upsert.base_digest = if pin.base_digest.is_empty() {
+                None
+            } else {
+                Some(pin.base_digest.clone())
+            };
+            initial_pins.push(upsert);
+        }
+        tracks.push(parhelion_app::InitialTrack {
+            id: saved_track.id.clone(),
+            notes: new_notes,
+        });
     }
+
+    let session = SvsSession::from_score(
+        "loaded-project",
+        tracks,
+        project.tpqn,
+        Some(tempo),
+        initial_pins,
+        host,
+    )
+    .map_err(|error| format!("重建工程会话失败：{error}"))?;
+
+    let mut non_effective_pins = 0usize;
+    for track in &session.snapshot().tracks {
+        let check = session
+            .inspect_pins(&track.id, host)
+            .map_err(|error| format!("恢复手调后检查失败：{error}"))?;
+        non_effective_pins += check
+            .pins
+            .iter()
+            .filter(|pin| pin.status != parhelion_app::PinStatus::Effective)
+            .count();
+    }
+
     Ok(LoadedProject {
         session,
-        preview_bpm: project.preview_bpm.clamp(40.0, 240.0),
+        project_tempo_milli_bpm: tempo,
         voice_body: project.voice_body,
         pitch_engine: project.pitch_engine,
         initial_track: first_track.id.clone(),
+        non_effective_pins,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use parhelion_host::{WorkspaceScopedMinter, pin_base_digest};
+
+    fn phonemes(c: &NoteContent) -> Option<Vec<String>> {
+        if c.melisma_flag {
+            return Some(vec!["i".into()]);
+        }
+        if let Some(explicit) = &c.explicit_phonemes {
+            return Some(explicit.iter().map(|(_, p)| p.clone()).collect());
+        }
+        Some(if c.lyric.as_deref() == Some("li") {
+            vec!["l".into(), "i".into()]
+        } else {
+            vec!["l".into(), "a".into()]
+        })
+    }
+
+    fn make_host<'a>(
+        mint: &'a dyn Fn(u64, u64) -> String,
+        ph: &'a dyn Fn(&NoteContent) -> Option<Vec<String>>,
+    ) -> PinHost<'a> {
+        PinHost {
+            digest: &pin_base_digest,
+            voicebank_digest: Some("vb-test"),
+            phonology_digest: Some("ph-test"),
+            phonemes: ph,
+            mint_id: mint,
+        }
+    }
 
     #[test]
-    fn project_roundtrip_preserves_tracks_notes_and_preview_settings() {
-        let mut session = SvsSession::new("test", "lead", 480).expect("session");
-        session
-            .add_vocal_track(session.history_pin(), "harmony")
-            .expect("add track");
-        let mut n1 = NewNote::new("n1", 0, 480, 60);
-        n1.content.lyric = Some("风".into());
-        session
-            .insert_note(session.history_pin(), "lead", n1)
-            .expect("insert n1");
-        let mut n2 = NewNote::new("n2", 480, 960, 64);
-        n2.content.lyric = Some("吹".into());
-        session
-            .insert_note(session.history_pin(), "harmony", n2)
-            .expect("insert n2");
+    fn project_roundtrip_preserves_pins_phonemes_tempo_and_clean_undo_root() {
+        let minter = WorkspaceScopedMinter::new("proj-test").unwrap();
+        let mint = |s: u64, i: u64| minter.mint(s, i);
+        let host = make_host(&mint, &phonemes);
+
+        let mut n1 = NewNote::new("n1", 0, 480, 62);
+        n1.content = NoteContent {
+            pitch: 62,
+            lyric: Some("li".into()),
+            explicit_phonemes: Some(vec![("zh".into(), "l".into()), ("zh".into(), "i".into())]),
+            melisma_flag: false,
+        };
+        let pins = vec![PinUpsert::new(
+            "lead",
+            "n1",
+            PinDraft::PitchOffset(vec![LocalPoint {
+                offset_tick: 30,
+                value_milli: 900,
+            }]),
+        )];
+        let session = SvsSession::from_score(
+            "proj-test",
+            vec![parhelion_app::InitialTrack {
+                id: "lead".into(),
+                notes: vec![n1],
+            }],
+            480,
+            Some(108_000),
+            pins,
+            &host,
+        )
+        .unwrap();
+        let _ = session.history_pin();
 
         let json = encode_project(
-            &session.snapshot(),
-            132.0,
+            &session,
             VoiceBody::Male,
             PitchEngineKind::Portamento,
+            &host,
         )
-        .expect("encode");
-
-        let loaded = decode_project(&json).expect("decode");
+        .unwrap();
+        let loaded = decode_project(&json, &host).unwrap();
         let snap = loaded.session.snapshot();
-        assert_eq!(snap.tracks.len(), 2);
-        assert_eq!(snap.tracks[0].id, "lead");
-        assert_eq!(snap.tracks[0].notes[0].content.lyric.as_deref(), Some("风"));
-        assert_eq!(snap.tracks[1].id, "harmony");
-        assert_eq!(snap.tracks[1].notes[0].content.pitch, 64);
-        assert_eq!(loaded.preview_bpm, 132.0);
+        assert_eq!(snap.history_pin.value(), 0);
+        assert!(!snap.can_undo);
+        assert_eq!(snap.timeline.tempo_events[0].milli_bpm, 108_000);
+        assert_eq!(
+            snap.note("lead", "n1").unwrap().content.explicit_phonemes,
+            Some(vec![
+                ("zh".to_owned(), "l".to_owned()),
+                ("zh".to_owned(), "i".to_owned())
+            ])
+        );
         assert_eq!(loaded.voice_body, VoiceBody::Male);
-        assert_eq!(loaded.pitch_engine, PitchEngineKind::Portamento);
+        assert_eq!(loaded.non_effective_pins, 0);
+        assert!(
+            loaded
+                .session
+                .inspect_pins("lead", &host)
+                .unwrap()
+                .track_passed
+        );
     }
 }
