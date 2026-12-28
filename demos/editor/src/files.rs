@@ -12,6 +12,7 @@ impl Editor {
         self.playback.cursor_tick = 0;
         self.playback.was_playing = false;
         self.controller.session = session;
+        self.controller.track_graphs.clear();
         self.displayed_pin = self.controller.session.history_pin();
         self.preview_node = None;
         self.editing = EditingState {

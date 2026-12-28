@@ -11,6 +11,9 @@ pub trait Artifact: Clone + Eq {
 }
 
 pub trait Stage<Value: Artifact> {
+    fn context(&self) -> Option<Value> {
+        None
+    }
     fn identity(&self) -> Identity;
     fn validate(&self, node: &StageNodeSpec) -> Result<(), String>;
 
@@ -134,7 +137,7 @@ impl<Value: Artifact> Plan<'_, Value> {
         self.cached(score, cancel, &mut Cache::new())
     }
 
-    fn cached(
+    pub(crate) fn cached(
         &self,
         score: &Value,
         cancel: &AtomicBool,
@@ -192,9 +195,10 @@ impl<Value: Artifact> Plan<'_, Value> {
                 inputs.insert(edge.to_port.as_str(), value);
             }
             let identity = step.implementation.identity();
+            let context = step.implementation.context();
             if let Some(hit) = cache
                 .get(&node.id)
-                .filter(|entry| entry.matches(node, &identity, &inputs))
+                .filter(|entry| entry.context == context && entry.matches(node, &identity, &inputs))
             {
                 results.insert(&node.id, hit.outputs.clone());
                 continue;
@@ -227,6 +231,7 @@ impl<Value: Artifact> Plan<'_, Value> {
             fresh.insert(
                 node.id.clone(),
                 Entry {
+                    context,
                     node: node.clone(),
                     identity,
                     inputs: inputs

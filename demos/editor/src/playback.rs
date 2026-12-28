@@ -26,6 +26,7 @@ impl Editor {
                 jobs.push((
                     tid.clone(),
                     RenderJob {
+                        graph: None,
                         notes: tr.notes.clone(),
                         tpqn,
                         bpm,
@@ -60,6 +61,9 @@ impl Editor {
                     ),
                 ));
             }
+        }
+        for (track, job) in &mut jobs {
+            job.graph = self.controller.track_graphs.get(track).cloned();
         }
         jobs
     }

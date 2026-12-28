@@ -1,15 +1,13 @@
 //! 音高基底与手调曲线的统一求值。
 //!
 //! 卷帘上的基底曲线、合成后总音高曲线与送进 Chimera 声道的 F0 全部来自同一个
-//! [`PinPitchStage`] 与同一组 `PitchCurve` 采样点：有效手调只取 `check.lowered_*`
+//! [`PitchIntervention`] 与同一组 `PitchCurve` 采样点：有效手调只取 `check.lowered_*`
 //! （逐笔通过严格检查后准入生效的手调），未生效 pin 只画幽灵虚线。
-
-use std::sync::Arc;
 
 use chimera::phonetics::sing::midi_to_hz;
 use parhelion_app::{CurvePoint, LocalPoint, NoteView};
 
-use crate::pipeline::{LEAD_IN_SEC, PitchCurve, PitchEngineKind, PitchStage, TimelineNote};
+use crate::pipeline::{LEAD_IN_SEC, PitchCurve, PitchEngineKind, TimelineNote};
 
 pub fn hz_to_midi(hz: f64) -> f32 {
     (69.0 + 12.0 * (hz / 440.0).log2()) as f32
@@ -261,27 +259,14 @@ fn score_override_at(tracks: &[ScoreTrackSec], t: f64) -> Option<f32> {
     None
 }
 
-pub struct PinPitchStage {
-    inner: Arc<dyn PitchStage>,
+pub struct PitchIntervention {
     offsets: Vec<OffsetTrackSec>,
     scores: Vec<ScoreTrackSec>,
 }
 
-impl PinPitchStage {
-    pub fn new(
-        inner: Arc<dyn PitchStage>,
-        offsets: Vec<OffsetTrackSec>,
-        scores: Vec<ScoreTrackSec>,
-    ) -> Self {
-        Self {
-            inner,
-            offsets,
-            scores,
-        }
-    }
-
-    pub fn base_run(&self, notes: &[TimelineNote], end_sec: f64) -> Result<PitchCurve, String> {
-        self.inner.run(notes, end_sec)
+impl PitchIntervention {
+    pub fn new(offsets: Vec<OffsetTrackSec>, scores: Vec<ScoreTrackSec>) -> Self {
+        Self { offsets, scores }
     }
 
     /// 引擎原生（不外露基底曲线）模式下，按半音偏移折算成 `HumanVoice::bend` 比率。
@@ -294,24 +279,10 @@ impl PinPitchStage {
         }
         (2.0f64).powf(st / 12.0)
     }
-}
 
-impl PitchStage for PinPitchStage {
-    fn label(&self) -> &'static str {
-        if self.offsets.is_empty() && self.scores.is_empty() {
-            "基底唱法"
-        } else {
-            "基底 + 手调 pin"
-        }
-    }
-
-    fn run(&self, notes: &[TimelineNote], end_sec: f64) -> Result<PitchCurve, String> {
-        let base = self.inner.run(notes, end_sec)?;
+    pub fn apply(&self, base: &PitchCurve) -> PitchCurve {
         let Some(base_segments) = &base.segments else {
-            return Ok(PitchCurve {
-                segments: None,
-                hop: base.hop,
-            });
+            return base.clone();
         };
         let mut final_segments = Vec::with_capacity(base_segments.len());
         for seg in base_segments {
@@ -332,10 +303,10 @@ impl PitchStage for PinPitchStage {
             }
             final_segments.push(out_seg);
         }
-        Ok(PitchCurve {
+        PitchCurve {
             segments: Some(final_segments),
             hop: base.hop,
-        })
+        }
     }
 }
 
@@ -410,9 +381,9 @@ pub fn sample_display_curves(
 
     let end_sec = timeline.last().map_or(1.0, |n| n.end_sec) + 0.3;
 
-    let stage = PinPitchStage::new(engine.build(), offsets, scores);
-    let base_curve = stage.base_run(&timeline, end_sec).ok();
-    let final_curve = stage.run(&timeline, end_sec).ok();
+    let pins = PitchIntervention::new(offsets, scores);
+    let base_curve = engine.build().run(&timeline, end_sec).ok();
+    let final_curve = base_curve.as_ref().map(|base| pins.apply(base));
 
     let to_xy = |curve: &PitchCurve| -> Vec<Vec<(f64, f32)>> {
         curve

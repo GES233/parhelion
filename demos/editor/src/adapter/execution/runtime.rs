@@ -4,9 +4,11 @@ use parhelion_generic::pin_binding::{Decision, Evidence, inspect_aligned};
 
 pub type Address = (String, String);
 pub(super) type Overrides<Value> = BTreeMap<Address, Value>;
-pub(super) type Cache<Value> = BTreeMap<String, Entry<Value>>;
+pub(crate) type Cache<Value> = BTreeMap<String, Entry<Value>>;
 
-pub(super) struct Entry<Value> {
+#[derive(Clone)]
+pub(crate) struct Entry<Value> {
+    pub context: Option<Value>,
     pub node: StageNodeSpec,
     pub identity: Identity,
     pub inputs: BTreeMap<String, Value>,

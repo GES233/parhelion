@@ -27,6 +27,7 @@ pub enum PortType {
     Phonemes,
     /// 音素时长规划与声学时间投影。
     DurationPlan,
+    Timeline,
     /// 连续或分段音高曲线（F0）。
     PitchCurve,
     /// 引擎内部发声控制/声学特征（如物理声道手势、梅尔谱等）。

@@ -263,6 +263,7 @@ fn cached_node_requires_matching_version_resources_config_and_inputs() {
     let node = diamond().stages.remove(0);
     let identity = Probe(Calls::default()).identity();
     let entry = Entry {
+        context: None,
         node: node.clone(),
         identity: identity.clone(),
         inputs: BTreeMap::from([("score".into(), SCORE)]),

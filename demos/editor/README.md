@@ -18,7 +18,7 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 
 ## 编辑器代码导航
 
-生成图已支持无界面编辑、变更重放、按目标执行、端口覆盖、缓存与两阶段检查。当前用合成测试图验证，尚未驱动 Chimera 试听或导出。后续验收见[双 DAG 施工计划](graph-plan.md)。
+生成图已支持无界面编辑、变更重放、按目标执行、端口覆盖、缓存与两阶段检查。Chimera 试听、导出与录制共用八节点图；轨道图尚未写入工程文件。后续验收见[双 DAG 施工计划](graph-plan.md)。
 
 - `src/media/` 包含试听与导出共享的 `pipeline`，以及仅随 `demo-harness` 编译的 `Recorder`。录制器内部的 `automation` 管理截图和事件回放，`hero` 编排导览分镜。
 
@@ -37,7 +37,7 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   双击音符歌词原位改词（中文输入法 Preedit/Commit 序列守卫、显式音素 IPA/拼音查看）、
   双击空白插入音符、Delete 删除、`M` 合并相邻音符、`S` 拆分工具点选切点；
 - 音画同源的音高手调：按 `B` 在音符或下方偏移轨手绘，松手一次原子提交 `PitchOffset`；
-  尾音上挑等手调曲线经同一条 `PinPitchStage` 直接作为 F0 送进 Chimera 声道（不是只画屏），
+  尾音上挑等手调曲线经同一条 `PitchIntervention` 直接作为 F0 送进 Chimera 声道（不是只画屏），
   末点后保持末点偏移并在末尾 60ms 平滑收回基线（边界无跳变咔哒）；下方参数轨支持拖动点、双击加点、右键删点；
 - 前发声（preutterance）与音素时长：声母在字首拍点前唱、从上一音符尾部借时。卷帘用低半高
   半透明影条显示声母真实区间；「音素时长」泳道按真实声学时间分三行展示（歌词 / 前发声横条 /

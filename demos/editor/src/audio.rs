@@ -427,6 +427,7 @@ pub fn job_for_track(
     start_tick: u64,
 ) -> RenderJob {
     let base = RenderJob {
+        graph: None,
         notes: notes.to_vec(),
         tpqn,
         bpm,
@@ -496,6 +497,7 @@ mod tests {
 
         let mk_jobs = |with_harmony: bool| -> Vec<(String, RenderJob)> {
             let mut lead_job = RenderJob {
+                graph: None,
                 notes: lead.clone(),
                 tpqn,
                 bpm,
@@ -532,6 +534,7 @@ mod tests {
                 jobs.push((
                     "harmony".to_owned(),
                     RenderJob {
+                        graph: None,
                         notes: harmony.clone(),
                         tpqn,
                         bpm,

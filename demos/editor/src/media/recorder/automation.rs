@@ -1233,6 +1233,11 @@ impl CaptureRunner {
             .unwrap_or_default();
         let bpm = editor.playback_bpm();
         let base = RenderJob {
+            graph: editor
+                .controller
+                .track_graphs
+                .get(&editor.editing.track)
+                .cloned(),
             notes: notes.clone(),
             tpqn: snap.timeline.tpqn,
             bpm,

@@ -5,6 +5,7 @@ impl Editor {
         self.playback.player.stop();
         let host = self.pin_host();
         self.controller.session = scene_session(scene, &host);
+        self.controller.track_graphs.clear();
         self.scene = scene;
         self.editing.track = "lead".to_owned();
         self.preview_node = None;

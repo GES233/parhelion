@@ -1,5 +1,3 @@
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -13,9 +11,14 @@ use chimera::voice::human_voice::{HumanVoice, SourcePatch};
 use parhelion_app::{CurvePoint, NoteView};
 use serde::{Deserialize, Serialize};
 
-use crate::curve::{PinPitchStage, build_offset_tracks, build_score_tracks};
+use crate::curve::{PitchIntervention, build_offset_tracks, build_score_tracks};
+mod phrase;
+mod voice;
 use crate::phonetics::{SegmentRole, syllable_for_note, tokens_for_syllable};
 use crate::synth::{SAMPLE_RATE, VoiceBody};
+use phrase::plan_articulation_parts;
+mod graph;
+pub use graph::{PipelineCache, run_pipeline};
 
 const FS: f64 = SAMPLE_RATE as f64;
 pub const LEAD_IN_SEC: f64 = 0.15;
@@ -92,6 +95,9 @@ impl PitchCurve {
 
 /// 可在运行时动态替换的基底 Pitch Stage 契约。
 pub trait PitchStage: Send + Sync {
+    fn strip_vibrato(&self) -> bool {
+        false
+    }
     fn label(&self) -> &'static str;
     fn run(&self, notes: &[TimelineNote], end_sec: f64) -> Result<PitchCurve, String>;
 }
@@ -200,6 +206,9 @@ impl PitchStage for PortamentoPitch {
 struct SteppedAutoTunePitch;
 
 impl PitchStage for SteppedAutoTunePitch {
+    fn strip_vibrato(&self) -> bool {
+        true
+    }
     fn label(&self) -> &'static str {
         "平直 · 阶梯"
     }
@@ -245,6 +254,7 @@ impl PitchStage for SteppedAutoTunePitch {
 /// 一次完整试听/离线渲染的全部纯输入。只接受已经通过严格检查的 lowering 手调。
 #[derive(Clone, Debug)]
 pub struct RenderJob {
+    pub graph: Option<crate::adapter::graph::GraphInstance>,
     pub notes: Vec<NoteView>,
     pub tpqn: u64,
     /// 本次试听的实际 BPM（工程速度 × 试听倍率）。
@@ -293,40 +303,13 @@ impl RenderJob {
     }
 }
 
-#[derive(Clone, Default)]
-pub struct PipelineCache {
-    artic_key: Option<u64>,
-    artic_plan: Option<ArticPlan>,
-}
-
 pub struct PipelineOutput {
+    #[cfg(test)]
+    pub invoked: Vec<String>,
     pub samples: Vec<f32>,
     pub summary: String,
     pub cache: PipelineCache,
     pub duration_sec: f64,
-}
-
-fn compute_artic_key(job: &RenderJob, sorted: &[&NoteView]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    job.tpqn.hash(&mut hasher);
-    job.bpm.to_bits().hash(&mut hasher);
-    (job.body as u8).hash(&mut hasher);
-    job.start_tick.hash(&mut hasher);
-    for note in sorted {
-        note.id.hash(&mut hasher);
-        note.start_tick.hash(&mut hasher);
-        note.end_tick.hash(&mut hasher);
-        note.content.pitch.hash(&mut hasher);
-        note.content.lyric.hash(&mut hasher);
-        note.content.explicit_phonemes.hash(&mut hasher);
-        note.content.melisma_flag.hash(&mut hasher);
-    }
-    for (id, index, dur) in &job.duration_overrides {
-        id.hash(&mut hasher);
-        index.hash(&mut hasher);
-        dur.hash(&mut hasher);
-    }
-    hasher.finish()
 }
 
 /// 单调分段线性时间映射（用于把时长覆盖精确作用到规划手势与音素时间轴上，同时锁住音符拍点）。
@@ -514,477 +497,6 @@ impl LinearWarp {
     }
 }
 
-fn expanded_ipas(ipa: &str) -> Vec<String> {
-    match expand(ipa) {
-        Some(parts) => parts.iter().map(|p| (*p).to_owned()).collect(),
-        None => vec![ipa.to_owned()],
-    }
-}
-
-#[derive(Clone, Debug)]
-struct TokenSlot {
-    note_local: usize,
-    token_index: usize,
-    ipa: String,
-}
-
-fn chain_head_syllable(syls: &[Syllable], mut k: usize) -> (usize, &Syllable) {
-    while k > 0 && syls[k].melisma == Some(true) {
-        k -= 1;
-    }
-    (k, &syls[k])
-}
-
-/// 按 `sing.rs` 段拼装顺序列出 `plan.segments` 应有的 `(音符局部序号, token 下标, IPA)` 序列。
-fn push_slot_for(slots: &mut Vec<TokenSlot>, owner: usize, tok: usize, ipa_src: &str) {
-    for ipa in expanded_ipas(ipa_src) {
-        slots.push(TokenSlot {
-            note_local: owner,
-            token_index: tok,
-            ipa,
-        });
-    }
-}
-
-fn expected_token_slots(syls: &[Syllable]) -> Vec<TokenSlot> {
-    let n = syls.len();
-    let mut slots = Vec::new();
-    for k in 0..n {
-        let syl = &syls[k];
-        let mel = syl.melisma == Some(true);
-        let onset_len = syl.onset.len();
-        let nuc_tok = if mel { 0 } else { onset_len };
-        if !mel {
-            for (ci, c) in syl.onset.iter().enumerate() {
-                push_slot_for(&mut slots, k, ci, &c.ipa);
-            }
-        }
-        if !mel && let Some(a) = onglide(&syl.nucleus.ipa) {
-            push_slot_for(&mut slots, k, nuc_tok, a);
-        }
-        let next_melisma = k + 1 < n && syls[k + 1].melisma == Some(true);
-        let nuc = syl.nucleus.ipa.as_str();
-        match offglide(nuc).filter(|_| !next_melisma) {
-            Some(b) => {
-                push_slot_for(&mut slots, k, nuc_tok, held_vowel(nuc));
-                push_slot_for(&mut slots, k, nuc_tok, b);
-            }
-            None => push_slot_for(&mut slots, k, nuc_tok, held_vowel(nuc)),
-        }
-        if !next_melisma {
-            let (head_idx, head_syl) = chain_head_syllable(syls, k);
-            let head_tokens = tokens_for_syllable(head_syl, head_syl.melisma == Some(true));
-            for (ci, c) in head_syl.coda.iter().enumerate() {
-                let tok_idx = head_syl.onset.len() + 1 + ci;
-                // melisma 首音符自身 token 表只含韵母时，韵尾段不计入它的 token 时长表，但仍占时间轴位置。
-                let owner_tok = if tok_idx < head_tokens.len() {
-                    tok_idx
-                } else {
-                    usize::MAX
-                };
-                push_slot_for(&mut slots, head_idx, owner_tok, &c.ipa);
-            }
-        }
-    }
-    slots
-}
-
-fn apply_warp_to_gestures(gestures: &mut [Gesture], warp: &LinearWarp) {
-    for g in gestures.iter_mut() {
-        g.t0 = warp.eval(g.t0);
-        g.t1 = warp.eval(g.t1).max(g.t0);
-        let span = (g.t1 - g.t0).max(0.0);
-        if g.ramp_in > span {
-            g.ramp_in = span;
-        }
-        if g.ramp_out > span {
-            g.ramp_out = span;
-        }
-    }
-}
-
-struct PhraseArtic {
-    gestures: Vec<Gesture>,
-    end_sec: f64,
-    token_durations: Vec<Vec<f64>>,
-    /// 每个 token 当前扭曲后的真实秒数区间 `(u, v)`（plan 时间坐标，可早于字首拍点）。
-    token_spans_sec: Vec<Vec<(f64, f64)>>,
-    /// 每个 token 拖动可动边界时避免时间折叠的 `(min_dur_sec, max_dur_sec)`。
-    token_limits_sec: Vec<Vec<(f64, f64)>>,
-}
-
-fn plan_one_phrase(
-    notes: &[&NoteView],
-    syls: Vec<Syllable>,
-    tpqn: u64,
-    bpm: f64,
-    body: VoiceBody,
-    start_tick: u64,
-    duration_overrides: &[(String, u64, i64)],
-) -> Result<PhraseArtic, String> {
-    if notes.is_empty() {
-        return Ok(PhraseArtic {
-            gestures: Vec::new(),
-            end_sec: LEAD_IN_SEC,
-            token_durations: Vec::new(),
-            token_spans_sec: Vec::new(),
-            token_limits_sec: Vec::new(),
-        });
-    }
-    let beat_sec = 60.0 / bpm;
-    let sung_notes: Vec<SungNote> = notes
-        .iter()
-        .zip(&syls)
-        .map(|(n, s)| {
-            let beats = (n.end_tick - n.start_tick) as f64 / tpqn as f64;
-            SungNote {
-                midi: n.content.pitch as f64,
-                beats,
-                syl: s.clone(),
-            }
-        })
-        .collect();
-    let phrase_start_tick = notes[0].start_tick;
-    let t0 = LEAD_IN_SEC + ((phrase_start_tick - start_tick) as f64 / tpqn as f64) * beat_sec;
-    let plan = plan_song(
-        &sung_notes,
-        &SongOptions {
-            body: body.chimera_name().into(),
-            bpm,
-            t0,
-            vibrato: 26.0,
-        },
-    );
-    let token_counts: Vec<usize> = notes
-        .iter()
-        .zip(&syls)
-        .map(|(n, s)| tokens_for_syllable(s, n.content.melisma_flag).len())
-        .collect();
-    let slots = expected_token_slots(&syls);
-
-    // 逐 slot 匹配 plan.segments 的 IPA 序列，成功时得到每个 token 的真实规划起止秒。
-    let mut matched = plan.segments.len() == slots.len();
-    let mut slot_bounds: Vec<Option<(f64, f64)>> = vec![None; slots.len()];
-    if matched {
-        for (i, slot) in slots.iter().enumerate() {
-            if plan.segments[i].ipa != slot.ipa {
-                #[cfg(test)]
-                eprintln!(
-                    "SLOT MISMATCH at {}: expected '{}' got '{}' (slots={} segs={})",
-                    i,
-                    slot.ipa,
-                    plan.segments[i].ipa,
-                    slots.len(),
-                    plan.segments.len()
-                );
-                matched = false;
-                break;
-            }
-            slot_bounds[i] = Some((plan.segments[i].t0, plan.segments[i].t1));
-        }
-    }
-
-    let mut cur_bounds: Vec<Vec<Option<(f64, f64)>>> =
-        token_counts.iter().map(|&cnt| vec![None; cnt]).collect();
-    if matched {
-        for (slot, bound) in slots.iter().zip(slot_bounds.iter()) {
-            if slot.token_index == usize::MAX
-                || slot.token_index >= cur_bounds[slot.note_local].len()
-            {
-                continue;
-            }
-            let entry = &mut cur_bounds[slot.note_local][slot.token_index];
-            *entry = Some(match (*entry, *bound) {
-                (Some((a, b)), Some((c, d))) => (a.min(c), b.max(d)),
-                (None, Some(b)) => b,
-                (x, _) => x.unwrap_or((t0, t0)),
-            });
-        }
-    }
-
-    // 拍点锚点：所有音符的 score 拍点永不移动。
-    let beat_origins: Vec<f64> = notes
-        .iter()
-        .map(|n| LEAD_IN_SEC + ((n.start_tick - start_tick) as f64 / tpqn as f64) * beat_sec)
-        .collect();
-    let mut horizon = plan.end.max(t0 + 1.0) + 20.0;
-    for &b in &beat_origins {
-        horizon = horizon.max(b + 20.0);
-    }
-    let mut warp = LinearWarp::identity(horizon, &beat_origins);
-    #[cfg(test)]
-    let initial_bounds = cur_bounds.clone();
-
-    if !matched {
-        // 兜底：按 token 默认权重均分字长，保证界面与时长仍有限合理。
-        for i in 0..notes.len() {
-            let n = notes[i];
-            let s0 = beat_origins[i];
-            let e0 = LEAD_IN_SEC + ((n.end_tick - start_tick) as f64 / tpqn as f64) * beat_sec;
-            let span = (e0 - s0).max(0.05);
-            let cnt = token_counts[i].max(1);
-            for (t, cell) in cur_bounds[i].iter_mut().enumerate().take(token_counts[i]) {
-                let a = s0 + span * (t as f64 / cnt as f64);
-                let b = s0 + span * ((t + 1) as f64 / cnt as f64);
-                *cell = Some((a, b));
-            }
-        }
-    } else {
-        // 按音符与 token 下标顺序依次应用时长覆盖：
-        // - 声母（前发声）移动左端 `a`、右端 `b` 不动（改前发声长度而韵母/滑音落拍不动）；
-        // - 韵母/韵尾移动右端 `b`、左端 `a` 不动；
-        // - 所有 score 拍点 `beat_origins` 在每次局部扭曲中都是显式不动点。
-        let roles: Vec<Vec<SegmentRole>> = syls
-            .iter()
-            .zip(notes.iter())
-            .map(|(s, n)| {
-                tokens_for_syllable(s, n.content.melisma_flag)
-                    .into_iter()
-                    .map(|t| t.role)
-                    .collect()
-            })
-            .collect();
-        let mut overrides: Vec<(usize, usize, i64)> = Vec::new();
-        for (note_idx, n) in notes.iter().enumerate() {
-            for (ov_id, index, dur_tick) in duration_overrides {
-                if ov_id == &n.id && *dur_tick > 0 && (*index as usize) < token_counts[note_idx] {
-                    overrides.push((note_idx, *index as usize, *dur_tick));
-                }
-            }
-        }
-        overrides.sort_by_key(|(ni, ti, _)| (*ni, *ti));
-        for (note_idx, tok_idx, dur_tick) in overrides {
-            let Some((a, b)) = cur_bounds[note_idx][tok_idx] else {
-                continue;
-            };
-            if b <= a {
-                continue;
-            }
-            let d_target = ((dur_tick as f64 / tpqn as f64) * beat_sec).clamp(0.012, 1.2);
-            let is_onset = roles[note_idx]
-                .get(tok_idx)
-                .is_some_and(|r| *r == SegmentRole::Onset);
-            let g = if is_onset {
-                LinearWarp::with_moved_endpoint(a, b - d_target, (b, b), &beat_origins, horizon)
-            } else {
-                LinearWarp::with_moved_endpoint(b, a + d_target, (a, a), &beat_origins, horizon)
-            };
-            warp = warp.compose(&g);
-            for row in &mut cur_bounds {
-                for cell in row.iter_mut() {
-                    if let Some((u, v)) = *cell {
-                        *cell = Some((g.eval(u), g.eval(v)));
-                    }
-                }
-            }
-        }
-        #[cfg(test)]
-        for &bt in &beat_origins {
-            debug_assert!(
-                (warp.eval(bt) - bt).abs() < 1e-7,
-                "beat anchor moved: {} -> {}",
-                bt,
-                warp.eval(bt)
-            );
-        }
-    }
-
-    #[cfg(test)]
-    if matched {
-        for (row0, row1) in initial_bounds.iter().zip(cur_bounds.iter()) {
-            for (b0, b1) in row0.iter().zip(row1.iter()) {
-                if let (Some((ou, ov)), Some((u, v))) = (b0, b1) {
-                    assert!(
-                        (warp.eval(*ou) - *u).abs() < 1e-5 && (warp.eval(*ov) - *v).abs() < 1e-5,
-                        "cur_bounds diverged from cumulative warp on gestures: warp(ou)={} u={} warp(ov)={} v={}",
-                        warp.eval(*ou),
-                        u,
-                        warp.eval(*ov),
-                        v
-                    );
-                }
-            }
-        }
-    }
-
-    let mut token_spans_sec = Vec::with_capacity(token_counts.len());
-    let mut token_limits_sec = Vec::with_capacity(token_counts.len());
-    for i in 0..token_counts.len() {
-        let roles_i: Vec<SegmentRole> =
-            tokens_for_syllable(&syls[i], notes[i].content.melisma_flag)
-                .into_iter()
-                .map(|t| t.role)
-                .collect();
-        let mut spans = Vec::with_capacity(token_counts[i]);
-        let mut lims = Vec::with_capacity(token_counts[i]);
-        for (cell, role_opt) in cur_bounds[i]
-            .iter()
-            .zip(roles_i.iter())
-            .take(token_counts[i])
-        {
-            let (u, v) = (*cell).unwrap_or((beat_origins[i], beat_origins[i] + 0.05));
-            spans.push((u, v));
-            lims.push(LinearWarp::movable_duration_limits_sec(
-                *role_opt == SegmentRole::Onset,
-                u,
-                v,
-                &beat_origins,
-                horizon,
-            ));
-        }
-        token_spans_sec.push(spans);
-        token_limits_sec.push(lims);
-    }
-
-    let mut gestures = plan.gestures.clone();
-    apply_warp_to_gestures(&mut gestures, &warp);
-    let end_sec = warp.eval(plan.end);
-    let mut token_durations = Vec::with_capacity(token_counts.len());
-    for row in &cur_bounds {
-        token_durations.push(
-            row.iter()
-                .map(|b| b.map_or(0.08, |(u, v)| (v - u).max(0.01)))
-                .collect(),
-        );
-    }
-
-    Ok(PhraseArtic {
-        gestures,
-        end_sec,
-        token_durations,
-        token_spans_sec,
-        token_limits_sec,
-    })
-}
-
-fn plan_articulation(job: &RenderJob, sorted: &[&NoteView]) -> Result<ArticPlan, String> {
-    plan_articulation_parts(
-        job.tpqn,
-        job.bpm,
-        job.body,
-        job.start_tick,
-        &job.duration_overrides,
-        sorted,
-    )
-}
-
-fn plan_articulation_parts(
-    tpqn: u64,
-    bpm: f64,
-    body: VoiceBody,
-    start_tick: u64,
-    duration_overrides: &[(String, u64, i64)],
-    sorted: &[&NoteView],
-) -> Result<ArticPlan, String> {
-    chimera::init();
-    let mut gestures = Vec::new();
-    let mut note_token_durations = Vec::new();
-    let mut note_token_timings = Vec::new();
-    let beat_sec_for_ticks = 60.0 / bpm;
-    let mut phrase: Vec<&NoteView> = Vec::new();
-    let mut phrase_syls: Vec<Syllable> = Vec::new();
-    let mut end_sec = 0.0f64;
-
-    let flush = |phrase: &mut Vec<&NoteView>,
-                 phrase_syls: &mut Vec<Syllable>,
-                 gestures: &mut Vec<Gesture>,
-                 note_token_durations: &mut Vec<(String, Vec<f64>)>,
-                 note_token_timings: &mut Vec<(String, Vec<TokenTiming>)>,
-                 end_sec: &mut f64|
-     -> Result<(), String> {
-        if phrase.is_empty() {
-            return Ok(());
-        }
-        let pa = plan_one_phrase(
-            phrase,
-            std::mem::take(phrase_syls),
-            tpqn,
-            bpm,
-            body,
-            start_tick,
-            duration_overrides,
-        )?;
-        gestures.extend(pa.gestures);
-        for (n, d) in phrase.iter().zip(pa.token_durations.into_iter()) {
-            note_token_durations.push((n.id.clone(), d));
-        }
-        let to_tick = |sec: f64| -> f64 {
-            start_tick as f64 + ((sec - LEAD_IN_SEC) / beat_sec_for_ticks) * tpqn as f64
-        };
-        for ((n, spans), lims) in phrase
-            .iter()
-            .zip(pa.token_spans_sec.into_iter())
-            .zip(pa.token_limits_sec.into_iter())
-        {
-            let list = spans
-                .into_iter()
-                .zip(lims)
-                .enumerate()
-                .map(|(idx, ((u, v), (min_s, max_s)))| {
-                    let t0 = to_tick(u);
-                    let t1 = to_tick(v);
-                    let beat_sec = beat_sec_for_ticks;
-                    let min_tick = ((min_s / beat_sec) * tpqn as f64).ceil() as i64 + 1;
-                    let max_tick = ((max_s / beat_sec) * tpqn as f64).floor() as i64 - 1;
-                    TokenTiming {
-                        index: idx as u64,
-                        t0_tick: t0,
-                        t1_tick: t1.max(t0 + 1.0),
-                        min_dur_tick: min_tick.clamp(12, 7680),
-                        max_dur_tick: max_tick.clamp(min_tick.max(12), 7680),
-                    }
-                })
-                .collect();
-            note_token_timings.push((n.id.clone(), list));
-        }
-        *end_sec = js_max(*end_sec, pa.end_sec);
-        phrase.clear();
-        Ok(())
-    };
-
-    let mut prev_end_tick: Option<u64> = None;
-    for &note in sorted {
-        if note.end_tick <= note.start_tick {
-            continue;
-        }
-        let syl = syllable_for_note(&note.content);
-        let need_break = prev_end_tick.is_some_and(|pe| note.start_tick > pe)
-            || phrase_syls.last().is_some_and(|s| s.phrase_end);
-        if need_break {
-            flush(
-                &mut phrase,
-                &mut phrase_syls,
-                &mut gestures,
-                &mut note_token_durations,
-                &mut note_token_timings,
-                &mut end_sec,
-            )?;
-        }
-        phrase.push(note);
-        phrase_syls.push(syl);
-        prev_end_tick = Some(note.end_tick);
-    }
-    flush(
-        &mut phrase,
-        &mut phrase_syls,
-        &mut gestures,
-        &mut note_token_durations,
-        &mut note_token_timings,
-        &mut end_sec,
-    )?;
-
-    if end_sec <= 0.0 {
-        return Err("没有有效时长的音符".into());
-    }
-    Ok(ArticPlan {
-        gestures,
-        end_sec,
-        first_midi: sorted[0].content.pitch as f64,
-        note_token_durations,
-        note_token_timings,
-    })
-}
-
 /// 供音素时长泳道使用的实测规划 token 时长（秒），与 `plan_song` 同一规划器与时长覆盖。
 pub fn planned_token_durations(
     notes: &[NoteView],
@@ -1003,7 +515,7 @@ pub fn planned_token_durations(
 }
 
 /// 供音素时长泳道与前发声绘制的真实 token 声学时间区间（乐谱 tick）与拖拽上下限。
-/// 与 `run_pipeline` 使用的 `plan_articulation` 共用同一规划器、同一 `warp` 与同一 `lowered_durations`。
+/// 与渲染图共用规划器和时长扭曲。
 pub fn planned_token_timings(
     notes: &[NoteView],
     tpqn: u64,
@@ -1020,26 +532,26 @@ pub fn planned_token_timings(
     Ok(art.note_token_timings)
 }
 
-fn strip_pitch_gestures(gestures: &[Gesture], strip_vibrato: bool) -> Vec<Gesture> {
-    gestures
-        .iter()
-        .cloned()
-        .filter_map(|mut g| {
-            g.targets.remove(ControlKey::F0);
-            if strip_vibrato {
-                g.targets.remove(ControlKey::VIBRATO);
-            }
-            if g.targets.is_empty() { None } else { Some(g) }
-        })
-        .collect()
+#[derive(PartialEq, Eq)]
+struct Clock {
+    tpqn: u64,
+    bpm_bits: u64,
+    start_tick: u64,
 }
 
-/// 执行动态管线：`[ArticStage (带缓存)] + [基底 + 已生效手调 PitchStage] -> [Chimera VoiceStage]`。
-pub fn run_pipeline(
-    job: &RenderJob,
-    mut cache: PipelineCache,
-    cancel: &AtomicBool,
-) -> Result<PipelineOutput, String> {
+impl Clock {
+    fn bpm(&self) -> f64 {
+        f64::from_bits(self.bpm_bits)
+    }
+}
+
+struct PreparedScore {
+    clock: Clock,
+    clipped: Vec<NoteView>,
+    timeline_notes: Vec<TimelineNote>,
+}
+
+fn prepare_score(job: &RenderJob) -> Result<PreparedScore, String> {
     if job.notes.is_empty() {
         return Err("没有可渲染的音符".into());
     }
@@ -1074,114 +586,14 @@ pub fn run_pipeline(
             midi: n.content.pitch as f64,
         })
         .collect();
-
-    let artic_key = compute_artic_key(job, &sorted);
-    let (artic, artic_status) = if cache.artic_key == Some(artic_key)
-        && let Some(cached) = cache.artic_plan.clone()
-    {
-        (cached, "发音缓存命中".to_string())
-    } else {
-        let t_artic = Instant::now();
-        let plan = plan_articulation(job, &sorted)?;
-        let ms = t_artic.elapsed().as_secs_f64() * 1000.0;
-        cache.artic_key = Some(artic_key);
-        cache.artic_plan = Some(plan.clone());
-        (plan, format!("发音规划 {ms:.0}ms"))
-    };
-
-    if cancel.load(Ordering::Relaxed) {
-        return Err("渲染已取消".into());
-    }
-
-    let t_pitch = Instant::now();
-    let stage = PinPitchStage::new(
-        job.pitch_engine.build(),
-        build_offset_tracks(
-            &clipped,
-            &job.pitch_offsets,
-            job.tpqn,
-            job.bpm,
-            job.start_tick,
-        ),
-        build_score_tracks(
-            &clipped,
-            &job.score_pitches,
-            job.tpqn,
-            job.bpm,
-            job.start_tick,
-        ),
-    );
-    let pitch_curve = stage.run(&timeline_notes, artic.end_sec)?;
-    let pitch_ms = t_pitch.elapsed().as_secs_f64() * 1000.0;
-
-    if cancel.load(Ordering::Relaxed) {
-        return Err("渲染已取消".into());
-    }
-
-    let t_voice = Instant::now();
-    let mut voice = HumanVoice::new(FS, job.body.human_body(), 2);
-    let explicit_curve = pitch_curve.segments.is_some();
-    let first_hz = pitch_curve
-        .sample_at(LEAD_IN_SEC)
-        .unwrap_or_else(|| midi_to_hz(artic.first_midi));
-    if explicit_curve {
-        // 基底与手调都在同一条显式曲线上：去掉 score 的 F0/颤音手势，直接驱动 source.f0。
-        // 这样屏幕上的金线就是送入声道的目标 F0（只差 3ms 滑音平滑常数）。
-        let strip_vib = job.pitch_engine == PitchEngineKind::SteppedAutoTune;
-        let gestures = strip_pitch_gestures(&artic.gestures, strip_vib);
-        voice.schedule(&gestures);
-        voice.set_source(&SourcePatch {
-            f0: Some(first_hz),
-            glide: Some(0.003),
-            vibrato_depth: Some(0.0),
-            drift: Some(0.0),
-            voiced: Some(true),
-            pressure: Some(9.0),
-            tension: Some(0.55),
-            ..Default::default()
-        });
-    } else {
-        voice.schedule(&artic.gestures);
-        voice.set_source(&SourcePatch {
-            f0: Some(first_hz),
-            vibrato_depth: Some(0.0),
-            voiced: Some(true),
-            pressure: Some(9.0),
-            tension: Some(0.55),
-            ..Default::default()
-        });
-        voice.bend = 1.0;
-        voice.bend_glide = Some(0.005);
-    }
-
-    let total_samples = js_round(FS * (artic.end_sec + 0.4)) as usize;
-    let mut out = vec![0.0f32; total_samples];
-    for block in out.chunks_mut(64) {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("渲染已取消".into());
-        }
-        if explicit_curve {
-            if let Some(f0) = pitch_curve.sample_at(voice.clock) {
-                voice.set_source(&SourcePatch::f0(f0));
-            }
-        } else {
-            voice.bend = stage.bend_ratio_at(voice.clock);
-        }
-        voice.render(block);
-    }
-    let voice_ms = t_voice.elapsed().as_secs_f64() * 1000.0;
-    let duration = out.len() as f64 / FS;
-
-    let summary = format!(
-        "试听 {duration:.1}s · {artic_status} · 音高 {pitch_ms:.0}ms · 声道 {voice_ms:.0}ms · 生效手调 {} 项",
-        job.effective_human_count(),
-    );
-
-    Ok(PipelineOutput {
-        samples: out,
-        summary,
-        cache,
-        duration_sec: duration,
+    Ok(PreparedScore {
+        clock: Clock {
+            tpqn: job.tpqn,
+            bpm_bits: job.bpm.to_bits(),
+            start_tick: job.start_tick,
+        },
+        clipped,
+        timeline_notes,
     })
 }
 
@@ -1210,6 +622,7 @@ mod tests {
 
     fn base_job() -> RenderJob {
         RenderJob {
+            graph: None,
             notes: sample_notes(),
             tpqn: 480,
             bpm: 120.0,
@@ -1220,6 +633,46 @@ mod tests {
             duration_overrides: Vec::new(),
             start_tick: 0,
         }
+    }
+
+    #[test]
+    fn graph_replacement_changes_pcm_without_changing_job_controls() {
+        use crate::adapter::{AcousticAdapter, chimera::ChimeraAdapter, graph::Edit};
+        let cancel = AtomicBool::new(false);
+        let mut job = base_job();
+        job.notes.truncate(2);
+        let first = run_pipeline(&job, PipelineCache::default(), &cancel).unwrap();
+        assert_eq!(first.invoked.len(), 8);
+        let mut graph = ChimeraAdapter::new().dag_spec().instantiate().unwrap();
+        let mut predictor = graph
+            .spec()
+            .stages
+            .iter()
+            .find(|node| node.id == "pitch_stage")
+            .unwrap()
+            .clone();
+        predictor.kind = "chimera.stepped".into();
+        graph
+            .commit(vec![Edit::Replace(predictor)])
+            .unwrap()
+            .unwrap();
+        job.graph = Some(graph);
+        let modified = run_pipeline(&job, first.cache, &cancel).unwrap();
+        assert_eq!(
+            modified.invoked,
+            ["pitch_stage", "pitch_pins", "vocal_tract_render"]
+        );
+        assert_ne!(modified.samples, first.samples);
+        assert!(run_pipeline(&job, modified.cache.clone(), &AtomicBool::new(true)).is_err());
+        let warm = run_pipeline(&job, modified.cache, &cancel).unwrap();
+        assert!(warm.invoked.is_empty());
+        assert_eq!(warm.samples, modified.samples);
+        job.duration_overrides
+            .push((job.notes[0].id.clone(), 0, 110));
+        let timed = run_pipeline(&job, warm.cache, &cancel).unwrap();
+        assert_eq!(timed.invoked[0], "duration_pins");
+        assert!(!timed.invoked.iter().any(|id| id == "duration_predict"));
+        assert_ne!(timed.samples, modified.samples);
     }
 
     #[test]
@@ -1360,6 +813,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let notes = studio_notes();
         let mut plain = RenderJob {
+            graph: None,
             notes: notes.clone(),
             tpqn: 480,
             bpm: 112.0,
@@ -1518,6 +972,7 @@ mod tests {
         // 音频 PCM 也必须随之改变。
         let cancel = AtomicBool::new(false);
         let mut job = RenderJob {
+            graph: None,
             notes: notes.clone(),
             tpqn: 480,
             bpm: 112.0,

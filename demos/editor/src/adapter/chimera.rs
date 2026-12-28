@@ -1,9 +1,4 @@
 //! Chimera 物理建模引擎的 [`AcousticAdapter`] 实现。
-//!
-//! 将 Chimera 包装为可插拔的 3-Stage DAG：
-//! - `artic_plan` (Score + DurationPin + voice_body -> AcousticFeatures)
-//! - `pitch_stage` (Score + PitchPins + pitch_engine -> PitchCurve)
-//! - `vocal_tract_render` (AcousticFeatures + PitchCurve + voice_body -> Waveform)
 
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
@@ -70,69 +65,102 @@ impl AcousticAdapter for ChimeraAdapter {
     }
 
     fn dag_spec(&self) -> DagSpec {
+        use PortType::*;
+        let stage = |id: &str, label: &str, inputs, outputs, supported_pins| StageNodeSpec {
+            id: id.into(),
+            kind: format!("chimera.{id}"),
+            params: Default::default(),
+            label: label.into(),
+            inputs,
+            outputs,
+            supported_pins,
+        };
+        let port = |name: &str, kind| PortSpec::required(name, kind);
+        let control = |name: &str| PortSpec::optional(name, ExtraControl(name.into()));
+        let link = |source: &str, name: &str, target: &str| DagEdge {
+            from_stage: source.into(),
+            from_port: name.into(),
+            to_stage: target.into(),
+            to_port: name.into(),
+        };
         DagSpec {
             stages: vec![
-                StageNodeSpec {
-                    id: "artic_plan".into(),
-                    kind: "artic_plan".into(),
-                    params: Default::default(),
-                    label: "音素与声道手势规划".into(),
-                    inputs: vec![
+                stage(
+                    "phonemize",
+                    "音素化",
+                    vec![PortSpec::score_input()],
+                    vec![port("phones", Phonemes)],
+                    vec![],
+                ),
+                stage(
+                    "duration_predict",
+                    "原始时长与手势",
+                    vec![
                         PortSpec::score_input(),
-                        PortSpec::optional("duration_plan", PortType::DurationPlan),
-                        PortSpec::optional(
-                            EXTRA_VOICE_BODY,
-                            PortType::ExtraControl(EXTRA_VOICE_BODY.into()),
-                        ),
+                        port("phones", Phonemes),
+                        control(EXTRA_VOICE_BODY),
                     ],
-                    outputs: vec![PortSpec::required("gestures", PortType::AcousticFeatures)],
-                    supported_pins: vec![PinKind::Duration],
-                },
-                StageNodeSpec {
-                    id: "pitch_stage".into(),
-                    kind: "pitch_stage".into(),
-                    params: Default::default(),
-                    label: "基底 + 手调音高曲线".into(),
-                    inputs: vec![
-                        PortSpec::score_input(),
-                        PortSpec::optional(
-                            EXTRA_PITCH_ENGINE,
-                            PortType::ExtraControl(EXTRA_PITCH_ENGINE.into()),
-                        ),
+                    vec![port("raw", DurationPlan), port("native", AcousticFeatures)],
+                    vec![],
+                ),
+                stage(
+                    "duration_pins",
+                    "时长手调与时间扭曲",
+                    vec![port("raw", DurationPlan)],
+                    vec![port("timing", DurationPlan)],
+                    vec![PinKind::Duration],
+                ),
+                stage(
+                    "timeline",
+                    "发声时间轴",
+                    vec![PortSpec::score_input(), port("timing", DurationPlan)],
+                    vec![port("timeline", Timeline)],
+                    vec![],
+                ),
+                stage(
+                    "artic_plan",
+                    "声道手势投影",
+                    vec![port("native", AcousticFeatures), port("timeline", Timeline)],
+                    vec![port("gestures", AcousticFeatures)],
+                    vec![],
+                ),
+                stage(
+                    "pitch_stage",
+                    "基底音高",
+                    vec![port("timeline", Timeline), control(EXTRA_PITCH_ENGINE)],
+                    vec![port("base", PitchCurve)],
+                    vec![],
+                ),
+                stage(
+                    "pitch_pins",
+                    "音高手调",
+                    vec![port("base", PitchCurve), port("timeline", Timeline)],
+                    vec![port("f0_curve", PitchCurve)],
+                    vec![PinKind::PitchOffset, PinKind::ScorePitch],
+                ),
+                stage(
+                    "vocal_tract_render",
+                    "Chimera 物理声道合成",
+                    vec![
+                        port("gestures", AcousticFeatures),
+                        port("f0_curve", PitchCurve),
+                        control(EXTRA_VOICE_BODY),
                     ],
-                    outputs: vec![PortSpec::required("f0_curve", PortType::PitchCurve)],
-                    supported_pins: vec![PinKind::PitchOffset, PinKind::ScorePitch],
-                },
-                StageNodeSpec {
-                    id: "vocal_tract_render".into(),
-                    kind: "vocal_tract_render".into(),
-                    params: Default::default(),
-                    label: "Chimera 物理声道合成".into(),
-                    inputs: vec![
-                        PortSpec::required("gestures", PortType::AcousticFeatures),
-                        PortSpec::required("f0_curve", PortType::PitchCurve),
-                        PortSpec::optional(
-                            EXTRA_VOICE_BODY,
-                            PortType::ExtraControl(EXTRA_VOICE_BODY.into()),
-                        ),
-                    ],
-                    outputs: vec![PortSpec::required("pcm", PortType::Waveform)],
-                    supported_pins: vec![],
-                },
+                    vec![port("pcm", Waveform)],
+                    vec![],
+                ),
             ],
             edges: vec![
-                DagEdge {
-                    from_stage: "artic_plan".into(),
-                    from_port: "gestures".into(),
-                    to_stage: "vocal_tract_render".into(),
-                    to_port: "gestures".into(),
-                },
-                DagEdge {
-                    from_stage: "pitch_stage".into(),
-                    from_port: "f0_curve".into(),
-                    to_stage: "vocal_tract_render".into(),
-                    to_port: "f0_curve".into(),
-                },
+                link("phonemize", "phones", "duration_predict"),
+                link("duration_predict", "raw", "duration_pins"),
+                link("duration_predict", "native", "artic_plan"),
+                link("duration_pins", "timing", "timeline"),
+                link("timeline", "timeline", "artic_plan"),
+                link("timeline", "timeline", "pitch_stage"),
+                link("timeline", "timeline", "pitch_pins"),
+                link("pitch_stage", "base", "pitch_pins"),
+                link("artic_plan", "gestures", "vocal_tract_render"),
+                link("pitch_pins", "f0_curve", "vocal_tract_render"),
             ],
             terminal_stage: "vocal_tract_render".into(),
             terminal_port: "pcm".into(),
@@ -182,6 +210,7 @@ impl AcousticAdapter for ChimeraAdapter {
         cancel: &AtomicBool,
     ) -> Result<WaveformOutput, String> {
         let job = RenderJob {
+            graph: None,
             notes: request.notes.clone(),
             tpqn: request.tpqn,
             bpm: request.bpm,
@@ -222,7 +251,21 @@ mod tests {
     #[test]
     fn chimera_adapter_dag_is_valid_and_renders_waveform() {
         let adapter = ChimeraAdapter::new();
-        adapter.dag_spec().validate().expect("valid chimera dag");
+        let graph = adapter.dag_spec();
+        graph.validate().expect("valid chimera dag");
+        for (source, target) in [
+            ("duration_pins", "timeline"),
+            ("timeline", "pitch_stage"),
+            ("pitch_stage", "pitch_pins"),
+            ("pitch_pins", "vocal_tract_render"),
+        ] {
+            assert!(
+                graph
+                    .edges
+                    .iter()
+                    .any(|edge| edge.from_stage == source && edge.to_stage == target)
+            );
+        }
         assert_eq!(adapter.extra_inputs().len(), 2);
 
         let note = parhelion_app::NoteView {

@@ -58,6 +58,8 @@ impl ControllerState {
 }
 
 pub(super) struct SessionController {
+    pub(super) track_graphs:
+        std::collections::BTreeMap<String, crate::adapter::graph::GraphInstance>,
     pub(super) session: SvsSession,
     pub(super) registry: AdapterRegistry,
     default_adapter_id: &'static str,
@@ -73,6 +75,7 @@ impl SessionController {
             .map_err(|err| AppError::InvariantViolation(format!("默认引擎注册失败: {err}")))?;
 
         Ok(Self {
+            track_graphs: Default::default(),
             session,
             registry,
             default_adapter_id,
