@@ -1,0 +1,93 @@
+use super::*;
+
+impl Editor {
+    /// 供后台交互回放 ack 使用的只读 UI 几何与状态投影（不进入生产语义路径）。
+    pub fn debug_ui_state(&self, ctx: &egui::Context) -> serde_json::Value {
+        let screen = ctx.screen_rect();
+        let is_seq = self.is_sequence_capture();
+        let status_h = if is_seq { 62.0 } else { 26.0 };
+        let area = Rect::from_min_max(
+            Pos2::new(214.0, 56.0),
+            Pos2::new(screen.right() - 340.0, screen.bottom() - status_h),
+        );
+        let layout = crate::roll::compute_workspace_layout(
+            area,
+            self.panels.bottom_lane,
+            self.view.lane_height,
+        );
+        let top = layout.roll_rect.top();
+        let roll_bottom = layout.roll_rect.bottom();
+        let row_h = layout.row_h;
+        let geom_left = layout.roll_rect.left() + KEY_GUTTER;
+        let geom_right = layout.roll_rect.right();
+        let geom = TimelineGeom::new(
+            geom_left,
+            geom_right,
+            self.view.view_start_tick,
+            self.view.px_per_beat,
+        );
+
+        let snap = self.display_snapshot();
+        let notes: Vec<serde_json::Value> = snap
+            .track(&self.editing.track)
+            .map(|t| {
+                t.notes
+                    .iter()
+                    .map(|n| {
+                        let r = crate::roll::note_rect(n, &geom, top, self.top_pitch_f(), row_h);
+                        serde_json::json!({
+                            "id": n.id,
+                            "rect": [r.min.x, r.min.y, r.max.x, r.max.y],
+                            "start_tick": n.start_tick,
+                            "end_tick": n.end_tick,
+                            "pitch": n.content.pitch,
+                            "lyric": n.content.lyric,
+                            "melisma": n.content.melisma_flag,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let check = self.cache.check_cache.clone().unwrap_or_default();
+        serde_json::json!({
+            "pointer_pos": ctx.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos())).map(|p| [p.x, p.y]),
+            "pointer_down": ctx.input(|i| i.pointer.primary_down()),
+            "logical_w": screen.width(),
+            "logical_h": screen.height(),
+            "geom_left": geom_left,
+            "geom_right": geom_right,
+            "roll_top": top,
+            "roll_bottom": roll_bottom,
+            "roll_rect": [layout.roll_rect.min.x, layout.roll_rect.min.y, layout.roll_rect.max.x, layout.roll_rect.max.y],
+            "row_h": row_h,
+            "view_start_tick": geom.view_start_tick,
+            "px_per_tick": geom.px_per_tick,
+            "top_pitch_f": self.top_pitch_f(),
+            "token_timings": self.cache.token_timing_map,
+            "bottom_lane": format!("{:?}", self.panels.bottom_lane),
+            "phoneme_ipa_mode": self.panels.phoneme_ipa_mode,
+            "ui_rects": self.ui_hit_rects.iter().map(|(k, r)| (k.clone(), [r.min.x, r.min.y, r.max.x, r.max.y])).collect::<std::collections::BTreeMap<_, _>>(),
+            "notes": notes,
+            "selected": self.editing.selected,
+            "tool": format!("{:?}", self.panels.tool),
+            "inspector_tab": format!("{:?}", self.panels.inspector_tab),
+            "history_open": self.panels.history_open,
+            "displayed_pin": self.displayed_pin.value(),
+            "preview_active": self.preview_node.is_some(),
+            "pending_gesture": self.editing.pending_gesture.is_some(),
+            "inline_open": self.editing.inline_lyric.is_some(),
+            "ime_composing": self.editing.ime_composing,
+            "modal_open": self.files.file_modal.is_some(),
+            "track_passed": check.track_passed,
+            "pins_effective": check.effective_count(),
+            "pins_total": check.pins.len(),
+            "kernel_probe_issues": check.kernel_probe_issues,
+            "status": self.feedback.status,
+            "can_undo": self.controller.session.snapshot().can_undo,
+            "can_redo": self.controller.session.snapshot().can_redo,
+            "player_state": format!("{:?}", self.playback.player.state()),
+            "has_rendered_audio": self.playback.player.has_rendered_audio(),
+        })
+    }
+}

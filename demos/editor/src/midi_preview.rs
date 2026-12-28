@@ -2,12 +2,12 @@ use super::*;
 
 impl Editor {
     pub(super) fn draw_midi_preview(&mut self, ctx: &egui::Context) {
-        let Some(preview) = &mut self.midi_preview else {
+        let Some(preview) = &mut self.files.midi_preview else {
             return;
         };
         let mut cancel = false;
         let mut confirm = false;
-        let path = PathBuf::from(self.file_path_input.trim());
+        let path = PathBuf::from(self.files.file_path_input.trim());
         egui::Modal::new(egui::Id::new("midi_preview")).show(ctx, |ui| {
             ui.set_width((ctx.screen_rect().width() - 64.0).clamp(360.0, 760.0));
             ui.label(rich_semi("导入 MIDI · 选择音轨", 17.0, TEXT_PRIMARY));
@@ -94,8 +94,8 @@ impl Editor {
             });
         });
         if cancel {
-            self.midi_preview = None;
-            self.file_modal = None;
+            self.files.midi_preview = None;
+            self.files.file_modal = None;
         } else if confirm {
             let tempo = preview.tempo_milli_bpm;
             let tracks = preview.selected_tracks();
@@ -112,24 +112,12 @@ impl Editor {
             });
             match result {
                 Ok(session) => {
-                    self.player.stop();
-                    self.session = session;
-                    self.track = "lead".to_owned();
-                    self.selected.clear();
-                    self.draft = None;
-                    self.preview_node = None;
-                    self.pending_gesture = None;
-                    self.file_modal = None;
-                    self.midi_preview = None;
-                    self.project_path = path.with_extension("json").display().to_string();
-                    self.displayed_pin = self.session.history_pin();
-                    self.saved_history_pin = None;
-                    self.score_cache_key = None;
-                    self.curve_cache_key = None;
-                    self.receipt_key = None;
-                    self.scene = DemoScene::Studio;
-                    self.select_first_note_or_clear();
-                    self.refresh_caches();
+                    self.install_project(
+                        session,
+                        "lead".to_owned(),
+                        path.with_extension("json").display().to_string(),
+                        false,
+                    );
                     self.flash(
                         "已导入 MIDI，请另存为 JSON 工程".to_owned(),
                         StatusKind::Good,

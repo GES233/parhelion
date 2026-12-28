@@ -57,11 +57,33 @@ impl ControllerState {
     }
 }
 
+pub(super) struct SessionController {
+    pub(super) session: SvsSession,
+    pub(super) registry: AdapterRegistry,
+    default_adapter_id: &'static str,
+}
+
+impl SessionController {
+    pub(super) fn new(session: SvsSession) -> Result<Self, AppError> {
+        let mut registry = AdapterRegistry::new();
+        let chimera = Arc::new(ChimeraAdapter::new());
+        let default_adapter_id = chimera.id();
+        registry
+            .register(chimera)
+            .map_err(|err| AppError::InvariantViolation(format!("默认引擎注册失败: {err}")))?;
+
+        Ok(Self {
+            session,
+            registry,
+            default_adapter_id,
+        })
+    }
+}
+
 /// 编排 `SvsSession`、宿主端口与可插拔声学 DAG Adapter 的无头控制器。
 pub struct EditorController {
-    session: SvsSession,
+    core: SessionController,
     minter: WorkspaceScopedMinter,
-    registry: AdapterRegistry,
     pub state: ControllerState,
 }
 
@@ -78,35 +100,32 @@ impl EditorController {
         let minter = WorkspaceScopedMinter::new(&workspace_id)
             .map_err(|err| AppError::Rejected(format!("无效的 workspace id: {err:?}")))?;
 
-        let mut registry = AdapterRegistry::new();
-        let chimera = Arc::new(ChimeraAdapter::new());
-        let default_adapter_id = chimera.id().to_owned();
-        registry
-            .register(chimera)
-            .map_err(|err| AppError::InvariantViolation(format!("默认引擎注册失败: {err}")))?;
-
+        let core = SessionController::new(session)?;
+        let default_adapter_id = core.default_adapter_id;
         Ok(Self {
-            session,
+            core,
             minter,
-            registry,
             state: ControllerState::new(initial_track_id, default_adapter_id),
         })
     }
 
     pub fn session(&self) -> &SvsSession {
-        &self.session
+        &self.core.session
     }
 
     pub fn registry(&self) -> &AdapterRegistry {
-        &self.registry
+        &self.core.registry
     }
 
     pub fn register_adapter(&mut self, adapter: Arc<dyn AcousticAdapter>) -> Result<(), AppError> {
-        self.registry.register(adapter).map_err(AppError::Rejected)
+        self.core
+            .registry
+            .register(adapter)
+            .map_err(AppError::Rejected)
     }
 
     pub fn set_active_adapter(&mut self, adapter_id: &str) -> Result<(), AppError> {
-        if self.registry.get(adapter_id).is_none() {
+        if self.core.registry.get(adapter_id).is_none() {
             return Err(AppError::Rejected(format!(
                 "未注册的声学引擎: {adapter_id}"
             )));
@@ -116,7 +135,8 @@ impl EditorController {
     }
 
     pub fn active_adapter(&self) -> Result<Arc<dyn AcousticAdapter>, AppError> {
-        self.registry
+        self.core
+            .registry
             .get(&self.state.active_adapter_id)
             .ok_or_else(|| {
                 AppError::Rejected(format!(
@@ -128,20 +148,20 @@ impl EditorController {
 
     /// 返回当前工程最新快照。
     pub fn snapshot(&self) -> SessionSnapshot {
-        self.session.snapshot()
+        self.core.session.snapshot()
     }
 
     /// 返回界面应展示的快照：若处于历史只读预览态则物化 `preview_node`，否则返回当前快照。
     pub fn effective_snapshot(&self) -> Result<SessionSnapshot, AppError> {
         match self.state.preview_node {
-            Some(pin) => self.session.snapshot_at(pin),
-            None => Ok(self.session.snapshot()),
+            Some(pin) => self.core.session.snapshot_at(pin),
+            None => Ok(self.core.session.snapshot()),
         }
     }
 
     /// 进入历史只读预览态，不移动实际历史游标。
     pub fn enter_history_preview(&mut self, pin: HistoryPin) -> Result<SessionSnapshot, AppError> {
-        let snap = self.session.snapshot_at(pin)?;
+        let snap = self.core.session.snapshot_at(pin)?;
         self.state.preview_node = Some(pin);
         Ok(snap)
     }
@@ -158,7 +178,7 @@ impl EditorController {
                 "当前处于历史只读预览态，请先退出预览再进行编辑".into(),
             ));
         }
-        Ok(self.session.history_pin())
+        Ok(self.core.session.history_pin())
     }
 
     pub fn select_notes<I>(&mut self, ids: I)
@@ -175,7 +195,7 @@ impl EditorController {
     pub fn insert_note(&mut self, note: NewNote) -> Result<EditOutcome, AppError> {
         let expected = self.ensure_writable()?;
         let track_id = self.state.active_track_id.clone();
-        self.session.insert_note(expected, &track_id, note)
+        self.core.session.insert_note(expected, &track_id, note)
     }
 
     pub fn update_note(
@@ -185,13 +205,14 @@ impl EditorController {
     ) -> Result<EditOutcome, AppError> {
         let expected = self.ensure_writable()?;
         let track_id = self.state.active_track_id.clone();
-        self.session
+        self.core
+            .session
             .update_note(expected, &track_id, note_id, content)
     }
 
     pub fn retime_notes(&mut self, edits: Vec<NoteRetime>) -> Result<EditOutcome, AppError> {
         let expected = self.ensure_writable()?;
-        self.session.retime_notes(expected, edits)
+        self.core.session.retime_notes(expected, edits)
     }
 
     pub fn delete_selected_notes(&mut self) -> Result<EditOutcome, AppError> {
@@ -202,7 +223,7 @@ impl EditorController {
             .iter()
             .map(|id| NoteAddress::new(&self.state.active_track_id, id))
             .collect();
-        let outcome = self.session.delete_notes(expected, addresses)?;
+        let outcome = self.core.session.delete_notes(expected, addresses)?;
         if outcome.changed {
             self.state.selected_note_ids.clear();
         }
@@ -217,45 +238,46 @@ impl EditorController {
     ) -> Result<EditOutcome, AppError> {
         let expected = self.ensure_writable()?;
         let track_id = self.state.active_track_id.clone();
-        self.session
+        self.core
+            .session
             .split_note(expected, &track_id, note_id, right_id, split_tick)
     }
 
     pub fn merge_notes(&mut self, note_ids: Vec<String>) -> Result<EditOutcome, AppError> {
         let expected = self.ensure_writable()?;
         let track_id = self.state.active_track_id.clone();
-        self.session.merge_notes(expected, &track_id, note_ids)
+        self.core.session.merge_notes(expected, &track_id, note_ids)
     }
 
     pub fn set_tempo_milli_bpm(&mut self, milli_bpm: u64) -> Result<EditOutcome, AppError> {
         let expected = self.ensure_writable()?;
-        self.session.set_tempo_milli_bpm(expected, milli_bpm)
+        self.core.session.set_tempo_milli_bpm(expected, milli_bpm)
     }
 
     pub fn undo(&mut self) -> Result<EditOutcome, AppError> {
         let expected = self.ensure_writable()?;
-        let outcome = self.session.undo(expected)?;
+        let outcome = self.core.session.undo(expected)?;
         self.prune_selection();
         Ok(outcome)
     }
 
     pub fn redo(&mut self) -> Result<EditOutcome, AppError> {
         let expected = self.ensure_writable()?;
-        let outcome = self.session.redo(expected)?;
+        let outcome = self.core.session.redo(expected)?;
         self.prune_selection();
         Ok(outcome)
     }
 
     pub fn jump_to(&mut self, target: HistoryPin) -> Result<EditOutcome, AppError> {
         let expected = self.ensure_writable()?;
-        let outcome = self.session.jump_to(expected, target)?;
+        let outcome = self.core.session.jump_to(expected, target)?;
         self.prune_selection();
         Ok(outcome)
     }
 
     /// 清理已不存在于当前轨的选中音符 ID。
     fn prune_selection(&mut self) {
-        let snap = self.session.snapshot();
+        let snap = self.core.session.snapshot();
         if let Some(track) = snap
             .tracks
             .iter()
@@ -289,7 +311,7 @@ impl EditorController {
 
     pub fn inspect_active_track_pins(&self) -> Result<PinCheckReport, AppError> {
         let track_id = self.state.active_track_id.clone();
-        self.with_pin_host(|host| self.session.inspect_pins(&track_id, host))?
+        self.with_pin_host(|host| self.core.session.inspect_pins(&track_id, host))?
     }
 
     pub fn upsert_pin(&mut self, note_id: &str, draft: PinDraft) -> Result<EditOutcome, AppError> {
@@ -307,15 +329,17 @@ impl EditorController {
             phonemes: &phonemes,
             mint_id: &mint_id,
         };
-        self.session
+        self.core
+            .session
             .upsert_pin(expected, &track_id, note_id, draft, &host)
     }
 
     pub fn preview_repatch(&self, selected_old_ids: &[String]) -> Result<RepatchPreview, AppError> {
-        let expected = self.session.history_pin();
+        let expected = self.core.session.history_pin();
         let track_id = self.state.active_track_id.clone();
         self.with_pin_host(|host| {
-            self.session
+            self.core
+                .session
                 .preview_repatch(expected, &track_id, selected_old_ids, host)
         })?
     }
@@ -338,7 +362,8 @@ impl EditorController {
             phonemes: &phonemes,
             mint_id: &mint_id,
         };
-        self.session
+        self.core
+            .session
             .apply_repatch(expected, &track_id, selected_old_ids, &host)
     }
 

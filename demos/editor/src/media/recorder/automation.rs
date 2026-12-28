@@ -63,8 +63,8 @@ pub struct CaptureRunner {
     shot_applied: bool,
     seq_frame_ready: bool,
     entries: Vec<Value>,
-    audio_bus: crate::hero::SequenceAudioBus,
-    hero: Option<crate::hero::HeroDirector>,
+    audio_bus: super::hero::SequenceAudioBus,
+    hero: Option<super::hero::HeroDirector>,
     rendered_audio_ids: BTreeSet<String>,
     last_size: [u32; 2],
     sim_only: bool,
@@ -100,7 +100,7 @@ impl CaptureRunner {
             .unwrap_or(30);
         let stdout_frames = args.iter().any(|a| a == "--stdout-frames");
 
-        let mut hero_director: Option<crate::hero::HeroDirector> = None;
+        let mut hero_director: Option<super::hero::HeroDirector> = None;
         let mode = if let Some(dir) = dir_flag("--gallery") {
             CaptureMode::Gallery { dir }
         } else if let Some(cut_idx) = args.iter().position(|a| a == "--sequence") {
@@ -119,13 +119,13 @@ impl CaptureRunner {
                         eprintln!("Cannot read --hero-timeline {}: {e}", tl_path.display());
                         std::process::exit(2);
                     });
-                    let tl: crate::hero::HeroTimeline =
+                    let tl: super::hero::HeroTimeline =
                         serde_json::from_str(&text).unwrap_or_else(|e| {
                             eprintln!("Invalid hero timeline JSON {}: {e}", tl_path.display());
                             std::process::exit(2);
                         });
                     let d = tl.duration_sec;
-                    hero_director = Some(crate::hero::HeroDirector::from_timeline(tl, fps));
+                    hero_director = Some(super::hero::HeroDirector::from_timeline(tl, fps));
                     d
                 }
             };
@@ -157,7 +157,7 @@ impl CaptureRunner {
             shot_applied: false,
             seq_frame_ready: false,
             entries: Vec::new(),
-            audio_bus: crate::hero::SequenceAudioBus::default(),
+            audio_bus: super::hero::SequenceAudioBus::default(),
             hero: hero_director,
             rendered_audio_ids: BTreeSet::new(),
             last_size: [0, 0],
@@ -206,11 +206,11 @@ impl CaptureRunner {
                         self.apply_gallery_shot(self.frame as usize, ctx, editor);
                         editor.refresh_caches();
                         self.assert_gallery_invariants(self.frame as usize, editor);
-                        let check = editor.check_cache.clone().unwrap_or_default();
+                        let check = editor.cache.check_cache.clone().unwrap_or_default();
                         self.entries.push(json!({
                             "index": self.frame,
                             "name": GALLERY_NAMES.get(self.frame as usize).copied().unwrap_or("unknown"),
-                            "history_pin": editor.session.history_pin().value(),
+                            "history_pin": editor.controller.session.history_pin().value(),
                             "track_passed": check.track_passed,
                             "pins_total": check.pins.len(),
                             "pins_effective": check.effective_count(),
@@ -231,11 +231,11 @@ impl CaptureRunner {
                         }
                         let fps = *fps;
                         let t = self.frame as f64 / fps as f64;
-                        editor.sim_time_override = Some(t);
+                        editor.guide.sim_time_override = Some(t);
                         let cut_name = cut.clone();
                         self.apply_sequence_frame(&cut_name, self.frame, fps, t, ctx, editor);
                         editor.refresh_caches();
-                        let check = editor.check_cache.clone().unwrap_or_default();
+                        let check = editor.cache.check_cache.clone().unwrap_or_default();
                         let screen = ctx.screen_rect();
                         let center_area = eframe::egui::Rect::from_min_max(
                             eframe::egui::Pos2::new(214.0, 56.0),
@@ -243,18 +243,18 @@ impl CaptureRunner {
                         );
                         let wl = crate::roll::compute_workspace_layout(
                             center_area,
-                            editor.bottom_lane,
-                            editor.lane_height,
+                            editor.panels.bottom_lane,
+                            editor.view.lane_height,
                         );
                         self.entries.push(json!({
                             "frame": self.frame,
                             "t_sec": (t * 1000.0).round() / 1000.0,
-                            "caption": editor.capture_caption,
-                            "history_pin": editor.session.history_pin().value(),
+                            "caption": editor.guide.capture_caption,
+                            "history_pin": editor.controller.session.history_pin().value(),
                             "track_passed": check.track_passed,
                             "pins_effective": check.effective_count(),
                             "pins_total": check.pins.len(),
-                            "virtual_playhead_tick": editor.virtual_playhead_tick,
+                            "virtual_playhead_tick": editor.guide.virtual_playhead_tick,
                             "roll_top": wl.roll_rect.min.y,
                             "roll_bottom": wl.roll_rect.max.y,
                             "row_h": wl.row_h,
@@ -690,27 +690,27 @@ impl CaptureRunner {
     }
 
     fn clean_overlay(&self, editor: &mut Editor) {
-        editor.toast = None;
-        editor.virtual_cursor = None;
-        editor.capture_caption = None;
-        editor.virtual_playhead_tick = None;
-        editor.inline_lyric = None;
-        editor.note_drag = None;
-        editor.param_drag = None;
-        editor.curve_stroke = None;
-        editor.inspector_scroll_offset = None;
-        editor.highlight_note = None;
-        editor.card_spotlight.clear();
-        editor.hud = crate::OverlayHud::default();
-        editor.explain_anim = None;
+        editor.feedback.toast = None;
+        editor.guide.virtual_cursor = None;
+        editor.guide.capture_caption = None;
+        editor.guide.virtual_playhead_tick = None;
+        editor.editing.inline_lyric = None;
+        editor.drags.note_drag = None;
+        editor.drags.param_drag = None;
+        editor.drags.curve_stroke = None;
+        editor.panels.inspector_scroll_offset = None;
+        editor.receipt.highlight_note = None;
+        editor.guide.card_spotlight.clear();
+        editor.guide.hud = crate::OverlayHud::default();
+        editor.receipt.explain_anim = None;
     }
 
     fn setup_splitmerge_pins(&mut self, editor: &mut Editor, ctx: &egui::Context) {
         // 与左栏第 1、2 步完全同一套真实入口，保证画廊/导览/交互 fixture 一致。
         editor.split_merge_scene_action(1, ctx);
         editor.split_merge_scene_action(2, ctx);
-        editor.toast = None;
-        editor.draft = None;
+        editor.feedback.toast = None;
+        editor.editing.draft = None;
     }
 
     fn setup_merged_conflict(&mut self, ctx: &egui::Context, editor: &mut Editor) {
@@ -719,59 +719,61 @@ impl CaptureRunner {
         let ids = vec!["n_chuang".to_owned(), editor.find_right_chuang_id()];
         editor.remember_merge_members("lead", &ids);
         editor
+            .controller
             .session
             .merge_notes(editor.displayed_pin, "lead", ids)
             .expect("merge with transported pins");
-        editor.displayed_pin = editor.session.history_pin();
+        editor.displayed_pin = editor.controller.session.history_pin();
         editor.sync_after_history_change();
         editor.select_single("n_chuang");
-        editor.inspector_tab = InspectorTab::Receipt;
-        editor.view_start_tick = 0.0;
-        editor.px_per_beat = 118.0;
+        editor.panels.inspector_tab = InspectorTab::Receipt;
+        editor.view.view_start_tick = 0.0;
+        editor.view.px_per_beat = 118.0;
         editor.refresh_caches();
-        editor.toast = None;
+        editor.feedback.toast = None;
     }
 
     fn apply_gallery_shot(&mut self, idx: usize, ctx: &egui::Context, editor: &mut Editor) {
         self.clean_overlay(editor);
-        editor.history_open = false;
-        editor.developer_mode = false;
-        editor.tool = ToolMode::Select;
-        editor.view_start_tick = 0.0;
-        editor.px_per_beat = 108.0;
-        editor.top_pitch = 77;
-        editor.top_pitch_frac = 0.0;
+        editor.panels.history_open = false;
+        editor.panels.developer_mode = false;
+        editor.panels.tool = ToolMode::Select;
+        editor.view.view_start_tick = 0.0;
+        editor.view.px_per_beat = 108.0;
+        editor.view.top_pitch = 77;
+        editor.view.top_pitch_frac = 0.0;
 
         match idx {
             0 => {
                 editor.load_scene(DemoScene::Studio, ctx);
-                editor.bottom_lane = BottomLane::PitchOffset;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
                 editor.select_single("n_yun");
-                editor.inspector_tab = InspectorTab::Props;
+                editor.panels.inspector_tab = InspectorTab::Props;
             }
             1 => {
                 editor.load_scene(DemoScene::Studio, ctx);
-                editor.bottom_lane = BottomLane::Duration;
+                editor.panels.bottom_lane = BottomLane::Duration;
                 editor.select_single("n_chuang");
-                editor.inspector_tab = InspectorTab::Props;
+                editor.panels.inspector_tab = InspectorTab::Props;
             }
             2 => {
                 editor.load_scene(DemoScene::Studio, ctx);
-                editor.tool = ToolMode::DrawPitch;
-                editor.bottom_lane = BottomLane::PitchOffset;
+                editor.panels.tool = ToolMode::DrawPitch;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
                 editor.select_single("n_bian");
                 editor.apply_pitch_preset("lift", ctx);
-                editor.toast = None;
+                editor.feedback.toast = None;
             }
             3 => {
                 editor.load_scene(DemoScene::Studio, ctx);
-                editor.bottom_lane = BottomLane::PitchOffset;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
                 editor.select_single("n_yun");
-                if let Some(d) = editor.draft.as_mut() {
+                if let Some(d) = editor.editing.draft.as_mut() {
                     d.lyric = "月".to_owned();
                 }
                 // 期间另一处乐谱发生真实修改，游标推进，面板草稿保留。
                 let mut other = editor
+                    .controller
                     .session
                     .snapshot()
                     .note("lead", "n_de")
@@ -779,40 +781,42 @@ impl CaptureRunner {
                     .content();
                 other.lyric = Some("地".to_owned());
                 editor
+                    .controller
                     .session
                     .update_note(editor.displayed_pin, "lead", "n_de", other)
                     .unwrap();
-                editor.displayed_pin = editor.session.history_pin();
+                editor.displayed_pin = editor.controller.session.history_pin();
                 editor.refresh_caches();
             }
             4 => {
                 editor.load_scene(DemoScene::OutOfRange, ctx);
-                editor.bottom_lane = BottomLane::PitchOffset;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
                 editor.select_single("n_chuang");
                 editor.out_of_range_split(ctx);
             }
             5 => {
                 editor.load_scene(DemoScene::SplitMerge, ctx);
                 editor.split_merge_scene_action(1, ctx);
-                let snap = editor.session.snapshot();
+                let snap = editor.controller.session.snapshot();
                 if let Some(rn) = snap
                     .track("lead")
                     .and_then(|t| t.notes.iter().find(|n| n.start_tick == 1440))
                 {
                     editor.select_single(&rn.id.clone());
                 }
-                editor.bottom_lane = BottomLane::Duration;
-                editor.inspector_tab = InspectorTab::Props;
+                editor.panels.bottom_lane = BottomLane::Duration;
+                editor.panels.inspector_tab = InspectorTab::Props;
             }
             6 => {
                 self.setup_merged_conflict(ctx, editor);
-                editor.bottom_lane = BottomLane::PitchOffset;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
             }
             7 => {
                 self.setup_merged_conflict(ctx, editor);
-                editor.bottom_lane = BottomLane::Duration;
-                editor.sim_time_override = Some(20.0);
+                editor.panels.bottom_lane = BottomLane::Duration;
+                editor.guide.sim_time_override = Some(20.0);
                 let redirect_idx = editor
+                    .cache
                     .receipt_plan
                     .as_ref()
                     .and_then(|p| {
@@ -821,28 +825,29 @@ impl CaptureRunner {
                             .position(|i| i.action == parhelion_app::RepatchAction::Redirect)
                     })
                     .unwrap_or(0);
-                editor.explain_anim = Some(ExplainAnim {
+                editor.receipt.explain_anim = Some(ExplainAnim {
                     item_index: redirect_idx,
                     started_at: 20.0 - 0.32,
                 });
                 if let Some(item) = editor
+                    .cache
                     .receipt_plan
                     .as_ref()
                     .and_then(|p| p.items.get(redirect_idx))
                 {
-                    editor.highlight_note = Some((item.note_id.clone(), 20.0 - 0.32));
+                    editor.receipt.highlight_note = Some((item.note_id.clone(), 20.0 - 0.32));
                 }
             }
             8 => {
                 self.setup_merged_conflict(ctx, editor);
-                editor.bottom_lane = BottomLane::PitchOffset;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
                 // 模拟用户在对账单上勾选 Redirect（Keep 默认已勾）：不硬清整个集合，保留真实默认状态来源。
                 Self::check_all_redirect_items(editor);
                 editor.apply_repatch_checked(ctx);
             }
             9 => {
                 self.setup_merged_conflict(ctx, editor);
-                editor.bottom_lane = BottomLane::PitchOffset;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
                 Self::check_all_redirect_items(editor);
                 editor.apply_repatch_checked(ctx);
                 editor.undo(ctx);
@@ -850,93 +855,94 @@ impl CaptureRunner {
             }
             10 => {
                 editor.load_scene(DemoScene::OutOfRange, ctx);
-                editor.bottom_lane = BottomLane::PitchOffset;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
                 editor.out_of_range_split(ctx);
                 editor.confirm_pending_gesture(ctx);
-                editor.inspector_tab = InspectorTab::Receipt;
+                editor.panels.inspector_tab = InspectorTab::Receipt;
             }
             11 => {
                 editor.load_scene(DemoScene::OutOfRange, ctx);
-                editor.bottom_lane = BottomLane::PitchOffset;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
                 editor.out_of_range_split(ctx);
                 editor.confirm_pending_gesture(ctx);
                 editor.run_all_degraded_to_prove_zero_edge(ctx);
-                editor.inspector_tab = InspectorTab::Receipt;
+                editor.panels.inspector_tab = InspectorTab::Receipt;
             }
             12 => {
                 editor.load_scene(DemoScene::OutOfRange, ctx);
-                editor.bottom_lane = BottomLane::PitchOffset;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
                 editor.out_of_range_split(ctx);
                 editor.confirm_pending_gesture(ctx);
                 editor.rescale_all_degraded(ctx);
-                editor.inspector_tab = InspectorTab::Receipt;
+                editor.panels.inspector_tab = InspectorTab::Receipt;
             }
             13 => {
                 editor.load_scene(DemoScene::Follow, ctx);
                 // 固定缩放，保证观众看到「云」真的向右移动了一拍，而不是被自动缩放宽相抵消。
-                editor.auto_fit_view = false;
-                editor.px_per_beat = 96.0;
-                editor.bottom_lane = BottomLane::PitchOffset;
+                editor.view.auto_fit_view = false;
+                editor.view.px_per_beat = 96.0;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
                 editor.follow_slice_move(ctx);
                 editor.follow_slice_change_lyric(ctx);
-                editor.inspector_tab = InspectorTab::Receipt;
+                editor.panels.inspector_tab = InspectorTab::Receipt;
             }
             14 => {
                 self.setup_merged_conflict(ctx, editor);
-                editor.history_open = true;
-                editor.bottom_lane = BottomLane::PitchOffset;
-                editor.inspector_tab = InspectorTab::Receipt;
+                editor.panels.history_open = true;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
+                editor.panels.inspector_tab = InspectorTab::Receipt;
                 let target_node = editor
+                    .controller
                     .session
                     .history_nodes()
                     .into_iter()
                     .find(|n| n.label.as_deref() == Some("upsert_pins"));
                 if let Some(node) = target_node
-                    && let Ok(snap) = editor.session.snapshot_at(node.pin)
+                    && let Ok(snap) = editor.controller.session.snapshot_at(node.pin)
                 {
                     editor.preview_node = Some((node.pin, snap));
                 }
             }
             _ => {
                 editor.load_scene(DemoScene::Studio, ctx);
-                editor.bottom_lane = BottomLane::PitchOffset;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
                 editor.select_single("n_yun");
-                editor.inspector_tab = InspectorTab::Props;
-                editor.developer_mode = true;
-                editor.inspector_scroll_offset = Some(10_000.0);
+                editor.panels.inspector_tab = InspectorTab::Props;
+                editor.panels.developer_mode = true;
+                editor.panels.inspector_scroll_offset = Some(10_000.0);
             }
         }
         if idx != 7 {
-            editor.toast = None;
-            editor.explain_anim = None;
+            editor.feedback.toast = None;
+            editor.receipt.explain_anim = None;
         }
     }
 
     fn check_all_redirect_items(editor: &mut Editor) {
-        if let Some(plan) = editor.receipt_plan.clone() {
+        if let Some(plan) = editor.cache.receipt_plan.clone() {
             for it in plan
                 .items
                 .iter()
                 .filter(|it| it.action == parhelion_app::RepatchAction::Redirect)
             {
-                editor.receipt_unchecked.remove(&it.old_patch_id);
+                editor.receipt.receipt_unchecked.remove(&it.old_patch_id);
             }
         }
     }
 
     fn assert_gallery_invariants(&self, idx: usize, editor: &Editor) {
-        let check = editor.check_cache.clone().unwrap_or_default();
+        let check = editor.cache.check_cache.clone().unwrap_or_default();
         let fail = |msg: &str| -> ! {
             eprintln!(
                 "Gallery invariant FAILED at shot {idx} ({}): {msg} | pin={} pass={} eff={}/{} issues={} | status={} | draft_error={:?}",
                 GALLERY_NAMES.get(idx).copied().unwrap_or("?"),
-                editor.session.history_pin().value(),
+                editor.controller.session.history_pin().value(),
                 check.track_passed,
                 check.effective_count(),
                 check.pins.len(),
                 check.kernel_probe_issues,
-                editor.status,
-                editor.draft_error
+                editor.feedback.status,
+                editor.editing.draft_error
             );
             std::process::exit(8);
         };
@@ -948,7 +954,7 @@ impl CaptureRunner {
                 }
             }
             3 => {
-                let Some(d) = &editor.draft else {
+                let Some(d) = &editor.editing.draft else {
                     fail("stale draft must exist");
                 };
                 if d.lyric != "月" || d.opened_pin == editor.displayed_pin {
@@ -956,12 +962,12 @@ impl CaptureRunner {
                 }
             }
             4 => {
-                if editor.pending_gesture.is_none() {
+                if editor.editing.pending_gesture.is_none() {
                     fail("split with pin impact must show preflight banner before commit");
                 }
             }
             5 => {
-                let snap = editor.session.snapshot();
+                let snap = editor.controller.session.snapshot();
                 let left_ok = snap
                     .note("lead", "n_chuang")
                     .is_some_and(|n| n.end_tick == 1440);
@@ -976,7 +982,7 @@ impl CaptureRunner {
                 }
             }
             6 => {
-                let plan = editor.receipt_plan.as_ref();
+                let plan = editor.cache.receipt_plan.as_ref();
                 let two_kinds = plan.is_some_and(|p| {
                     p.items.len() == 2
                         && p.items
@@ -999,20 +1005,20 @@ impl CaptureRunner {
                 }
             }
             7 => {
-                if editor.explain_anim.is_none() {
+                if editor.receipt.explain_anim.is_none() {
                     fail("redirect explain animation must be active");
                 }
             }
             8 => {
                 if !check.track_passed
                     || check.effective_count() != 2
-                    || editor.last_repatch_done.is_none()
+                    || editor.receipt.last_repatch_done.is_none()
                 {
                     fail("after repatch both pins must be effective and healed");
                 }
             }
             9 => {
-                if check.track_passed || editor.session.history_pin().value() != 3 {
+                if check.track_passed || editor.controller.session.history_pin().value() != 3 {
                     fail("one undo after repatch must return to merge conflict cursor 3");
                 }
             }
@@ -1025,6 +1031,7 @@ impl CaptureRunner {
                         .count()
                         != 1
                     || !editor
+                        .cache
                         .receipt_plan
                         .as_ref()
                         .is_some_and(|p| p.applicable_count == 0 && p.degraded_count == 1)
@@ -1033,7 +1040,7 @@ impl CaptureRunner {
                 }
             }
             11 => {
-                let ok = editor.last_degraded_run.as_ref().is_some_and(|r| {
+                let ok = editor.receipt.last_degraded_run.as_ref().is_some_and(|r| {
                     r.history_pin_before == r.history_pin_after
                         && r.node_count_before == r.node_count_after
                 });
@@ -1054,11 +1061,12 @@ impl CaptureRunner {
                     .iter()
                     .any(|(id, _)| id == "n_yun");
                 let moved_yun = editor
+                    .controller
                     .session
                     .snapshot()
                     .note("lead", "n_yun")
                     .is_some_and(|n| n.start_tick == 3360 && n.end_tick == 4320);
-                if editor.session.history_pin().value() != 2
+                if editor.controller.session.history_pin().value() != 2
                     || check.track_passed
                     || check.effective_count() != 1
                     || !yun_pitch_effective
@@ -1090,10 +1098,10 @@ impl CaptureRunner {
         let f = |sec: f64| -> u32 { (sec * fps as f64).round() as u32 };
         if cut == "motion_check" {
             if frame == 0 {
-                editor.px_per_beat = 108.0;
-                editor.lane_height = 168.0;
-                editor.top_pitch = 77;
-                editor.top_pitch_frac = 0.0;
+                editor.view.px_per_beat = 108.0;
+                editor.view.lane_height = 168.0;
+                editor.view.top_pitch = 77;
+                editor.view.top_pitch_frac = 0.0;
             }
             self.apply_motion_cut(frame, f, t, ctx, editor);
         } else {
@@ -1104,13 +1112,13 @@ impl CaptureRunner {
         }
 
         // 虚拟播放头与离线 PCM 时钟严格同步
-        editor.virtual_playhead_tick = self
+        editor.guide.virtual_playhead_tick = self
             .audio_bus
             .clocks
             .iter()
             .rev()
             .find_map(|clock| clock.tick_at(t));
-        if editor.explain_anim.is_some() {
+        if editor.receipt.explain_anim.is_some() {
             ctx.request_repaint();
         }
     }
@@ -1125,11 +1133,11 @@ impl CaptureRunner {
     ) {
         if frame == 0 {
             editor.load_scene(DemoScene::Studio, ctx);
-            editor.bottom_lane = BottomLane::PitchOffset;
+            editor.panels.bottom_lane = BottomLane::PitchOffset;
             editor.select_single("n_yun");
         }
-        editor.virtual_cursor = None;
-        editor.capture_caption = None;
+        editor.guide.virtual_cursor = None;
+        editor.guide.capture_caption = None;
 
         if frame == f(0.6) {
             self.schedule_audio("motion_A", editor, 0.6, 0, 3.0);
@@ -1137,10 +1145,11 @@ impl CaptureRunner {
         if frame == f(4.0) {
             // 故意做一次有结果的拆合冲突落位，随后静止 1.8s 测闪烁。
             self.setup_merged_conflict(ctx, editor);
-            editor.bottom_lane = BottomLane::PitchOffset;
+            editor.panels.bottom_lane = BottomLane::PitchOffset;
         }
         if frame == f(6.0) {
             let redirect_idx = editor
+                .cache
                 .receipt_plan
                 .as_ref()
                 .and_then(|p| {
@@ -1149,30 +1158,31 @@ impl CaptureRunner {
                         .position(|i| i.action == parhelion_app::RepatchAction::Redirect)
                 })
                 .unwrap_or(0);
-            editor.explain_anim = Some(ExplainAnim {
+            editor.receipt.explain_anim = Some(ExplainAnim {
                 item_index: redirect_idx,
                 started_at: t,
             });
             if let Some(item) = editor
+                .cache
                 .receipt_plan
                 .as_ref()
                 .and_then(|p| p.items.get(redirect_idx))
             {
-                editor.highlight_note = Some((item.note_id.clone(), t));
+                editor.receipt.highlight_note = Some((item.note_id.clone(), t));
             }
         }
         if frame == f(7.4) {
-            editor.receipt_unchecked.clear();
+            editor.receipt.receipt_unchecked.clear();
             editor.apply_repatch_checked(ctx);
-            editor.toast = None;
+            editor.feedback.toast = None;
         }
         if frame == f(9.0) {
             self.schedule_audio("motion_B", editor, 9.0, 0, 3.2);
-            editor.inspector_tab = InspectorTab::Props;
+            editor.panels.inspector_tab = InspectorTab::Props;
             editor.select_single("n_yun");
         }
 
-        editor.capture_caption = Some(
+        editor.guide.capture_caption = Some(
             match t {
                 0.0..0.6 => "连续帧检查 A1：光标在卷帘平滑移动，其余画面静止",
                 0.6..4.0 => "连续帧检查 A2：离线 PCM 时钟推进，播放头匀速扫过乐谱",
@@ -1196,8 +1206,8 @@ impl CaptureRunner {
         } else {
             None
         };
-        editor.virtual_cursor = cursor;
-        editor.toast = None;
+        editor.guide.virtual_cursor = cursor;
+        editor.feedback.toast = None;
     }
 
     fn schedule_audio(
@@ -1211,22 +1221,23 @@ impl CaptureRunner {
         if !self.rendered_audio_ids.insert(id.to_owned()) {
             return;
         }
-        let snap = editor.session.snapshot();
-        let Some(track) = snap.track(&editor.track) else {
+        let snap = editor.controller.session.snapshot();
+        let Some(track) = snap.track(&editor.editing.track) else {
             return;
         };
         let notes = track.notes.clone();
         let check = editor
+            .controller
             .session
-            .inspect_pins(&editor.track, &editor.pin_host())
+            .inspect_pins(&editor.editing.track, &editor.pin_host())
             .unwrap_or_default();
         let bpm = editor.playback_bpm();
         let base = RenderJob {
             notes: notes.clone(),
             tpqn: snap.timeline.tpqn,
             bpm,
-            body: editor.voice_body,
-            pitch_engine: editor.pitch_engine,
+            body: editor.playback.voice_body,
+            pitch_engine: editor.playback.pitch_engine,
             pitch_offsets: Vec::new(),
             score_pitches: Vec::new(),
             duration_overrides: Vec::new(),
@@ -1241,7 +1252,7 @@ impl CaptureRunner {
                     "Rendered audio segment '{id}': {:.2}s PCM for {:.2}s window",
                     out.duration_sec, dur
                 );
-                self.audio_bus.clocks.push(crate::hero::PlayheadSpan {
+                self.audio_bus.clocks.push(super::hero::PlayheadSpan {
                     start_sec,
                     beat_video_t: start_sec + pipeline::LEAD_IN_SEC,
                     end_sec: start_sec + dur,
@@ -1249,7 +1260,7 @@ impl CaptureRunner {
                     tpqn: snap.timeline.tpqn as f64,
                     bpm,
                 });
-                self.audio_bus.slices.push(crate::hero::StereoSlice {
+                self.audio_bus.slices.push(super::hero::StereoSlice {
                     start_sec,
                     pcm: crate::audio::StereoPcm {
                         left: out.samples.clone(),

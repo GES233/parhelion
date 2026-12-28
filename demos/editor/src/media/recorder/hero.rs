@@ -574,10 +574,11 @@ impl HeroDirector {
         at_t: f64,
     ) -> (TimelineGeom, f32, f32, Rect) {
         let ca = center_area_for(screen);
-        let layout = compute_workspace_layout(ca, editor.bottom_lane, editor.lane_height);
+        let layout =
+            compute_workspace_layout(ca, editor.panels.bottom_lane, editor.view.lane_height);
         let (vst, ppb, _tp) = Self::viewport_at(beat, at_t).unwrap_or((
-            editor.view_start_tick,
-            editor.px_per_beat,
+            editor.view.view_start_tick,
+            editor.view.px_per_beat,
             editor.top_pitch_f(),
         ));
         let geom = TimelineGeom::new(ca.left() + KEY_GUTTER, ca.right(), vst, ppb);
@@ -592,7 +593,7 @@ impl HeroDirector {
         note_id: &str,
         at_t: f64,
     ) -> Option<Rect> {
-        let snap = editor.session.snapshot();
+        let snap = editor.controller.session.snapshot();
         let n = snap.track("lead")?.note(note_id)?;
         let (geom, roll_top, row_h, _) = self.geom_and_layout(screen, editor, beat, at_t);
         let tp = Self::viewport_at(beat, at_t)
@@ -612,6 +613,7 @@ impl HeroDirector {
             return pcm.clone();
         }
         let snap = editor
+            .controller
             .session
             .snapshot_at(pin)
             .expect("snapshot_at must succeed for live history pin");
@@ -626,6 +628,7 @@ impl HeroDirector {
 
     fn conflict_master(&mut self, editor: &Editor, bus: &mut SequenceAudioBus) -> StereoPcm {
         let reference = editor
+            .receipt
             .conflict_reference
             .clone()
             .expect("conflict_reference must be captured before healing");
@@ -757,17 +760,17 @@ impl HeroDirector {
 
     fn init_scene_view(&self, editor: &mut Editor, scene: DemoScene, ctx: &egui::Context) {
         editor.load_scene(scene, ctx);
-        editor.guide_panel_visible = false;
-        editor.lane_height = 168.0;
-        editor.bottom_lane = BottomLane::PitchOffset;
-        editor.inspector_tab = InspectorTab::Props;
-        editor.tool = ToolMode::Select;
-        editor.auto_fit_view = false;
-        editor.snap = 120;
-        editor.track = "lead".to_owned();
-        editor.developer_mode = false;
+        editor.guide.guide_panel_visible = false;
+        editor.view.lane_height = 168.0;
+        editor.panels.bottom_lane = BottomLane::PitchOffset;
+        editor.panels.inspector_tab = InspectorTab::Props;
+        editor.panels.tool = ToolMode::Select;
+        editor.view.auto_fit_view = false;
+        editor.view.snap = 120;
+        editor.editing.track = "lead".to_owned();
+        editor.panels.developer_mode = false;
         editor.preview_node = None;
-        editor.toast = None;
+        editor.feedback.toast = None;
     }
 
     fn init_beat(
@@ -785,7 +788,7 @@ impl HeroDirector {
             "open_listen" => {
                 self.init_scene_view(editor, DemoScene::Studio, ctx);
                 editor.select_single("n_yun");
-                let pin = editor.session.history_pin();
+                let pin = editor.controller.session.history_pin();
                 let master = self.master_for_pin(editor, bus, pin);
                 self.place_slice(
                     bus,
@@ -838,11 +841,11 @@ impl HeroDirector {
                 self.add_sfx(bus, self.msec(&b, "apply_at") + 0.12, UiSfxKind::Chime, 0.6);
             }
             "preutterance" => {
-                editor.bottom_lane = BottomLane::Duration;
-                editor.inspector_tab = InspectorTab::Props;
+                editor.panels.bottom_lane = BottomLane::Duration;
+                editor.panels.inspector_tab = InspectorTab::Props;
                 editor.select_single("n_chuang");
                 self.preut_master_before =
-                    Some(self.master_for_pin(editor, bus, editor.session.history_pin()));
+                    Some(self.master_for_pin(editor, bus, editor.controller.session.history_pin()));
 
                 let down_t = self.msec(&b, "pre_drag_down");
                 let up_t = self.msec(&b, "pre_drag_up");
@@ -1079,7 +1082,7 @@ impl HeroDirector {
                 );
             }
             "final_listen" => {
-                let pin = editor.session.history_pin();
+                let pin = editor.controller.session.history_pin();
                 let master = self.master_for_pin(editor, bus, pin);
                 self.place_slice(
                     bus,
@@ -1091,7 +1094,7 @@ impl HeroDirector {
                 self.ab_windows.push(AbWindow {
                     start: self.msec(&b, "slice_start"),
                     end: self.msec(&b, "slice_start")
-                        + crate::hero::slice_duration_sec(
+                        + slice_duration_sec(
                             &self.timeline.slice_defs.full,
                             self.timeline.tpqn,
                             self.timeline.bpm,
@@ -1110,8 +1113,9 @@ impl HeroDirector {
 
     fn live_check(&self, editor: &Editor) -> parhelion_app::PinCheckReport {
         editor
+            .controller
             .session
-            .inspect_pins(&editor.track, &editor.pin_host())
+            .inspect_pins(&editor.editing.track, &editor.pin_host())
             .unwrap_or_default()
     }
 
@@ -1129,6 +1133,7 @@ impl HeroDirector {
                     .iter()
                     .any(|p| p.note_id == "n_yun" && p.status == PinStatus::Effective);
                 let moved = editor
+                    .controller
                     .session
                     .snapshot()
                     .note("lead", "n_yun")
@@ -1147,7 +1152,7 @@ impl HeroDirector {
                 !c.track_passed && dur_pending && yun_eff
             }
             "split_done" => {
-                let snap = editor.session.snapshot();
+                let snap = editor.controller.session.snapshot();
                 let left_ok = snap
                     .note("lead", "n_chuang")
                     .is_some_and(|n| n.end_tick == 1440);
@@ -1163,10 +1168,11 @@ impl HeroDirector {
                 c.track_passed && c.effective_count() == 2 && c.pins.len() == 2
             }
             "preflight_open" => {
-                editor.pending_gesture.is_some()
-                    && editor.session.history_pin().value() == self.preflight_pin
+                editor.editing.pending_gesture.is_some()
+                    && editor.controller.session.history_pin().value() == self.preflight_pin
             }
             "preflight_clean" => editor
+                .editing
                 .pending_gesture
                 .as_ref()
                 .is_some_and(|p| p.preview.non_effective_pins_after == 0),
@@ -1175,7 +1181,7 @@ impl HeroDirector {
                 !c.track_passed && c.pins.iter().any(|p| p.status != PinStatus::Effective)
             }
             "inapplicable_kept" => {
-                let snap = editor.session.snapshot();
+                let snap = editor.controller.session.snapshot();
                 let left_short = snap
                     .note("lead", "n_chuang")
                     .is_some_and(|n| n.end_tick == 1440);
@@ -1187,7 +1193,7 @@ impl HeroDirector {
                 left_short && pin_kept
             }
             "degrade_verified" => {
-                let run_ok = editor.last_degraded_run.as_ref().is_some_and(|r| {
+                let run_ok = editor.receipt.last_degraded_run.as_ref().is_some_and(|r| {
                     r.history_pin_before == r.history_pin_after
                         && r.node_count_before == r.node_count_after
                 });
@@ -1196,14 +1202,14 @@ impl HeroDirector {
             }
             "preview_only" => {
                 editor.preview_node.is_some()
-                    && editor.session.history_pin().value() == self.preview_saved_pin
+                    && editor.controller.session.history_pin().value() == self.preview_saved_pin
             }
             "after_exit_preview" => {
                 editor.preview_node.is_none()
-                    && editor.session.history_pin().value() == self.preview_saved_pin
+                    && editor.controller.session.history_pin().value() == self.preview_saved_pin
             }
             "final_seven_effective" => {
-                let snap = editor.session.snapshot();
+                let snap = editor.controller.session.snapshot();
                 let seven = snap.track("lead").is_some_and(|tr| tr.notes.len() == 7);
                 let c = self.live_check(editor);
                 seven && c.track_passed && c.effective_count() == 2
@@ -1214,11 +1220,13 @@ impl HeroDirector {
                     p.kind == parhelion_app::PinKind::Duration && p.status == PinStatus::Effective
                 });
                 let span_pre = editor
+                    .cache
                     .token_timing_map
                     .get("n_chuang")
                     .and_then(|ts| ts.first())
                     .zip(
                         editor
+                            .controller
                             .session
                             .snapshot()
                             .note("lead", "n_chuang")
@@ -1232,6 +1240,7 @@ impl HeroDirector {
                 match (
                     self.preut_check,
                     editor
+                        .cache
                         .token_timing_map
                         .get("n_chuang")
                         .and_then(|ts| ts.first()),
@@ -1253,6 +1262,7 @@ impl HeroDirector {
                 match (
                     self.preut_check,
                     editor
+                        .cache
                         .token_timing_map
                         .get("n_chuang")
                         .and_then(|ts| ts.first()),
@@ -1272,6 +1282,7 @@ impl HeroDirector {
             "two_selected" => {
                 let c = self.live_check(editor);
                 let sel_cnt = editor
+                    .cache
                     .receipt_plan
                     .as_ref()
                     .map(|p| {
@@ -1279,12 +1290,12 @@ impl HeroDirector {
                             .iter()
                             .filter(|it| {
                                 it.action != parhelion_app::RepatchAction::Degrade
-                                    && !editor.receipt_unchecked.contains(&it.old_patch_id)
+                                    && !editor.receipt.receipt_unchecked.contains(&it.old_patch_id)
                             })
                             .count()
                     })
                     .unwrap_or(0);
-                sel_cnt == 2 && !c.track_passed && editor.pending_gesture.is_none()
+                sel_cnt == 2 && !c.track_passed && editor.editing.pending_gesture.is_none()
             }
             other => {
                 self.fail(format!("unknown caption check tag '{other}'"));
@@ -1295,17 +1306,17 @@ impl HeroDirector {
             eprintln!("=== CAPTION CHECK FAIL DUMP === tag={tag} text={text} t={t:.3}");
             eprintln!(
                 "tool={:?} selected={:?} pending={} preview={} inline={} history_pin={} track_passed={} pins={} vstart={:.1} ppb={:.2} tp={}",
-                editor.tool,
-                editor.selected,
-                editor.pending_gesture.is_some(),
+                editor.panels.tool,
+                editor.editing.selected,
+                editor.editing.pending_gesture.is_some(),
                 editor.preview_node.is_some(),
-                editor.inline_lyric.is_some(),
-                editor.session.history_pin().value(),
+                editor.editing.inline_lyric.is_some(),
+                editor.controller.session.history_pin().value(),
                 c.track_passed,
                 c.pins.len(),
-                editor.view_start_tick,
-                editor.px_per_beat,
-                editor.top_pitch,
+                editor.view.view_start_tick,
+                editor.view.px_per_beat,
+                editor.view.top_pitch,
             );
             for pv in &c.pins {
                 eprintln!(
@@ -1321,7 +1332,7 @@ impl HeroDirector {
                         .collect::<Vec<_>>()
                 );
             }
-            let snap = editor.session.snapshot();
+            let snap = editor.controller.session.snapshot();
             if let Some(tr) = snap.track("lead") {
                 for n in &tr.notes {
                     eprintln!(
@@ -1367,22 +1378,22 @@ impl HeroDirector {
         let bid = b.id.as_str();
 
         // 固定垂直几何：bottom_lane 只在 PitchOffset / Duration 间切换（同为 lane_height=168），roll_rect 逐像素恒定。
-        editor.guide_panel_visible = false;
-        editor.lane_height = 168.0;
-        editor.auto_fit_view = false;
-        editor.toast = None;
+        editor.guide.guide_panel_visible = false;
+        editor.view.lane_height = 168.0;
+        editor.view.auto_fit_view = false;
+        editor.feedback.toast = None;
 
         if let Some((vst, ppb, tp)) = Self::viewport_at(&b, t) {
-            editor.view_start_tick = vst;
-            editor.px_per_beat = ppb;
-            editor.top_pitch = tp.floor() as i64;
-            editor.top_pitch_frac = tp - editor.top_pitch as f32;
+            editor.view.view_start_tick = vst;
+            editor.view.px_per_beat = ppb;
+            editor.view.top_pitch = tp.floor() as i64;
+            editor.view.top_pitch_frac = tp - editor.view.top_pitch as f32;
         }
 
         let layout = compute_workspace_layout(
             center_area_for(screen),
-            editor.bottom_lane,
-            editor.lane_height,
+            editor.panels.bottom_lane,
+            editor.view.lane_height,
         );
         let roll_sig = (layout.roll_rect.min.y, layout.roll_rect.max.y, layout.row_h);
         if let Some(exp) = self.expected_roll_frame {
@@ -1422,35 +1433,35 @@ impl HeroDirector {
             }
             // 切场景 load_scene 会重置 hud，必须在切场景之后再写 chapter_card，避免切换帧 1 帧掉卡闪屏。
             if alpha > 0.004 {
-                editor.hud.chapter_card = Some((ch.kicker.clone(), ch.title.clone(), alpha));
+                editor.guide.hud.chapter_card = Some((ch.kicker.clone(), ch.title.clone(), alpha));
             } else {
-                editor.hud.chapter_card = None;
+                editor.guide.hud.chapter_card = None;
             }
         } else {
-            editor.hud.chapter_card = None;
+            editor.guide.hud.chapter_card = None;
         }
 
         // 品牌收尾落版
         if bid == "end_card" {
             let s0 = self.msec(&b, "endcard_start");
             let s1 = self.msec(&b, "endcard_full");
-            editor.hud.end_card = Some(if t < s0 {
+            editor.guide.hud.end_card = Some(if t < s0 {
                 0.0
             } else {
                 smooth01((t - s0) / (s1 - s0).max(1e-6)) as f32
             });
         } else {
-            editor.hud.end_card = None;
+            editor.guide.hud.end_card = None;
         }
 
         // A/B 胶囊与键帽窗口
         let active_ab = self.ab_windows.iter().find(|w| t >= w.start && t < w.end);
-        editor.hud.ab_pill = active_ab.map(|w| (w.label.clone(), w.is_b, w.start));
+        editor.guide.hud.ab_pill = active_ab.map(|w| (w.label.clone(), w.is_b, w.start));
         let active_kc = self
             .keycap_windows
             .iter()
             .find(|w| t >= w.start && t < w.end);
-        editor.hud.keycaps = active_kc.map(|w| (w.label.clone(), w.start));
+        editor.guide.hud.keycaps = active_kc.map(|w| (w.label.clone(), w.start));
 
         // 预定高亮触发（A/B 中受影响音符唱到的精确时刻）
         let due_hl: Vec<String> = self
@@ -1462,7 +1473,7 @@ impl HeroDirector {
         if !due_hl.is_empty() {
             self.pending_highlights.retain(|(tt, _)| t < *tt);
             for id in due_hl {
-                editor.highlight_note = Some((id, t));
+                editor.receipt.highlight_note = Some((id, t));
             }
         }
 
@@ -1471,23 +1482,23 @@ impl HeroDirector {
             "open_listen" => {
                 let hi_t = self.msec(&b, "hi_yun");
                 if self.once("open_hl_yun", t >= hi_t) {
-                    editor.highlight_note = Some(("n_yun".to_owned(), t));
+                    editor.receipt.highlight_note = Some(("n_yun".to_owned(), t));
                 }
             }
             "move_yun" => {
                 let after_drag_f = self.mark_f(&b, "drag_end") + 5;
                 if self.once("move_yun_verify_and_schedule", f == after_drag_f) {
-                    let snap = editor.session.snapshot();
+                    let snap = editor.controller.session.snapshot();
                     let n = snap
                         .note("lead", "n_yun")
                         .map(|n| (n.start_tick, n.end_tick));
                     if n != Some((3360, 4320)) {
                         self.fail(format!(
                             "drag of n_yun expected (3360,4320), got {n:?} (selected={:?})",
-                            editor.selected
+                            editor.editing.selected
                         ));
                     }
-                    let pin = editor.session.history_pin();
+                    let pin = editor.controller.session.history_pin();
                     let master = self.master_for_pin(editor, bus, pin);
                     self.place_slice(
                         bus,
@@ -1502,26 +1513,26 @@ impl HeroDirector {
                 let dbl_t_pre = self.msec(&b, "dbl_at");
                 let bs_check_f = ((dbl_t_pre + 0.64) * self.fps).round() as u32;
                 if self.once("lyric_inline_open_check", f == bs_check_f)
-                    && editor.inline_lyric.is_none()
+                    && editor.editing.inline_lyric.is_none()
                 {
-                    self.fail(format!("inline lyric editor not open before Backspace at frame {f} (selected={:?})", editor.selected));
+                    self.fail(format!("inline lyric editor not open before Backspace at frame {f} (selected={:?})", editor.editing.selected));
                 }
                 let commit_f = self.mark_f(&b, "commit_t");
                 if self.once("lyric_change_post_ui", f == commit_f) {
-                    let snap = editor.session.snapshot();
+                    let snap = editor.controller.session.snapshot();
                     let lyric = snap
                         .note("lead", "n_chuang")
                         .and_then(|n| n.content.lyric.clone());
                     if lyric.as_deref() != Some("长") {
                         self.fail(format!(
                             "inline lyric commit expected '长', got {lyric:?}, inline={:?}",
-                            editor.inline_lyric.is_some()
+                            editor.editing.inline_lyric.is_some()
                         ));
                     }
                     editor.select_single("n_chuang");
-                    editor.bottom_lane = BottomLane::Duration;
-                    editor.inspector_tab = InspectorTab::Receipt;
-                    editor.conflict_reference = None;
+                    editor.panels.bottom_lane = BottomLane::Duration;
+                    editor.panels.inspector_tab = InspectorTab::Receipt;
+                    editor.receipt.conflict_reference = None;
                 }
             }
             "lyric_heal_ab" => {
@@ -1544,16 +1555,17 @@ impl HeroDirector {
                             c.effective_count()
                         ));
                     }
-                    editor.bottom_lane = BottomLane::PitchOffset;
+                    editor.panels.bottom_lane = BottomLane::PitchOffset;
                 }
                 if self.once("lyric_heal_place_single_listen", f == listen_f - 12) {
-                    let mb = self.master_for_pin(editor, bus, editor.session.history_pin());
+                    let mb =
+                        self.master_for_pin(editor, bus, editor.controller.session.history_pin());
                     let bar1_def = self.timeline.slice_defs.bar1.clone();
                     self.place_slice(bus, &mb, &bar1_def, self.msec(&b, "listen_at"), 0.85);
                 }
             }
             "preutterance" => {
-                editor.bottom_lane = BottomLane::Duration;
+                editor.panels.bottom_lane = BottomLane::Duration;
                 let down_f = self.mark_f(&b, "pre_drag_down");
                 let up_f = self.mark_f(&b, "pre_drag_up");
                 let undo_f = self.mark_f(&b, "undo_at");
@@ -1566,6 +1578,7 @@ impl HeroDirector {
                     if f >= sched_f {
                         if let Some(&hr) = editor.ui_hit_rects.get("pre_handle_n_chuang_0")
                             && let Some((orig_a, fixed_b, min_d, max_d)) = editor
+                                .cache
                                 .token_timing_map
                                 .get("n_chuang")
                                 .and_then(|ts| ts.first())
@@ -1619,6 +1632,7 @@ impl HeroDirector {
                     if let (Some((_, target_a, fixed_b)), Some(sp)) = (
                         self.preut_check,
                         editor
+                            .cache
                             .token_timing_map
                             .get("n_chuang")
                             .and_then(|ts| ts.first()),
@@ -1642,9 +1656,14 @@ impl HeroDirector {
                 ) {
                     let ma = match self.preut_master_before.take() {
                         Some(m) => m,
-                        None => self.master_for_pin(editor, bus, editor.session.history_pin()),
+                        None => self.master_for_pin(
+                            editor,
+                            bus,
+                            editor.controller.session.history_pin(),
+                        ),
                     };
-                    let mb = self.master_for_pin(editor, bus, editor.session.history_pin());
+                    let mb =
+                        self.master_for_pin(editor, bus, editor.controller.session.history_pin());
                     let win_def = HeroSliceDef {
                         tick_a: 960,
                         tick_b: 1680,
@@ -1668,6 +1687,7 @@ impl HeroDirector {
                     if let (Some((orig_a, _, fixed_b)), Some(sp)) = (
                         self.preut_check,
                         editor
+                            .cache
                             .token_timing_map
                             .get("n_chuang")
                             .and_then(|ts| ts.first()),
@@ -1696,7 +1716,7 @@ impl HeroDirector {
                 );
                 let sel_r_f = self.mark_f(&b, "sel_right_at");
                 if self.once("ch2_split_verify", f == sel_r_f + 6) {
-                    let snap = editor.session.snapshot();
+                    let snap = editor.controller.session.snapshot();
                     let ok_l = snap
                         .note("lead", "n_chuang")
                         .is_some_and(|n| n.end_tick == 1440);
@@ -1708,11 +1728,11 @@ impl HeroDirector {
                     if !ok_l || !ok_r {
                         self.fail(format!(
                             "ch2 split failed: ok_l={ok_l}, ok_r={ok_r}, selected={:?}, pending={}",
-                            editor.selected,
-                            editor.pending_gesture.is_some()
+                            editor.editing.selected,
+                            editor.editing.pending_gesture.is_some()
                         ));
                     }
-                    editor.inspector_tab = InspectorTab::Props;
+                    editor.panels.inspector_tab = InspectorTab::Props;
                 }
             }
             "draw_bend" => {
@@ -1728,11 +1748,11 @@ impl HeroDirector {
                     Modifiers::NONE,
                 );
                 if self.once("draw_tool_mode_check", f == draw_start_f.saturating_sub(1))
-                    && editor.tool != ToolMode::DrawPitch
+                    && editor.panels.tool != ToolMode::DrawPitch
                 {
                     self.fail(format!(
                         "expected DrawPitch tool before hand draw, got {:?}",
-                        editor.tool
+                        editor.panels.tool
                     ));
                 }
                 let draw_end_f = self.mark_f(&b, "draw_end");
@@ -1743,13 +1763,13 @@ impl HeroDirector {
                             && p.status == PinStatus::Effective
                     });
                     if !has_pitch_pin {
-                        self.fail(format!("hand-draw stroke did not commit an effective pitch pin (pins={}, note_drag={}, curve_stroke={})", c0.pins.len(), editor.note_drag.is_some(), editor.curve_stroke.is_some()));
+                        self.fail(format!("hand-draw stroke did not commit an effective pitch pin (pins={}, note_drag={}, curve_stroke={})", c0.pins.len(), editor.drags.note_drag.is_some(), editor.drags.curve_stroke.is_some()));
                     }
                 }
 
                 let dur_pin_f = self.mark_f(&b, "dur_pin_at");
                 if f == dur_pin_f {
-                    let snap = editor.session.snapshot();
+                    let snap = editor.controller.session.snapshot();
                     let right_id = snap
                         .track("lead")
                         .and_then(|tr| {
@@ -1762,7 +1782,7 @@ impl HeroDirector {
                     if right_id.is_empty() {
                         self.fail("draw_bend: right half note not found");
                     }
-                    let res = editor.session.upsert_pin(
+                    let res = editor.controller.session.upsert_pin(
                         editor.displayed_pin,
                         "lead",
                         &right_id,
@@ -1773,10 +1793,10 @@ impl HeroDirector {
                         &editor.pin_host(),
                     );
                     editor.report_edit(res, "已挂上右半韵母时长 96 tick（约 107 ms）", ctx);
-                    editor.displayed_pin = editor.session.history_pin();
+                    editor.displayed_pin = editor.controller.session.history_pin();
                     editor.select_single(&right_id);
-                    editor.bottom_lane = BottomLane::Duration;
-                    editor.inspector_tab = InspectorTab::Props;
+                    editor.panels.bottom_lane = BottomLane::Duration;
+                    editor.panels.inspector_tab = InspectorTab::Props;
                     self.add_sfx(bus, t + 0.02, UiSfxKind::Snap, 0.5);
                 }
                 if self.once("draw_bend_verify", f == dur_pin_f + 4) {
@@ -1794,7 +1814,7 @@ impl HeroDirector {
 
                 let listen_f = self.mark_f(&b, "listen_at");
                 if self.once("draw_bend_listen_right_pins", f == listen_f - 12) {
-                    let pin = editor.session.history_pin();
+                    let pin = editor.controller.session.history_pin();
                     let master = self.master_for_pin(editor, bus, pin);
                     let right_def = HeroSliceDef {
                         tick_a: 1200,
@@ -1808,7 +1828,7 @@ impl HeroDirector {
             "preflight_merge" => {
                 let pf_open_f = self.mark_f(&b, "pf_open_at");
                 if f == pf_open_f {
-                    self.preflight_pin = editor.session.history_pin().value();
+                    self.preflight_pin = editor.controller.session.history_pin().value();
                 }
                 self.lazy_click_frame(
                     "pf_merge_open",
@@ -1821,7 +1841,7 @@ impl HeroDirector {
 
                 let confirm_f = self.mark_f(&b, "merge_confirm_at");
                 if f == confirm_f {
-                    editor.conflict_reference = None;
+                    editor.receipt.conflict_reference = None;
                 }
                 self.lazy_click_frame(
                     "pf_merge_confirm",
@@ -1835,6 +1855,7 @@ impl HeroDirector {
                 if self.once("pf_merge_post_ui", f == confirm_f + 5) {
                     let c = self.live_check(editor);
                     let plan_items = editor
+                        .cache
                         .receipt_plan
                         .as_ref()
                         .map(|p| p.items.len())
@@ -1842,12 +1863,13 @@ impl HeroDirector {
                     if c.track_passed || plan_items != 2 {
                         self.fail(format!("after merge confirm expected 2-item conflict receipt, got pass={} plan_items={plan_items} pins={}", c.track_passed, c.pins.len()));
                     }
-                    editor.inspector_tab = InspectorTab::Receipt;
-                    editor.bottom_lane = BottomLane::PitchOffset;
+                    editor.panels.inspector_tab = InspectorTab::Receipt;
+                    editor.panels.bottom_lane = BottomLane::PitchOffset;
                 }
                 let keep_t = self.msec(&b, "merge_confirm_at") + 0.6;
                 if self.once("pf_spotlight_keep", t >= keep_t) {
                     let idx = editor
+                        .cache
                         .receipt_plan
                         .as_ref()
                         .and_then(|p| {
@@ -1856,11 +1878,12 @@ impl HeroDirector {
                                 .position(|i| i.action == parhelion_app::RepatchAction::Keep)
                         })
                         .unwrap_or(0);
-                    editor.card_spotlight.push((idx, t));
+                    editor.guide.card_spotlight.push((idx, t));
                 }
                 let red_t = self.msec(&b, "merge_confirm_at") + 1.4;
                 if self.once("pf_spotlight_red", t >= red_t) {
                     let idx = editor
+                        .cache
                         .receipt_plan
                         .as_ref()
                         .and_then(|p| {
@@ -1869,12 +1892,13 @@ impl HeroDirector {
                                 .position(|i| i.action == parhelion_app::RepatchAction::Redirect)
                         })
                         .unwrap_or(1);
-                    editor.card_spotlight.push((idx, t));
+                    editor.guide.card_spotlight.push((idx, t));
                 }
             }
             "explain_redirect" => {
                 if self.once("explain_keep_spotlight", t >= self.msec(&b, "keep_hl_at")) {
                     let idx = editor
+                        .cache
                         .receipt_plan
                         .as_ref()
                         .and_then(|p| {
@@ -1883,16 +1907,17 @@ impl HeroDirector {
                                 .position(|i| i.action == parhelion_app::RepatchAction::Keep)
                         })
                         .unwrap_or(0);
-                    editor.card_spotlight.push((idx, t));
+                    editor.guide.card_spotlight.push((idx, t));
                 }
                 let explain_f = self.mark_f(&b, "explain_at");
                 if self.once(
                     "explain_lane_set",
                     f >= explain_f.saturating_sub(20) && f < explain_f,
                 ) {
-                    editor.bottom_lane = BottomLane::Duration;
+                    editor.panels.bottom_lane = BottomLane::Duration;
                 }
                 let ridx_ex = editor
+                    .cache
                     .receipt_plan
                     .as_ref()
                     .and_then(|p| {
@@ -1918,7 +1943,7 @@ impl HeroDirector {
                     ));
                 }
                 if self.once("explain_active_check", f == explain_f + 6)
-                    && editor.explain_anim.is_none()
+                    && editor.receipt.explain_anim.is_none()
                 {
                     self.fail("explain_anim not active after clicking 演示移动过程");
                 }
@@ -1927,7 +1952,7 @@ impl HeroDirector {
                 let apply_f = self.mark_f(&b, "apply_at");
                 let check_f = self.mark_f(&b, "check_at");
                 if f <= check_f {
-                    if let Some(r_idx) = editor.receipt_plan.as_ref().and_then(|p| {
+                    if let Some(r_idx) = editor.cache.receipt_plan.as_ref().and_then(|p| {
                         p.items
                             .iter()
                             .position(|it| it.action == parhelion_app::RepatchAction::Redirect)
@@ -1948,11 +1973,11 @@ impl HeroDirector {
                     }
                 }
                 if self.once("heal_cb_checked_verify", f == check_f + 12)
-                    && !editor.receipt_unchecked.is_empty()
+                    && !editor.receipt.receipt_unchecked.is_empty()
                 {
                     self.fail(format!(
                         "heal checkbox click did not clear receipt_unchecked: {}",
-                        editor.receipt_unchecked.len()
+                        editor.receipt.receipt_unchecked.len()
                     ));
                 }
                 self.lazy_click_frame(
@@ -1972,10 +1997,11 @@ impl HeroDirector {
                             c.effective_count()
                         ));
                     }
-                    editor.bottom_lane = BottomLane::PitchOffset;
-                    editor.inspector_tab = InspectorTab::Receipt;
+                    editor.panels.bottom_lane = BottomLane::PitchOffset;
+                    editor.panels.inspector_tab = InspectorTab::Receipt;
                     let ma = self.conflict_master(editor, bus);
-                    let mb = self.master_for_pin(editor, bus, editor.session.history_pin());
+                    let mb =
+                        self.master_for_pin(editor, bus, editor.controller.session.history_pin());
                     let bar1_def = self.timeline.slice_defs.bar1.clone();
                     let ab_a = self.msec(&b, "ab_a_start");
                     let ab_b = self.msec(&b, "ab_b_start");
@@ -2000,15 +2026,15 @@ impl HeroDirector {
                     if c.track_passed {
                         self.fail("Ctrl+Z undo did not restore merge conflict");
                     }
-                    editor.inspector_tab = InspectorTab::Receipt;
-                    editor.bottom_lane = BottomLane::PitchOffset;
+                    editor.panels.inspector_tab = InspectorTab::Receipt;
+                    editor.panels.bottom_lane = BottomLane::PitchOffset;
                 }
                 if self.once("redo_verify", f == redo_f + 5) {
                     let c = self.live_check(editor);
                     if !c.track_passed || c.effective_count() != 2 {
                         self.fail("Ctrl+Shift+Z redo did not restore healed state");
                     }
-                    editor.inspector_tab = InspectorTab::Receipt;
+                    editor.panels.inspector_tab = InspectorTab::Receipt;
                 }
             }
             "time_machine_ab" => {
@@ -2024,6 +2050,7 @@ impl HeroDirector {
 
                 let pick_f = self.mark_f(&b, "pick_card_at");
                 let hist_node = editor
+                    .controller
                     .session
                     .history_nodes()
                     .into_iter()
@@ -2032,10 +2059,10 @@ impl HeroDirector {
                     let key = format!("hist_card_{}", node.pin.value());
                     let ready = f >= pick_f.saturating_sub(18)
                         && f < pick_f
-                        && editor.history_open
+                        && editor.panels.history_open
                         && editor.ui_hit_rects.contains_key(&key);
                     if self.once("tm_card_sched", ready) {
-                        self.preview_saved_pin = editor.session.history_pin().value();
+                        self.preview_saved_pin = editor.controller.session.history_pin().value();
                         let r = editor.ui_hit_rects[&key];
                         self.schedule_click_at(
                             r.center(),
@@ -2045,7 +2072,7 @@ impl HeroDirector {
                     } else if f >= pick_f && !self.executed_once.contains("tm_card_sched") {
                         self.fail(format!(
                             "history card '{key}' not ready by click frame (history_open={})",
-                            editor.history_open
+                            editor.panels.history_open
                         ));
                     }
                 } else if self.once("tm_node_missing_fail", f >= pick_f) {
@@ -2055,10 +2082,11 @@ impl HeroDirector {
                     let Some((hpin, _snap)) = editor.preview_node.clone() else {
                         self.fail("clicking history card did not open read-only preview");
                     };
-                    editor.bottom_lane = BottomLane::PitchOffset;
+                    editor.panels.bottom_lane = BottomLane::PitchOffset;
                     // 确保快照内容与现在确实不同（拆分右半 vs 合回整字）
                     let preview_notes = _snap.track("lead").map(|tr| tr.notes.len()).unwrap_or(0);
                     let now_notes = editor
+                        .controller
                         .session
                         .snapshot()
                         .track("lead")
@@ -2067,7 +2095,8 @@ impl HeroDirector {
                     if preview_notes == now_notes {
                         self.fail(format!("preview snapshot has same note count {preview_notes} as current — uninformative preview"));
                     }
-                    let ma = self.master_for_pin(editor, bus, editor.session.history_pin());
+                    let ma =
+                        self.master_for_pin(editor, bus, editor.controller.session.history_pin());
                     let mb = self.master_for_pin(editor, bus, hpin);
                     let bar1_def = self.timeline.slice_defs.bar1.clone();
                     let ab_a = self.msec(&b, "ab_a_start");
@@ -2095,7 +2124,8 @@ impl HeroDirector {
                 let esc_f = self.mark_f(&b, "esc_at");
                 if self.once("tm_esc_verify", f == esc_f + 5)
                     && (editor.preview_node.is_some()
-                        || editor.session.history_pin().value() != self.preview_saved_pin)
+                        || editor.controller.session.history_pin().value()
+                            != self.preview_saved_pin)
                 {
                     self.fail("Esc did not exit preview cleanly or history pin changed");
                 }
@@ -2121,17 +2151,17 @@ impl HeroDirector {
                 );
                 let click_f = self.mark_f(&b, "split_click_at");
                 if f == click_f {
-                    self.preflight_pin = editor.session.history_pin().value();
+                    self.preflight_pin = editor.controller.session.history_pin().value();
                 }
                 if self.once("ch3_preflight_check", f == click_f + 6) {
-                    if editor.pending_gesture.is_none() {
+                    if editor.editing.pending_gesture.is_none() {
                         self.fail(format!(
                             "out-of-range split did not open preflight (note_drag={}, tool={:?})",
-                            editor.note_drag.is_some(),
-                            editor.tool
+                            editor.drags.note_drag.is_some(),
+                            editor.panels.tool
                         ));
                     }
-                    let snap = editor.session.snapshot();
+                    let snap = editor.controller.session.snapshot();
                     if snap
                         .note("lead", "n_chuang")
                         .is_none_or(|n| n.end_tick != 1680)
@@ -2151,10 +2181,10 @@ impl HeroDirector {
                     Modifiers::NONE,
                 );
                 if self.once("ch3_split_post_ui", f == confirm_f + 5) {
-                    editor.inspector_tab = InspectorTab::Receipt;
-                    editor.bottom_lane = BottomLane::PitchOffset;
+                    editor.panels.inspector_tab = InspectorTab::Receipt;
+                    editor.panels.bottom_lane = BottomLane::PitchOffset;
                     editor.select_single("n_chuang");
-                    editor.inspector_scroll_offset = None;
+                    editor.panels.inspector_scroll_offset = None;
                     let c = self.live_check(editor);
                     let inapp = c
                         .pins
@@ -2177,10 +2207,10 @@ impl HeroDirector {
                     Modifiers::NONE,
                 );
                 if self.once("ch3_verify_scroll", f == verify_f + 6) {
-                    if editor.last_degraded_run.is_none() {
+                    if editor.receipt.last_degraded_run.is_none() {
                         self.fail("receipt_verify click did not produce LastDegradedRun");
                     }
-                    editor.inspector_scroll_offset = Some(64.0);
+                    editor.panels.inspector_scroll_offset = Some(64.0);
                 }
             }
             "rescale_and_merge_back" => {
@@ -2202,13 +2232,13 @@ impl HeroDirector {
                             c.effective_count()
                         ));
                     }
-                    editor.bottom_lane = BottomLane::PitchOffset;
-                    editor.inspector_tab = InspectorTab::Receipt;
-                    editor.inspector_scroll_offset = None;
+                    editor.panels.bottom_lane = BottomLane::PitchOffset;
+                    editor.panels.inspector_tab = InspectorTab::Receipt;
+                    editor.panels.inspector_scroll_offset = None;
                 }
                 let merge_open_f = self.mark_f(&b, "merge_open_at");
                 if f == merge_open_f {
-                    self.preflight_pin = editor.session.history_pin().value();
+                    self.preflight_pin = editor.controller.session.history_pin().value();
                 }
                 self.lazy_click_frame(
                     "ch3_remerge_open",
@@ -2234,13 +2264,13 @@ impl HeroDirector {
                     if !c.track_passed {
                         editor.apply_repatch_checked(ctx);
                     }
-                    editor.inspector_tab = InspectorTab::Receipt;
-                    editor.bottom_lane = BottomLane::PitchOffset;
-                    editor.selected.clear();
-                    editor.draft = None;
+                    editor.panels.inspector_tab = InspectorTab::Receipt;
+                    editor.panels.bottom_lane = BottomLane::PitchOffset;
+                    editor.editing.selected.clear();
+                    editor.editing.draft = None;
                 }
                 if self.once("ch3_final_seven_verify", f == merge_confirm_f + 6) {
-                    let snap = editor.session.snapshot();
+                    let snap = editor.controller.session.snapshot();
                     let count = snap.track("lead").map(|tr| tr.notes.len()).unwrap_or(0);
                     let c = self.live_check(editor);
                     if count != 7 || !c.track_passed {
@@ -2249,12 +2279,12 @@ impl HeroDirector {
                 }
             }
             "final_listen" => {
-                editor.bottom_lane = BottomLane::PitchOffset;
-                editor.inspector_tab = InspectorTab::Receipt;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
+                editor.panels.inspector_tab = InspectorTab::Receipt;
             }
             "end_card" => {
-                editor.bottom_lane = BottomLane::PitchOffset;
-                editor.inspector_tab = InspectorTab::Receipt;
+                editor.panels.bottom_lane = BottomLane::PitchOffset;
+                editor.panels.inspector_tab = InspectorTab::Receipt;
             }
             _ => {}
         }
@@ -2269,9 +2299,9 @@ impl HeroDirector {
                 self.verify_caption_check(editor, &c.check, &c.text, t);
             }
         }
-        editor.capture_caption = caption_text;
+        editor.guide.capture_caption = caption_text;
 
         // 视觉光标与真实排程的指针位置一致
-        editor.virtual_cursor = Some((self.cursor_pos_at(t), self.is_pressed_at(t)));
+        editor.guide.virtual_cursor = Some((self.cursor_pos_at(t), self.is_pressed_at(t)));
     }
 }

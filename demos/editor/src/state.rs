@@ -1,0 +1,248 @@
+use super::*;
+
+pub(super) struct EditingState {
+    pub track: String,
+    pub selected: Vec<String>,
+    pub draft: Option<NoteDraft>,
+    pub draft_error: Option<String>,
+    pub inline_lyric: Option<InlineLyric>,
+    pub ime_composing: bool,
+    pub pending_gesture: Option<PendingGesture>,
+}
+
+impl EditingState {
+    pub(super) fn new() -> Self {
+        Self {
+            track: "lead".to_owned(),
+            selected: Vec::new(),
+            draft: None,
+            draft_error: None,
+            inline_lyric: None,
+            ime_composing: false,
+            pending_gesture: None,
+        }
+    }
+}
+
+pub(super) struct Viewport {
+    pub snap: u64,
+    pub view_start_tick: f64,
+    pub px_per_beat: f32,
+    pub top_pitch: i64,
+    /// 运镜平滑纵向行偏移（0..1 行小数部分），避免 top_pitch 整数取整造成整行跳变。
+    pub top_pitch_frac: f32,
+    pub lane_height: f32,
+    pub show_base_curve: bool,
+    pub show_final_curve: bool,
+    pub show_other_tracks: bool,
+    pub scale_highlight: bool,
+    pub auto_fit_view: bool,
+}
+
+impl Viewport {
+    pub(super) fn new() -> Self {
+        Self {
+            snap: 120,
+            view_start_tick: 0.0,
+            px_per_beat: 76.0,
+            top_pitch: 74,
+            top_pitch_frac: 0.0,
+            lane_height: 168.0,
+            show_base_curve: true,
+            show_final_curve: true,
+            show_other_tracks: true,
+            scale_highlight: true,
+            auto_fit_view: true,
+        }
+    }
+}
+
+pub(super) struct DragState {
+    pub last_roll_click: Option<(Pos2, f64, Option<String>)>,
+    pub last_lane_click: Option<(Pos2, f64)>,
+    pub note_drag: Option<NoteDragState>,
+    pub param_drag: Option<ParamPointDrag>,
+    pub curve_stroke: Option<CurveStroke>,
+    pub pan_drag: Option<(Pos2, f64, i64)>,
+    pub duration_boundary_drag: Option<DurationBoundaryDrag>,
+}
+
+impl DragState {
+    pub(super) fn new() -> Self {
+        Self {
+            last_roll_click: None,
+            last_lane_click: None,
+            note_drag: None,
+            param_drag: None,
+            curve_stroke: None,
+            pan_drag: None,
+            duration_boundary_drag: None,
+        }
+    }
+}
+
+pub(super) struct ProjectFiles {
+    pub saved_history_pin: Option<HistoryPin>,
+    pub midi_preview: Option<midi::ImportedMidi>,
+    pub project_path: String,
+    pub wav_path: String,
+    pub file_modal: Option<FileModalMode>,
+    pub file_path_input: String,
+    pub saved_flash_at: Option<f64>,
+}
+
+impl ProjectFiles {
+    pub(super) fn new(initial_pin: HistoryPin) -> Self {
+        Self {
+            saved_history_pin: Some(initial_pin),
+            midi_preview: None,
+            project_path: DEFAULT_PROJECT_PATH.to_owned(),
+            wav_path: DEFAULT_WAV_PATH.to_owned(),
+            file_modal: None,
+            file_path_input: DEFAULT_PROJECT_PATH.to_owned(),
+            saved_flash_at: None,
+        }
+    }
+}
+
+pub(super) struct Playback {
+    pub player: AudioPlayer,
+    pub voice_body: VoiceBody,
+    pub pitch_engine: PitchEngineKind,
+    pub preview_rate: f32,
+    pub cursor_tick: u64,
+    pub was_playing: bool,
+}
+
+impl Playback {
+    pub(super) fn new(offline: bool) -> Self {
+        Self {
+            player: if offline {
+                AudioPlayer::offline_only()
+            } else {
+                AudioPlayer::new()
+            },
+            voice_body: VoiceBody::Female,
+            pitch_engine: PitchEngineKind::Portamento,
+            preview_rate: 1.0,
+            cursor_tick: 0,
+            was_playing: false,
+        }
+    }
+}
+
+pub(super) struct ProjectionCache {
+    pub score_cache_key: Option<(HistoryPin, String)>,
+    pub check_cache: Option<parhelion_app::PinCheckReport>,
+    pub phoneme_cache: HashMap<String, Vec<PhonemeToken>>,
+    pub curve_cache_key: Option<(HistoryPin, String, u64, PitchEngineKind, VoiceBody)>,
+    pub curves: DisplayCurves,
+    pub token_dur_map: HashMap<String, Vec<f64>>,
+    pub token_timing_map: HashMap<String, Vec<crate::pipeline::TokenTiming>>,
+    pub receipt_key: Option<(HistoryPin, String, Vec<String>)>,
+    pub receipt_plan: Option<RepatchPreview>,
+}
+
+impl ProjectionCache {
+    pub(super) fn new() -> Self {
+        Self {
+            score_cache_key: None,
+            check_cache: None,
+            phoneme_cache: HashMap::new(),
+            curve_cache_key: None,
+            curves: DisplayCurves::default(),
+            token_dur_map: HashMap::new(),
+            token_timing_map: HashMap::new(),
+            receipt_key: None,
+            receipt_plan: None,
+        }
+    }
+}
+
+pub(super) struct Feedback {
+    pub status: String,
+    pub status_kind: StatusKind,
+    pub toast: Option<(String, StatusKind, f64)>,
+}
+
+impl Feedback {
+    pub(super) fn new() -> Self {
+        Self {
+            status: "示例乐句「风吹过窗边的云」已载入 · 点空格试听，或画一道暖金手调".to_owned(),
+            status_kind: StatusKind::Info,
+            toast: None,
+        }
+    }
+}
+
+pub(super) struct GuideState {
+    pub card_spotlight: Vec<(usize, f64)>,
+    pub guide_panel_visible: bool,
+    pub hud: OverlayHud,
+    pub sim_time_override: Option<f64>,
+    pub virtual_playhead_tick: Option<f64>,
+    pub virtual_cursor: Option<(Pos2, bool)>,
+    pub capture_caption: Option<String>,
+}
+
+impl GuideState {
+    pub(super) fn new() -> Self {
+        Self {
+            card_spotlight: Vec::new(),
+            guide_panel_visible: true,
+            hud: OverlayHud::default(),
+            sim_time_override: None,
+            virtual_playhead_tick: None,
+            virtual_cursor: None,
+            capture_caption: None,
+        }
+    }
+}
+
+pub(super) struct ReceiptState {
+    pub receipt_unchecked: BTreeSet<String>,
+    pub last_repatch_done: Option<LastRepatchSummary>,
+    pub last_degraded_run: Option<LastDegradedRun>,
+    pub explain_anim: Option<ExplainAnim>,
+    pub highlight_note: Option<(String, f64)>,
+    pub member_labels_before: HashMap<u64, (String, Vec<MemberPhonemeLabels>)>,
+    pub conflict_reference: Option<ConflictReference>,
+}
+
+impl ReceiptState {
+    pub(super) fn new() -> Self {
+        Self {
+            receipt_unchecked: BTreeSet::new(),
+            last_repatch_done: None,
+            last_degraded_run: None,
+            explain_anim: None,
+            highlight_note: None,
+            member_labels_before: HashMap::new(),
+            conflict_reference: None,
+        }
+    }
+}
+
+pub(super) struct PanelState {
+    pub tool: ToolMode,
+    pub bottom_lane: BottomLane,
+    pub inspector_tab: InspectorTab,
+    pub inspector_scroll_offset: Option<f32>,
+    pub developer_mode: bool,
+    pub phoneme_ipa_mode: bool,
+    pub history_open: bool,
+}
+
+impl PanelState {
+    pub(super) fn new() -> Self {
+        Self {
+            tool: ToolMode::Select,
+            bottom_lane: BottomLane::PitchOffset,
+            inspector_tab: InspectorTab::Props,
+            inspector_scroll_offset: None,
+            developer_mode: false,
+            phoneme_ipa_mode: false,
+            history_open: false,
+        }
+    }
+}

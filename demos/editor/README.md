@@ -16,6 +16,16 @@ GUI、音频、TTS 与工程文件依赖都在独立 workspace / 工具脚本中
 rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --offline
 ```
 
+## 编辑器代码导航
+
+- `src/media/` 包含试听与导出共享的 `pipeline`，以及仅随 `demo-harness` 编译的 `Recorder`。录制器内部的 `automation` 管理截图和事件回放，`hero` 编排导览分镜。
+
+- `src/main.rs` 负责启动与帧编排。`src/state.rs` 按职责组织选区、拖拽、视口、播放、缓存等状态。
+- `src/controller.rs` 的 `SessionController` 持有会话和适配器注册表。桌面端与无头端共用这一实现，桌面端保留按时间排序的选区与历史预览快照。
+- `src/roll/canvas.rs` 组织卷帘图层，`canvas/layers.rs` 只读绘制，`canvas/pointer.rs` 处理输入。音高、时长与历史条位于 `src/roll/` 的独立模块。
+- `src/inspector/` 分开属性、对账列表、单项和页脚。编辑操作见 `note_actions.rs`、`pin_actions.rs` 和 `history_actions.rs`。
+- `src/files.rs` 的 `install_project` 统一处理打开 JSON 和确认导入 MIDI 后的状态切换。仅预览时不切换会话。
+
 ## 当前可用能力
 
 启动载入示例乐句「风吹过窗边的云」，包含主旋律与和声伴唱两条声乐轨，以及三个可切换
