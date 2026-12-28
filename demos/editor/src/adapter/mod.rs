@@ -9,8 +9,10 @@
 //! 3. 最终统一汇流输出为定采样率 PCM 波形（[`WaveformOutput`]），交给通用的混音与播放层。
 
 pub mod chimera;
+pub mod execution;
+pub mod graph;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -41,6 +43,7 @@ pub struct PortSpec {
     pub name: String,
     pub port_type: PortType,
     pub required: bool,
+    pub from_request: bool,
 }
 
 impl PortSpec {
@@ -49,6 +52,7 @@ impl PortSpec {
             name: name.into(),
             port_type,
             required: true,
+            from_request: false,
         }
     }
 
@@ -57,6 +61,14 @@ impl PortSpec {
             name: name.into(),
             port_type,
             required: false,
+            from_request: false,
+        }
+    }
+
+    pub fn score_input() -> Self {
+        Self {
+            from_request: true,
+            ..Self::required("score", PortType::Score)
         }
     }
 }
@@ -100,9 +112,11 @@ pub struct ExtraInputSpec {
 }
 
 /// DAG 中的单个处理 Stage 节点声明。
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StageNodeSpec {
     pub id: String,
+    pub kind: String,
+    pub params: BTreeMap<String, ExtraValue>,
     pub label: String,
     pub inputs: Vec<PortSpec>,
     pub outputs: Vec<PortSpec>,
@@ -110,7 +124,7 @@ pub struct StageNodeSpec {
 }
 
 /// DAG 中连接上游输出端口到下游输入端口的有向边。
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct DagEdge {
     pub from_stage: String,
     pub from_port: String,
@@ -119,7 +133,7 @@ pub struct DagEdge {
 }
 
 /// 完整的声学处理 DAG 拓扑声明。
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DagSpec {
     pub stages: Vec<StageNodeSpec>,
     pub edges: Vec<DagEdge>,
@@ -129,11 +143,15 @@ pub struct DagSpec {
 
 impl DagSpec {
     /// 校验 DAG 合法性：
-    /// - 节点 ID 唯一；
+    /// - 节点 ID 唯一，同方向端口唯一，必填输入恰有一个来源；
     /// - 所有边引用已存在的节点与端口，且端口类型完全匹配；
     /// - 拓扑无环；
     /// - 终端输出端口必须存在且类型为 [`PortType::Waveform`]。
     pub fn validate(&self) -> Result<(), String> {
+        self.topological_order().map(|_| ())
+    }
+
+    fn topological_order(&self) -> Result<Vec<&StageNodeSpec>, String> {
         if self.stages.is_empty() {
             return Err("DAG 至少需要一个 stage 节点".into());
         }
@@ -145,6 +163,27 @@ impl DagSpec {
             }
             if stage_map.insert(stage.id.as_str(), stage).is_some() {
                 return Err(format!("DAG 中存在重复的 stage id: {}", stage.id));
+            }
+            if stage.kind.trim().is_empty() {
+                return Err(format!("节点 {} 缺少类型", stage.id));
+            }
+            for (key, value) in &stage.params {
+                if key.trim().is_empty()
+                    || matches!(value, ExtraValue::Float(number) if !number.is_finite())
+                {
+                    return Err(format!("节点参数无效: {}.{key}", stage.id));
+                }
+            }
+            for (input, ports) in [(true, &stage.inputs), (false, &stage.outputs)] {
+                let mut names = HashSet::new();
+                for port in ports {
+                    if port.name.trim().is_empty() || !names.insert(&port.name) {
+                        return Err(format!("端口名为空或重复: {}.{}", stage.id, port.name));
+                    }
+                    if port.from_request && (!input || port.port_type != PortType::Score) {
+                        return Err(format!("无效乐谱入口: {}.{}", stage.id, port.name));
+                    }
+                }
             }
         }
 
@@ -174,6 +213,7 @@ impl DagSpec {
         let mut indegree: HashMap<&str, usize> =
             self.stages.iter().map(|s| (s.id.as_str(), 0)).collect();
 
+        let mut connected = HashSet::new();
         for edge in &self.edges {
             let from_stage = stage_map
                 .get(edge.from_stage.as_str())
@@ -212,6 +252,12 @@ impl DagSpec {
                 ));
             }
 
+            if to_port.from_request || !connected.insert((&to_stage.id, &to_port.name)) {
+                return Err(format!(
+                    "输入存在多个来源: {}.{}",
+                    to_stage.id, to_port.name
+                ));
+            }
             adj.entry(edge.from_stage.as_str())
                 .or_default()
                 .push(edge.to_stage.as_str());
@@ -220,31 +266,48 @@ impl DagSpec {
             }
         }
 
+        for stage in &self.stages {
+            for port in &stage.inputs {
+                if port.required
+                    && !port.from_request
+                    && !connected.contains(&(&stage.id, &port.name))
+                {
+                    return Err(format!("必填输入未连接: {}.{}", stage.id, port.name));
+                }
+            }
+        }
+
         // Kahn 拓扑排序检测环。
-        let mut queue: Vec<&str> = indegree
+        let mut queue: BTreeSet<&str> = indegree
             .iter()
             .filter_map(|(&id, &deg)| (deg == 0).then_some(id))
             .collect();
-        let mut visited = HashSet::new();
-        while let Some(node) = queue.pop() {
-            visited.insert(node);
+        let mut order = Vec::with_capacity(self.stages.len());
+        while let Some(node) = queue.pop_first() {
+            order.push(stage_map[node]);
             if let Some(neighbors) = adj.get(node) {
                 for &next in neighbors {
                     if let Some(deg) = indegree.get_mut(next) {
                         *deg -= 1;
                         if *deg == 0 {
-                            queue.push(next);
+                            queue.insert(next);
                         }
                     }
                 }
             }
         }
 
-        if visited.len() != self.stages.len() {
-            return Err("DAG 存在环路，无法拓扑执行".into());
+        if order.len() != self.stages.len() {
+            let blocked: Vec<_> = self
+                .stages
+                .iter()
+                .map(|stage| stage.id.as_str())
+                .filter(|id| indegree[id] != 0)
+                .collect();
+            return Err(format!("DAG 存在环路，受阻节点: {}", blocked.join(", ")));
         }
 
-        Ok(())
+        Ok(order)
     }
 }
 
@@ -338,9 +401,11 @@ mod tests {
                 stages: vec![
                     StageNodeSpec {
                         id: "resampler".into(),
+                        kind: "resampler".into(),
+                        params: Default::default(),
                         label: "Resampler".into(),
                         inputs: vec![
-                            PortSpec::required("score", PortType::Score),
+                            PortSpec::score_input(),
                             PortSpec::optional("flags", PortType::ExtraControl("flags".into())),
                         ],
                         outputs: vec![PortSpec::required("grains", PortType::AcousticFeatures)],
@@ -348,6 +413,8 @@ mod tests {
                     },
                     StageNodeSpec {
                         id: "wavtool".into(),
+                        kind: "wavtool".into(),
+                        params: Default::default(),
                         label: "Wavtool".into(),
                         inputs: vec![PortSpec::required("grains", PortType::AcousticFeatures)],
                         outputs: vec![PortSpec::required("pcm", PortType::Waveform)],
@@ -404,6 +471,8 @@ mod tests {
             stages: vec![
                 StageNodeSpec {
                     id: "a".into(),
+                    kind: "a".into(),
+                    params: Default::default(),
                     label: "A".into(),
                     inputs: vec![PortSpec::required("in", PortType::PitchCurve)],
                     outputs: vec![PortSpec::required("out", PortType::PitchCurve)],
@@ -411,6 +480,8 @@ mod tests {
                 },
                 StageNodeSpec {
                     id: "b".into(),
+                    kind: "b".into(),
+                    params: Default::default(),
                     label: "B".into(),
                     inputs: vec![PortSpec::required("in", PortType::PitchCurve)],
                     outputs: vec![
@@ -443,6 +514,8 @@ mod tests {
             stages: vec![
                 StageNodeSpec {
                     id: "a".into(),
+                    kind: "a".into(),
+                    params: Default::default(),
                     label: "A".into(),
                     inputs: vec![],
                     outputs: vec![PortSpec::required("out", PortType::Phonemes)],
@@ -450,6 +523,8 @@ mod tests {
                 },
                 StageNodeSpec {
                     id: "b".into(),
+                    kind: "b".into(),
+                    params: Default::default(),
                     label: "B".into(),
                     inputs: vec![PortSpec::required("in", PortType::PitchCurve)],
                     outputs: vec![PortSpec::required("pcm", PortType::Waveform)],

@@ -74,9 +74,11 @@ impl AcousticAdapter for ChimeraAdapter {
             stages: vec![
                 StageNodeSpec {
                     id: "artic_plan".into(),
+                    kind: "artic_plan".into(),
+                    params: Default::default(),
                     label: "音素与声道手势规划".into(),
                     inputs: vec![
-                        PortSpec::required("score", PortType::Score),
+                        PortSpec::score_input(),
                         PortSpec::optional("duration_plan", PortType::DurationPlan),
                         PortSpec::optional(
                             EXTRA_VOICE_BODY,
@@ -88,9 +90,11 @@ impl AcousticAdapter for ChimeraAdapter {
                 },
                 StageNodeSpec {
                     id: "pitch_stage".into(),
+                    kind: "pitch_stage".into(),
+                    params: Default::default(),
                     label: "基底 + 手调音高曲线".into(),
                     inputs: vec![
-                        PortSpec::required("score", PortType::Score),
+                        PortSpec::score_input(),
                         PortSpec::optional(
                             EXTRA_PITCH_ENGINE,
                             PortType::ExtraControl(EXTRA_PITCH_ENGINE.into()),
@@ -101,6 +105,8 @@ impl AcousticAdapter for ChimeraAdapter {
                 },
                 StageNodeSpec {
                     id: "vocal_tract_render".into(),
+                    kind: "vocal_tract_render".into(),
+                    params: Default::default(),
                     label: "Chimera 物理声道合成".into(),
                     inputs: vec![
                         PortSpec::required("gestures", PortType::AcousticFeatures),

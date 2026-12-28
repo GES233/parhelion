@@ -18,6 +18,8 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 
 ## 编辑器代码导航
 
+生成图已支持无界面编辑、变更重放、按目标执行、端口覆盖、缓存与两阶段检查。当前用合成测试图验证，尚未驱动 Chimera 试听或导出。后续验收见[双 DAG 施工计划](graph-plan.md)。
+
 - `src/media/` 包含试听与导出共享的 `pipeline`，以及仅随 `demo-harness` 编译的 `Recorder`。录制器内部的 `automation` 管理截图和事件回放，`hero` 编排导览分镜。
 
 - `src/main.rs` 负责启动与帧编排。`src/state.rs` 按职责组织选区、拖拽、视口、播放、缓存等状态。

@@ -1,0 +1,381 @@
+use super::*;
+use crate::adapter::{PortSpec, graph::Edit};
+use parhelion_generic::pin_binding::Decision;
+use runtime::Runtime;
+use std::{cell::RefCell, rc::Rc};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Sample(PortType, i32);
+
+impl Artifact for Sample {
+    fn port_type(&self) -> PortType {
+        self.0.clone()
+    }
+}
+
+type Calls = Rc<RefCell<Vec<String>>>;
+
+struct Probe(Calls);
+
+impl Stage<Sample> for Probe {
+    fn identity(&self) -> Identity {
+        Identity {
+            version: "1".into(),
+            resources: BTreeMap::new(),
+        }
+    }
+    fn validate(&self, node: &StageNodeSpec) -> Result<(), String> {
+        if !node.params.is_empty() {
+            return Err("unexpected parameters".into());
+        }
+        Ok(())
+    }
+
+    fn run(
+        &self,
+        node: &StageNodeSpec,
+        inputs: &BTreeMap<&str, &Sample>,
+        cancel: &AtomicBool,
+    ) -> Result<BTreeMap<String, Sample>, String> {
+        self.0.borrow_mut().push(node.id.clone());
+        let mut value = inputs.values().map(|sample| sample.1).sum::<i32>();
+        let mut kind = node.outputs[0].port_type.clone();
+        match node.kind.as_str() {
+            "double" => value *= 2,
+            "increment" => value += 1,
+            "cancel" => cancel.store(true, Ordering::Release),
+            "fail" => return Err("broken".into()),
+            "wrong" => kind = PortType::Score,
+            "empty" => return Ok(BTreeMap::new()),
+            _ => {}
+        }
+        Ok(BTreeMap::from([("out".into(), Sample(kind, value))]))
+    }
+}
+
+fn registry(calls: &Calls) -> Registry<Sample> {
+    let mut registry = Registry::new();
+    for kind in [
+        "read",
+        "double",
+        "increment",
+        "mix",
+        "cancel",
+        "fail",
+        "wrong",
+        "empty",
+    ] {
+        registry.insert(kind.into(), Box::new(Probe(calls.clone())));
+    }
+    registry
+}
+
+fn edge(from: &str, to: &str, port: &str) -> DagEdge {
+    DagEdge {
+        from_stage: from.into(),
+        from_port: "out".into(),
+        to_stage: to.into(),
+        to_port: port.into(),
+    }
+}
+
+fn diamond() -> DagSpec {
+    let input = |name: &str| PortSpec::required(name, PortType::PitchCurve);
+    let node = |id: &str, kind: &str, inputs, output| StageNodeSpec {
+        id: id.into(),
+        kind: kind.into(),
+        label: id.into(),
+        inputs,
+        outputs: vec![PortSpec::required("out", output)],
+        params: Default::default(),
+        supported_pins: vec![],
+    };
+    DagSpec {
+        stages: vec![
+            node(
+                "source",
+                "read",
+                vec![PortSpec::score_input()],
+                PortType::PitchCurve,
+            ),
+            node(
+                "right",
+                "increment",
+                vec![input("in")],
+                PortType::PitchCurve,
+            ),
+            node("left", "double", vec![input("in")], PortType::PitchCurve),
+            node(
+                "synth",
+                "mix",
+                vec![input("first"), input("second")],
+                PortType::Waveform,
+            ),
+        ],
+        edges: vec![
+            edge("source", "right", "in"),
+            edge("source", "left", "in"),
+            edge("left", "synth", "first"),
+            edge("right", "synth", "second"),
+        ],
+        terminal_stage: "synth".into(),
+        terminal_port: "out".into(),
+    }
+}
+
+const SCORE: Sample = Sample(PortType::Score, 3);
+
+fn curve(number: i32) -> Sample {
+    Sample(PortType::PitchCurve, number)
+}
+
+#[test]
+fn raw_render_reviews_only_visited_outputs_even_with_warm_sibling_cache() {
+    let cancel = AtomicBool::new(false);
+    let mut session = Runtime::new(
+        diamond().instantiate().unwrap(),
+        SCORE,
+        registry(&Calls::default()),
+    );
+    let left = ("left".into(), "out".into());
+    let right = ("right".into(), "out".into());
+    session.attach(left.clone(), curve(6), curve(99)).unwrap();
+    session.attach(right.clone(), curve(4), curve(99)).unwrap();
+    assert!(
+        session
+            .render_raw(Target::Terminal, &cancel)
+            .unwrap()
+            .output
+            .is_ok()
+    );
+    assert_eq!(session.review(&right), Ok(Some(Decision::Accepted)));
+    session.set_score(Sample(PortType::Score, 4));
+    let run = session
+        .render_raw(Target::Output("left", "out"), &cancel)
+        .unwrap();
+    assert_eq!(run.output, Ok(curve(8)));
+    assert_eq!(session.review(&left), Ok(Some(Decision::NeedsRebind)));
+    assert_eq!(session.review(&right), Ok(None));
+}
+
+#[test]
+fn preview_short_circuits_but_only_raw_probe_can_confirm_or_reject() {
+    let calls = Calls::default();
+    let cancel = AtomicBool::new(false);
+    let mut session = Runtime::new(diamond().instantiate().unwrap(), SCORE, registry(&calls));
+    let address = ("left".into(), "out".into());
+    session
+        .attach(address.clone(), curve(6), curve(80))
+        .unwrap();
+    assert_eq!(session.check(&address, &cancel), Ok(Decision::Accepted));
+    calls.take();
+    let mut source = session.spec().stages[0].clone();
+    source.kind = "mix".into();
+    let (_, affected) = session
+        .commit(vec![Edit::Replace(source)])
+        .unwrap()
+        .unwrap();
+    assert_eq!(affected.len(), 4);
+    assert_eq!(session.review(&address), Ok(None));
+    assert!(calls.borrow().is_empty());
+    let preview = session.preview(&cancel).unwrap();
+    assert_eq!(preview.output, Ok(Sample(PortType::Waveform, 84)));
+    assert_eq!(calls.take(), ["source", "right", "synth"]);
+    assert_eq!(session.review(&address), Ok(None));
+    for cold in [false, true] {
+        if cold {
+            session.clear_cache();
+        }
+        assert_eq!(session.check(&address, &cancel), Ok(Decision::Accepted));
+        assert_eq!(calls.take().len(), if cold { 2 } else { 0 });
+    }
+    session.set_score(Sample(PortType::Score, 5));
+    session.set_score(Sample(PortType::Score, 40));
+    assert!(calls.borrow().is_empty());
+    assert_eq!(session.review(&address), Ok(None));
+    assert_eq!(
+        session.preview(&cancel).unwrap().output,
+        Ok(Sample(PortType::Waveform, 121))
+    );
+    assert_eq!(session.review(&address), Ok(None));
+    for cold in [false, false, true] {
+        if cold {
+            session.clear_cache();
+        }
+        assert_eq!(session.check(&address, &cancel), Ok(Decision::NeedsRebind));
+        assert!(session.preview(&cancel).is_err());
+    }
+    session.set_score(SCORE);
+    assert_eq!(session.check(&address, &cancel), Ok(Decision::Accepted));
+    assert!(session.detach(&address));
+    assert_eq!(
+        session.preview(&cancel).unwrap().output,
+        Ok(Sample(PortType::Waveform, 10))
+    );
+}
+
+#[test]
+fn failed_probe_stays_pending_and_does_not_publish_cache_or_touch_sibling() {
+    let calls = Calls::default();
+    let cancel = AtomicBool::new(false);
+    let mut session = Runtime::new(diamond().instantiate().unwrap(), SCORE, registry(&calls));
+    let left = ("left".into(), "out".into());
+    let right = ("right".into(), "out".into());
+    for (address, value) in [(&left, 6), (&right, 4)] {
+        session
+            .attach(address.clone(), curve(value), curve(11))
+            .unwrap();
+        assert_eq!(session.check(address, &cancel), Ok(Decision::Accepted));
+    }
+    let mut broken = session.spec().stages[2].clone();
+    broken.kind = "fail".into();
+    session
+        .commit(vec![Edit::Replace(broken)])
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.review(&right), Ok(Some(Decision::Accepted)));
+    session.clear_cache();
+    calls.take();
+    assert_eq!(
+        session.preview(&cancel).unwrap().output,
+        Ok(Sample(PortType::Waveform, 22))
+    );
+    assert_eq!(calls.take(), ["synth"]);
+    for _ in 0..2 {
+        assert!(matches!(
+            session.check(&left, &cancel),
+            Err(Failure::Invalid(_))
+        ));
+        assert_eq!(calls.take(), ["source", "left"]);
+        assert_eq!(session.review(&left), Ok(None));
+    }
+    assert!(session.preview(&cancel).unwrap().invoked.is_empty());
+    session.detach(&right);
+    assert_eq!(
+        session.preview(&cancel).unwrap().output,
+        Ok(Sample(PortType::Waveform, 15))
+    );
+    assert_eq!(calls.take(), ["source", "right", "synth"]);
+}
+
+#[test]
+fn cached_node_requires_matching_version_resources_config_and_inputs() {
+    let node = diamond().stages.remove(0);
+    let identity = Probe(Calls::default()).identity();
+    let entry = Entry {
+        node: node.clone(),
+        identity: identity.clone(),
+        inputs: BTreeMap::from([("score".into(), SCORE)]),
+        outputs: BTreeMap::new(),
+    };
+    let inputs = BTreeMap::from([("score", &SCORE)]);
+    assert!(entry.matches(&node, &identity, &inputs));
+    let mut changed = identity.clone();
+    changed.version = "2".into();
+    assert!(!entry.matches(&node, &changed, &inputs));
+    changed = identity.clone();
+    changed.resources.insert("voice".into(), "v2".into());
+    assert!(!entry.matches(&node, &changed, &inputs));
+    assert!(!entry.matches(&node, &identity, &BTreeMap::new()));
+    let mut configured = node.clone();
+    configured
+        .params
+        .insert("mode".into(), crate::adapter::ExtraValue::Bool(true));
+    assert!(!entry.matches(&configured, &identity, &inputs));
+}
+
+#[test]
+fn analysis_ignores_unavailable_synthesis_and_validates_only_selected_nodes() {
+    let calls = Calls::default();
+    let mut registry = registry(&calls);
+    registry.remove("mix");
+    let mut graph = diamond();
+    let plan = graph
+        .compile(Target::Output("left", "out"), &registry)
+        .unwrap();
+    let run = plan.execute(&SCORE, &AtomicBool::new(false));
+    assert_eq!(run.output, Ok(Sample(PortType::PitchCurve, 6)));
+    assert_eq!(*calls.borrow(), ["source", "left"]);
+    assert!(graph.compile(Target::Terminal, &registry).is_err());
+    assert!(
+        graph
+            .compile(Target::Output("left", "in"), &registry)
+            .is_err()
+    );
+    graph.stages[0]
+        .params
+        .insert("bad".into(), crate::adapter::ExtraValue::Bool(true));
+    assert!(
+        graph
+            .compile(Target::Output("left", "out"), &registry)
+            .is_err()
+    );
+}
+
+#[test]
+fn deterministic_fanout_runs_once_per_request_and_rewiring_changes_output() {
+    let calls = Calls::default();
+    let registry = registry(&calls);
+    let cancel = AtomicBool::new(false);
+    let mut spec = diamond();
+    let expected = ["source", "left", "right", "synth"];
+    for _ in 0..2 {
+        let plan = spec.compile(Target::Terminal, &registry).unwrap();
+        assert_eq!(plan.stages().collect::<Vec<_>>(), expected);
+        let run = plan.execute(&SCORE, &cancel);
+        assert_eq!(run.output, Ok(Sample(PortType::Waveform, 10)));
+        assert_eq!(run.invoked, expected);
+        assert_eq!(calls.take(), expected);
+        spec.stages.reverse();
+        spec.edges.reverse();
+    }
+    let mut graph = spec.instantiate().unwrap();
+    graph
+        .commit(vec![
+            Edit::Disconnect(edge("right", "synth", "second")),
+            Edit::Connect(edge("left", "synth", "second")),
+        ])
+        .unwrap()
+        .unwrap();
+    let run = graph
+        .spec()
+        .compile(Target::Terminal, &registry)
+        .unwrap()
+        .execute(&SCORE, &cancel);
+    assert_eq!(run.output, Ok(Sample(PortType::Waveform, 12)));
+    assert_eq!(calls.take(), ["source", "left", "synth"]);
+}
+
+#[test]
+fn cancellation_and_bad_outputs_never_publish_partial_results() {
+    let calls = Calls::default();
+    let registry = registry(&calls);
+    let mut graph = diamond();
+    let run = graph
+        .compile(Target::Terminal, &registry)
+        .unwrap()
+        .execute(&SCORE, &AtomicBool::new(true));
+    assert_eq!(run.output, Err(Failure::Cancelled));
+    assert!(calls.borrow().is_empty());
+    for kind in ["cancel", "fail", "wrong", "empty"] {
+        graph.stages[2].kind = kind.into();
+        let run = graph
+            .compile(Target::Terminal, &registry)
+            .unwrap()
+            .execute(&SCORE, &AtomicBool::new(false));
+        assert_eq!(run.invoked, ["source", "left"]);
+        assert_eq!(calls.take(), run.invoked);
+        match run.output.unwrap_err() {
+            Failure::Cancelled => assert_eq!(kind, "cancel"),
+            Failure::Invalid(reason) => assert!(kind != "cancel" && reason.contains("left")),
+        }
+    }
+    graph.stages[2].kind = "double".into();
+    graph.stages[3].kind = "cancel".into();
+    let run = graph
+        .compile(Target::Terminal, &registry)
+        .unwrap()
+        .execute(&SCORE, &AtomicBool::new(false));
+    assert_eq!(run.output, Err(Failure::Cancelled));
+    assert_eq!(calls.take().last().unwrap(), "synth");
+}

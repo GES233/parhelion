@@ -440,8 +440,10 @@ mod tests {
             DagSpec {
                 stages: vec![StageNodeSpec {
                     id: "render".into(),
+                    kind: "render".into(),
+                    params: Default::default(),
                     label: "Render".into(),
-                    inputs: vec![PortSpec::required("score", PortType::Score)],
+                    inputs: vec![PortSpec::score_input()],
                     outputs: vec![PortSpec::required("pcm", PortType::Waveform)],
                     supported_pins: vec![],
                 }],
