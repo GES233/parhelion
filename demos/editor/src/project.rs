@@ -122,8 +122,13 @@ pub fn save_project(
     host: &PinHost<'_>,
 ) -> Result<(), String> {
     let text = encode_project(session, voice_body, pitch_engine, host)?;
-    std::fs::write(path, text)
-        .map_err(|error| format!("写入工程文件失败（{}）：{error}", path.display()))
+    std::fs::write(path, text).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            format!("无权写入 {}，请换到可写目录后再保存。", path.display())
+        } else {
+            format!("写入工程文件失败（{}）：{error}", path.display())
+        }
+    })
 }
 
 pub fn encode_project(

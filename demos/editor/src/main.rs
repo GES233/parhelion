@@ -11,6 +11,7 @@ mod hero;
 mod icons;
 mod inspector;
 mod midi;
+mod midi_preview;
 mod phonetics;
 mod pipeline;
 mod project;
@@ -416,7 +417,8 @@ pub type MemberPhonemeLabels = (String, String, String);
 pub struct Editor {
     pub session: SvsSession,
     pub displayed_pin: HistoryPin,
-    pub saved_history_pin: HistoryPin,
+    pub saved_history_pin: Option<HistoryPin>,
+    midi_preview: Option<midi::ImportedMidi>,
     pub track: String,
     pub selected: Vec<String>,
     pub draft: Option<NoteDraft>,
@@ -713,7 +715,8 @@ impl Editor {
         let mut editor = Self {
             session,
             displayed_pin: initial_pin,
-            saved_history_pin: initial_pin,
+            saved_history_pin: Some(initial_pin),
+            midi_preview: None,
             track: "lead".to_owned(),
             selected: Vec::new(),
             draft: None,
@@ -1193,8 +1196,8 @@ impl Editor {
         self.last_degraded_run = None;
         self.explain_anim = None;
         self.receipt_unchecked.clear();
-        self.saved_history_pin = self.session.history_pin();
-        self.displayed_pin = self.saved_history_pin;
+        self.displayed_pin = self.session.history_pin();
+        self.saved_history_pin = Some(self.displayed_pin);
         self.view_start_tick = 0.0;
         self.cursor_tick = 0;
         self.auto_fit_view = true;
@@ -2157,8 +2160,17 @@ impl Editor {
     }
 
     pub fn save_project_now(&mut self, ctx: &egui::Context) {
-        let path = PathBuf::from(self.project_path.trim());
-        if self.project_path.trim().is_empty() {
+        if self.saved_history_pin.is_none() {
+            self.file_path_input = self.project_path.clone();
+            self.file_modal = Some(FileModalMode::SaveAs);
+            return;
+        }
+        self.save_to(ctx, self.project_path.clone());
+    }
+
+    fn save_to(&mut self, ctx: &egui::Context, target: String) {
+        let path = PathBuf::from(target.trim());
+        if target.trim().is_empty() {
             self.flash("请填写工程文件路径", StatusKind::Warn, ctx);
             return;
         }
@@ -2195,7 +2207,8 @@ impl Editor {
             &self.pin_host(),
         ) {
             Ok(()) => {
-                self.saved_history_pin = self.session.history_pin();
+                self.project_path = target.trim().to_owned();
+                self.saved_history_pin = Some(self.session.history_pin());
                 self.saved_flash_at = Some(self.now_seconds(ctx));
                 self.file_modal = None;
                 self.flash(
@@ -2204,7 +2217,11 @@ impl Editor {
                     ctx,
                 );
             }
-            Err(error) => self.flash(error, StatusKind::Error, ctx),
+            Err(error) => {
+                self.file_path_input = target;
+                self.file_modal = Some(FileModalMode::SaveAs);
+                self.flash(error, StatusKind::Error, ctx);
+            }
         }
     }
 
@@ -2217,56 +2234,9 @@ impl Editor {
         if is_midi {
             let result = std::fs::read(&path)
                 .map_err(|e| format!("读取 MIDI 失败：{e}"))
-                .and_then(|bytes| midi::import_midi(&bytes))
-                .and_then(|imported| {
-                    let track_count = imported.tracks.len();
-                    let first_track = imported
-                        .tracks
-                        .first()
-                        .map(|t| t.id.clone())
-                        .unwrap_or_else(|| "lead".to_owned());
-                    let tempo = imported.tempo_milli_bpm;
-                    SvsSession::from_score(
-                        "parhelion-midi",
-                        imported.tracks,
-                        midi::TARGET_TPQN,
-                        Some(u64::from(tempo)),
-                        Vec::new(),
-                        &self.pin_host(),
-                    )
-                    .map(|session| (session, first_track, track_count, tempo))
-                    .map_err(|e| format!("构建会话失败：{e:?}"))
-                });
+                .and_then(|bytes| midi::import_midi(&bytes));
             match result {
-                Ok((session, first_track, track_count, tempo)) => {
-                    self.player.stop();
-                    self.session = session;
-                    self.track = first_track;
-                    self.selected.clear();
-                    self.draft = None;
-                    self.preview_node = None;
-                    self.pending_gesture = None;
-                    self.file_modal = None;
-                    self.project_path = self.file_path_input.trim().to_owned();
-                    self.displayed_pin = self.session.history_pin();
-                    self.saved_history_pin = self.displayed_pin;
-                    self.score_cache_key = None;
-                    self.curve_cache_key = None;
-                    self.receipt_key = None;
-                    self.scene = DemoScene::Studio;
-                    self.select_first_note_or_clear();
-                    self.refresh_caches();
-                    self.flash(
-                        format!(
-                            "已导入 MIDI {} · {} 轨 · {:.1} BPM",
-                            path.display(),
-                            track_count,
-                            tempo as f64 / 1000.0
-                        ),
-                        StatusKind::Good,
-                        ctx,
-                    );
-                }
+                Ok(preview) => self.midi_preview = Some(preview),
                 Err(error) => self.flash(error, StatusKind::Error, ctx),
             }
             return;
@@ -2285,7 +2255,7 @@ impl Editor {
                 self.file_modal = None;
                 self.project_path = self.file_path_input.trim().to_owned();
                 self.displayed_pin = self.session.history_pin();
-                self.saved_history_pin = self.displayed_pin;
+                self.saved_history_pin = Some(self.displayed_pin);
                 self.score_cache_key = None;
                 self.curve_cache_key = None;
                 self.receipt_key = None;
@@ -2356,6 +2326,7 @@ impl Editor {
         if self.file_modal.is_some() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.file_modal = None;
+                self.midi_preview = None;
             }
             return;
         }
@@ -3500,7 +3471,7 @@ impl Editor {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(10.0);
-                let dirty = if snapshot.history_pin == self.saved_history_pin {
+                let dirty = if Some(snapshot.history_pin) == self.saved_history_pin {
                     "已保存到本次打开状态"
                 } else {
                     "有未存盘改动"
@@ -3544,6 +3515,10 @@ impl Editor {
     }
 
     fn draw_modals(&mut self, ctx: &egui::Context) {
+        if self.midi_preview.is_some() {
+            self.draw_midi_preview(ctx);
+            return;
+        }
         if let Some(mode) = self.file_modal {
             let mut open = true;
             egui::Window::new(match mode {
@@ -3589,13 +3564,24 @@ impl Editor {
                             match mode {
                                 FileModalMode::Open => self.load_project_now(ctx),
                                 FileModalMode::SaveAs => {
-                                    self.project_path = self.file_path_input.clone();
-                                    self.save_project_now(ctx);
+                                    self.save_to(ctx, self.file_path_input.clone());
                                 }
                             }
                         }
                         if small_button(ui, "取消", true).clicked() {
                             self.file_modal = None;
+                        }
+                        if mode == FileModalMode::SaveAs
+                            && let Ok(dir) = std::env::current_dir()
+                            && let Some(name) = std::path::Path::new(self.file_path_input.trim()).file_name()
+                        {
+                            let destination = dir.join(name);
+                            if small_button(ui, "改存到工作目录", true)
+                                .on_hover_text(destination.display().to_string())
+                                .clicked()
+                            {
+                                self.file_path_input = destination.display().to_string();
+                            }
                         }
                     });
                 });

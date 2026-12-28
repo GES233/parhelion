@@ -17,7 +17,39 @@ pub const TARGET_TPQN: u64 = 480;
 #[derive(Clone, Debug)]
 pub struct ImportedMidi {
     pub tempo_milli_bpm: u32,
-    pub tracks: Vec<InitialTrack>,
+    pub tempo_events: usize,
+    pub tracks: Vec<PreviewTrack>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PreviewTrack {
+    pub number: usize,
+    pub name: String,
+    pub selected: bool,
+    pub shortened: usize,
+    pub skipped: usize,
+    pub notes: Vec<NewNote>,
+}
+
+impl ImportedMidi {
+    pub fn selected_tracks(&self) -> Result<Vec<InitialTrack>, String> {
+        let mut tracks = Vec::new();
+        for track in self.tracks.iter().filter(|track| track.selected) {
+            let id = match tracks.len() {
+                0 => "lead".to_owned(),
+                1 => "harmony".to_owned(),
+                _ => format!("vocal_{}", track.number),
+            };
+            tracks.push(InitialTrack {
+                id,
+                notes: track.notes.clone(),
+            });
+        }
+        if tracks.is_empty() {
+            return Err("请至少选择一条音轨".into());
+        }
+        Ok(tracks)
+    }
 }
 
 fn scale_tick(raw_tick: u64, src_tpqn: u64) -> u64 {
@@ -37,7 +69,8 @@ pub fn import_midi(bytes: &[u8]) -> Result<ImportedMidi, String> {
     };
 
     let mut tempo_milli_bpm: u32 = 120_000;
-    let mut tracks_out: Vec<InitialTrack> = Vec::new();
+    let mut tempo_events = 0;
+    let mut tracks_out = Vec::new();
 
     for (track_idx, track) in smf.tracks.iter().enumerate() {
         let mut abs_tick: u64 = 0;
@@ -50,6 +83,7 @@ pub fn import_midi(bytes: &[u8]) -> Result<ImportedMidi, String> {
             abs_tick = abs_tick.saturating_add(u64::from(ev.delta.as_int()));
             match ev.kind {
                 TrackEventKind::Meta(MetaMessage::Tempo(us_per_beat)) => {
+                    tempo_events += 1;
                     let us = u64::from(us_per_beat.as_int()).max(1);
                     let mbpm = (60_000_000_000u64 / us).clamp(20_000, 400_000) as u32;
                     tempo_milli_bpm = mbpm;
@@ -96,26 +130,8 @@ pub fn import_midi(bytes: &[u8]) -> Result<ImportedMidi, String> {
 
         // 声乐轨要求单音不重叠：按起始 tick 排序后将重叠前音截断到后音起点。
         let mut mono_notes: Vec<NewNote> = Vec::new();
-        let tid = if tracks_out.is_empty() {
-            "lead".to_owned()
-        } else if tracks_out.len() == 1 {
-            "harmony".to_owned()
-        } else {
-            let base = track_name
-                .as_deref()
-                .map(|s| {
-                    s.chars()
-                        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-                        .collect::<String>()
-                })
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| format!("vocal_{}", track_idx + 1));
-            if tracks_out.iter().any(|t| t.id == base) {
-                format!("{base}_{}", track_idx + 1)
-            } else {
-                base
-            }
-        };
+        let mut shortened = 0;
+        let mut skipped = 0;
 
         for (i, (raw_s, raw_e, pitch)) in raw_notes.iter().enumerate() {
             let s = scale_tick(*raw_s, src_tpqn);
@@ -125,7 +141,9 @@ pub fn import_midi(bytes: &[u8]) -> Result<ImportedMidi, String> {
             {
                 if s > prev.start_tick {
                     prev.end_tick = s;
+                    shortened += 1;
                 } else {
+                    skipped += 1;
                     continue;
                 }
             }
@@ -135,14 +153,18 @@ pub fn import_midi(bytes: &[u8]) -> Result<ImportedMidi, String> {
             let lyric = pending_lyrics
                 .remove(raw_s)
                 .unwrap_or_else(|| "a".to_owned());
-            let mut note = NewNote::new(format!("{tid}_m{i}"), s, e, *pitch);
+            let mut note = NewNote::new(format!("track{track_idx}_m{i}"), s, e, *pitch);
             note.content.lyric = Some(lyric);
             mono_notes.push(note);
         }
 
         if !mono_notes.is_empty() {
-            tracks_out.push(InitialTrack {
-                id: tid,
+            tracks_out.push(PreviewTrack {
+                number: track_idx + 1,
+                name: track_name.unwrap_or_else(|| "未命名".into()),
+                selected: true,
+                shortened,
+                skipped,
                 notes: mono_notes,
             });
         }
@@ -152,6 +174,7 @@ pub fn import_midi(bytes: &[u8]) -> Result<ImportedMidi, String> {
         return Err("MIDI 文件中未找到有效音符轨道。".to_owned());
     }
     Ok(ImportedMidi {
+        tempo_events,
         tempo_milli_bpm,
         tracks: tracks_out,
     })
@@ -271,6 +294,60 @@ mod tests {
     use super::*;
     use parhelion_app::{PinHost, SvsSession};
     use parhelion_host::WorkspaceScopedMinter;
+
+    #[test]
+    fn preview_filters_tracks_before_assigning_roles() {
+        let mut smf = Smf::new(Header::new(
+            Format::Parallel,
+            Timing::Metrical(u15::new(480)),
+        ));
+        smf.tracks.push(vec![TrackEvent {
+            delta: 0.into(),
+            kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+        }]);
+        for pitch in [48, 60, 72] {
+            let event = |delta, velocity| TrackEvent {
+                delta: u28::new(delta),
+                kind: TrackEventKind::Midi {
+                    channel: 0.into(),
+                    message: MidiMessage::NoteOn {
+                        key: u7::new(pitch),
+                        vel: u7::new(velocity),
+                    },
+                },
+            };
+            smf.tracks.push(vec![
+                TrackEvent {
+                    delta: 0.into(),
+                    kind: TrackEventKind::Meta(MetaMessage::TrackName(b"Vocal")),
+                },
+                event(240, 90),
+                event(480, 0),
+                TrackEvent {
+                    delta: 0.into(),
+                    kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+                },
+            ]);
+        }
+        let mut bytes = Vec::new();
+        smf.write_std(&mut bytes).unwrap();
+        let mut preview = import_midi(&bytes).unwrap();
+        assert_eq!(preview.tracks.len(), 3);
+        assert_eq!(preview.tracks[0].number, 2);
+        assert_eq!(preview.tracks[0].name, "Vocal");
+        preview.tracks[0].selected = false;
+        let tracks = preview.selected_tracks().unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].id, "lead");
+        assert_eq!(tracks[0].notes[0].content.pitch, 60);
+        assert_eq!(tracks[0].notes[0].start_tick, 240);
+        assert_eq!(tracks[1].id, "harmony");
+        assert_eq!(tracks[1].notes[0].content.pitch, 72);
+        for track in &mut preview.tracks {
+            track.selected = false;
+        }
+        assert!(preview.selected_tracks().is_err());
+    }
 
     #[test]
     fn midi_export_and_import_roundtrip_preserves_tempo_tracks_lyrics_and_pitches() {

@@ -1,5 +1,11 @@
 # Parhelion Studio · 幻日调声台（独立 UI / 宿主原型）
 
+打开 `.mid` / `.midi` 会先显示可选音轨。各轨共用时间轴，音符块宽度表示时长，
+高度位置表示轨内相对音高。点击复选框或预览图选轨；首条选中轨作为主旋律。
+预览显示单音化后的结果及截短、跳过数量；多个速度事件仍只采用最后读取的速度。
+确认导入会替换当前工程，取消或 Esc 不会。首次保存默认另存为同名 JSON；
+另存为 MIDI 只导出音符等信息，不会更改工程保存路径。
+
 独立的 egui 桌面程序，直接调用 `parhelion-app` 的窄用例 API，并显式传入 `PinHost`
 宿主端口（稳定 digest 来自 `parhelion-host`，mint ID 使用 workspace 作用域铸造器）。
 GUI、音频、TTS 与工程文件依赖都在独立 workspace / 工具脚本中，不进入内核 workspace，
