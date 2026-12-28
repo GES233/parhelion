@@ -23,7 +23,7 @@ rustup run 1.91.0 cargo clippy --workspace --all-targets --all-features --offlin
 rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取后的常规验证；首次
 构建仍需要可用的 crates.io registry。
 
-当前基线：**675/675**，即 `CoordWarp` **46/46**（43 op + 3 trace）、`Temporal`
+当前基线：**681/681**，即 `CoordWarp` **46/46**（43 op + 3 trace）、`Temporal`
 **95/95**（83 op + 12 trace）、`WarpProvider` **48/48**（14 op + 34 trace）、
 `History` **47/47**（14 op + 33 trace）、`Workspace` **52/52**（18 op + 34 trace）、
 `Resolve` **22/22**（6 op + 16 trace）、`Syllable` **10/10**（10 op）、
@@ -33,7 +33,7 @@ rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取�
 （71 trace）、`Output` **36/36**（36 trace）、`RuntimeSpec` **22/22**
 （15 op + 7 trace）、`Gestures` **15/15**（15 trace）、`Generic` **61/61**
 （61 trace）、`Anchor` **25/25**（25 trace）与 `GridAnchor` **24/24**
-（24 trace），另有 137 项 Rust 单元测试（内核 122、宿主 8、应用 7）与 13 项应用层集成测试。NeumeCore 675 条向量已全部通过；
+（24 trace）、`GenerationGraph` **6/6**（6 trace），另有 138 项 Rust 单元测试（内核 122、宿主 8、应用 8）与 13 项应用层集成测试。NeumeCore 681 条向量已全部通过；
 `tests/vertical_slice.rs` 的 2 条跨层产品场景也已通过（保留重签、机械重定向、
 全降级零边、checkpoint 重放与失败隔离）。这些场景不能替代逐层向量。
 
@@ -73,9 +73,10 @@ tests/gestures.rs     Gestures dispatcher 与套件验收
 tests/generic.rs      Generic dispatcher、fixture 与套件验收
 tests/anchor.rs       Anchor dispatcher 与套件验收
 tests/grid_anchor.rs  GridAnchor dispatcher、fixture 历史与套件验收
+tests/generation_graph.rs  GenerationGraph 历史引用与分支恢复验收
 tests/vertical_slice.rs 跨层产品场景：编辑、手势、undo/redo、pin 冲突与 repatch
 
-conformance/vectors/neumecore.json  签入的完整 675 条参考向量
+conformance/vectors/neumecore.json  签入的完整 681 条参考向量
 ```
 
 依赖方向由 workspace 强制：temporal、history、generic 无内核依赖；editing 依赖
@@ -115,7 +116,7 @@ temporal + history；svs 依赖前四者；根 parhelion 只做门面重导出�
 - 返回录制的 `expect` / `result` 代替真实内核调用；
 - 让常规测试读取相邻 checkout、调用 Lean/Python/Elixir 或访问网络。
 
-向量快照来自 NeumeCore 提交 `161e3ba`（Lean 4.36.0）。只有有意升级语义基线时，
+向量快照来自 NeumeCore 提交 `0ee9542`（Lean 4.36.0）。只有有意升级语义基线时，
 才在 NeumeCore checkout 重新生成，并同步更新来源提交与全部受影响实现：
 
 ```powershell
@@ -123,12 +124,12 @@ lake build
 lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/neumecore.json
 ```
 
-导出前参考侧必须 675/675 通过。不要为了让当前套件变绿而局部重导或裁剪文件。
+导出前参考侧必须 681/681 通过。不要为了让当前套件变绿而局部重导或裁剪文件。
 
 ## 5. 当前下一步
 
 M7 已完整通过：`Generic` 61 条、`Anchor` 25 条与 `GridAnchor` 24 条，当前为
-675/675；首个跨层纵向验收也已由 `tests/vertical_slice.rs` 2/2 通过。宿主 crate
+681/681；首个跨层纵向验收也已由 `tests/vertical_slice.rs` 2/2 通过。宿主 crate
 已落地 HC-02（workspace scoped patch ID minter）与 HC-03（稳定 digest）。
 
 当前产品应用层 crate `parhelion-app` 已暴露工程级 `SvsSession`：多轨与显式轨道地址

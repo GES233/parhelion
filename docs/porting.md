@@ -8,7 +8,7 @@ NeumeCore；Equinox 不参与行为裁决。移植定义，不翻译 `*Laws.lean
 - 完整向量快照签入 `conformance/vectors/neumecore.json`，常规测试不访问相邻仓库。
 - 每个 suite 由 Rust integration test 实际调用对应实现，并逐条比较 `op` 结果或
   `trace` 每一步结果；未知操作、未知 fixture 和参数形状错误必须失败，不能跳过。
-- 通过数只计算实际消费的向量。未完整达到 675/675 前，不宣称完整 NeumeCore 等价。
+- 通过数只计算实际消费的向量。未完整达到 681/681 前，不宣称完整 NeumeCore 等价。
 - 向量覆盖采样场景，目标语言仍需为定理表达的一般性质补充自己的测试。
 
 ## Crate 布局
@@ -41,6 +41,7 @@ workspace 含五个纯内核 crate、独立的宿主 crate 与产品应用层 cr
 | M5 | Pin、PinBinding、PinLifecycle、PinTransfer、Output | 528 | **528/528 通过**（Pin 18/18、PinBinding 17/17、PinLifecycle 33/33、PinTransfer 71/71、Output 36/36） |
 | M6 | RuntimeSpec、Gestures | 565 | **565/565 通过**（RuntimeSpec 22/22、Gestures 15/15） |
 | M7 | Generic、Anchor、GridAnchor | 675 | **675/675 通过**（Generic 61/61、Anchor 25/25、GridAnchor 24/24） |
+| G5.1 | GenerationGraph | 681 | **681/681 通过**（新增 6 条 trace） |
 
 每层先扩展 conformance dispatcher 和 JSON 形状支持，再实现定义文件要求的纯数据
 与纯函数。依赖方向由 workspace 的 crate 依赖固定为 Temporal → Editing → SVS；
@@ -80,7 +81,7 @@ workspace 含五个纯内核 crate、独立的宿主 crate 与产品应用层 cr
 - `undo`/`redo` 复用内核 `History` 的数值游标扫掠规则；历史视图提供 `history_nodes`、
   `snapshot_at` 只读物化与 `jump_to` 游标移动，不把 History 重放暴露给 UI；
 - 每次写入检查 `HistoryPin`；失败不改状态，无变化不新增历史边；
-- 7 项应用单元测试和 13 项公开 API 集成测试覆盖上述用例、原子性、pin 冲突/降级/恢复、
+- 8 项应用单元测试和 13 项公开 API 集成测试覆盖上述用例、原子性、pin 冲突/降级/恢复、
   批量重排、速度投影与历史纪律。工程 JSON 读写、音频合成与 UI 属于 `demos/editor`
   宿主侧实验，不进入纯应用层。
 

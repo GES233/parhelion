@@ -1,3 +1,5 @@
+pub mod archive;
+
 use std::sync::Arc;
 
 use super::{DagEdge, DagSpec, ExtraValue, StageNodeSpec};
@@ -7,7 +9,8 @@ pub struct GraphInstance {
     current: Arc<DagSpec>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Edit {
     Add(StageNodeSpec),
     Remove(String),

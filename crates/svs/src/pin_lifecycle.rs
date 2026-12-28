@@ -166,9 +166,16 @@ impl PinBase {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct GenerationGraphRef {
+    pub graph_id: u64,
+    pub revision: u64,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SvsExtras {
     pub unimplemented: Vec<String>,
+    pub generation_graph: Option<GenerationGraphRef>,
 }
 
 pub type SvsWorkspace = Workspace<PinNote, (), SvsExtras, PinPayload>;
@@ -1690,6 +1697,7 @@ mod tests {
         };
         let extras = SvsExtras {
             unimplemented: vec!["p".to_owned()],
+            ..Default::default()
         };
         assert_eq!(
             plan_repatch_one(

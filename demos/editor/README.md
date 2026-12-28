@@ -18,7 +18,7 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 
 ## 编辑器代码导航
 
-生成图已支持无界面编辑、变更重放、按目标执行、端口覆盖、缓存与两阶段检查。Chimera 试听、导出与录制共用八节点图；轨道图尚未写入工程文件。后续验收见[双 DAG 施工计划](graph-plan.md)。
+生成图已支持无界面编辑、变更重放、按目标执行、端口覆盖、缓存与两阶段检查。Chimera 试听、导出与录制共用八节点图。工程可保存各轨的模板、资源身份和图版本分支；重开时恢复当前绑定，不恢复工程撤销历史。后续验收见[双 DAG 施工计划](graph-plan.md)。
 
 - `src/media/` 包含试听与导出共享的 `pipeline`，以及仅随 `demo-harness` 编译的 `Recorder`。录制器内部的 `automation` 管理截图和事件回放，`hero` 编排导览分镜。
 
@@ -52,7 +52,7 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 - 历史时光机：顶栏「历史」打开抽屉胶片卡，点击卡片只读预览快照（左栏同步快照音符数与手调
   统计、右栏显示版本差异与 A/B 试听），`Esc` 或顶部主按钮优先退出预览；`Ctrl+Z` /
   `Ctrl+Shift+Z` 遵循 NeumeCore `History` 数值游标扫掠定律，应用层不另造历史语义；
-- 工程存取与速度：读写 demo 私有 JSON v2（含手调底料摘要与未解决冲突状态；打开后从干净根
+- 工程存取与速度：写入 demo 私有 JSON v3，兼读 v1/v2（含手调底料摘要与未解决冲突状态；打开后从干净根
   恢复，不静默重签旧冲突）；顶栏 `BPM` 写入内核全局速度轨（同一 History 可撤销）；
 - 歌声试听与混音：点击「试听」或 `Space` 用 Chimera 物理建模声道在后台分轨合成所有声乐轨
   并做立体声混音（主唱居中，和声偏左 + Haas 拉宽与房间混响），支持女声/男声/童声、基底

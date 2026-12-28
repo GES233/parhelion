@@ -19,7 +19,8 @@ use std::sync::atomic::AtomicBool;
 use parhelion_app::{CurvePoint, NoteView, PinKind};
 
 /// DAG 节点之间传递的端口数据类型。
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum PortType {
     /// 乐谱音符序列与时间轴（tick / BPM / TPQN）。
     Score,
@@ -39,7 +40,8 @@ pub enum PortType {
 }
 
 /// 单个 Stage 的输入或输出端口声明。
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PortSpec {
     pub name: String,
     pub port_type: PortType,
@@ -75,7 +77,8 @@ impl PortSpec {
 }
 
 /// 额外输入/旋钮的值类型。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum ExtraValue {
     Enum(String),
     Float(f64),
@@ -113,7 +116,8 @@ pub struct ExtraInputSpec {
 }
 
 /// DAG 中的单个处理 Stage 节点声明。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StageNodeSpec {
     pub id: String,
     pub kind: String,
@@ -121,11 +125,13 @@ pub struct StageNodeSpec {
     pub label: String,
     pub inputs: Vec<PortSpec>,
     pub outputs: Vec<PortSpec>,
+    #[serde(with = "graph::archive::pin_kinds")]
     pub supported_pins: Vec<PinKind>,
 }
 
 /// DAG 中连接上游输出端口到下游输入端口的有向边。
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DagEdge {
     pub from_stage: String,
     pub from_port: String,
@@ -134,7 +140,8 @@ pub struct DagEdge {
 }
 
 /// 完整的声学处理 DAG 拓扑声明。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DagSpec {
     pub stages: Vec<StageNodeSpec>,
     pub edges: Vec<DagEdge>,

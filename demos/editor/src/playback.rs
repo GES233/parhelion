@@ -63,7 +63,11 @@ impl Editor {
             }
         }
         for (track, job) in &mut jobs {
-            job.graph = self.controller.track_graphs.get(track).cloned();
+            job.graph = self
+                .controller
+                .track_graphs
+                .get(track)
+                .map(|archive| archive.current().clone());
         }
         jobs
     }

@@ -314,6 +314,26 @@ impl SvsSession {
         initial_pins: Vec<PinUpsert>,
         host: &PinHost<'_>,
     ) -> Result<Self, AppError> {
+        Self::from_score_with_graphs(
+            workspace_id,
+            tracks,
+            tpqn,
+            tempo_milli_bpm,
+            initial_pins,
+            host,
+            &Default::default(),
+        )
+    }
+
+    pub fn from_score_with_graphs(
+        workspace_id: impl Into<String>,
+        tracks: Vec<InitialTrack>,
+        tpqn: u64,
+        tempo_milli_bpm: Option<u64>,
+        initial_pins: Vec<PinUpsert>,
+        host: &PinHost<'_>,
+        graphs: &std::collections::BTreeMap<String, crate::GenerationGraphRef>,
+    ) -> Result<Self, AppError> {
         if tpqn == 0 {
             return Err(AppError::Rejected("tpqn must be positive".to_owned()));
         }
@@ -332,6 +352,11 @@ impl SvsSession {
             }
         }
 
+        if let Some(id) = graphs.keys().find(|id| !track_ids.contains(*id)) {
+            return Err(AppError::TrackNotFound {
+                track_id: id.clone(),
+            });
+        }
         let mut workspace =
             SvsWorkspace::empty(workspace_id.into(), (), SvsExtras::default(), tpqn, None);
         for track in &tracks {
@@ -340,7 +365,10 @@ impl SvsSession {
                     track.id.clone(),
                     TrackKind::Vocal,
                     (),
-                    SvsExtras::default(),
+                    SvsExtras {
+                        generation_graph: graphs.get(&track.id).copied(),
+                        ..Default::default()
+                    },
                 ))
                 .map_err(map_workspace_error)?;
         }

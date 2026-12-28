@@ -29,7 +29,7 @@ DependencyGraph、Syllable、PhonologyRef、Windowing、Pin、PinBinding、PinLi
 PinTransfer、Output、RuntimeSpec、Gestures、Generic（Anchor、Artifact、Cascade、
 CheckPipeline、ComputationView、ContentCache、DependencyGraph、Intervention、
 Protocol、Repatch、StageGraph）、BodyModel、ScoreAdapter、GridAnchor 和 JSON
-回放器，当前通过 **675/675**：
+回放器，当前通过 **681/681**：
 `CoordWarp` **46/46**
 （43 条 op、3 条 trace）、`Temporal` **95/95**（83 条 op、12 条 trace）、
 `WarpProvider` **48/48**（14 条 op、34 条 trace）、`History` **47/47**
@@ -41,8 +41,8 @@ Protocol、Repatch、StageGraph）、BodyModel、ScoreAdapter、GridAnchor 和 J
 `PinTransfer` **71/71**（71 条 trace）、`Output` **36/36**（36 条 trace）、
 `RuntimeSpec` **22/22**（15 条 op、7 条 trace）、`Gestures` **15/15**
 （15 条 trace）、`Generic` **61/61**（61 条 trace）、`Anchor` **25/25**
-（25 条 trace）、`GridAnchor` **24/24**（24 条 trace），另有 137 项 Rust
-单元测试（内核 122、宿主 8、应用 7）。NeumeCore 675 条向量已全部通过；首个跨层产品
+（25 条 trace）、`GridAnchor` **24/24**（24 条 trace）、`GenerationGraph` **6/6**（6 条 trace），另有 138 项 Rust
+单元测试（内核 122、宿主 8、应用 8）。NeumeCore 681 条向量已全部通过；首个跨层产品
 验收场景也已通过：
 
 ```text
@@ -60,6 +60,7 @@ ID 冲突均不改状态。该场景不替代逐层 conformance 验收。
 （`PinHost` 显式端口）、重适配预演与提交、越界手调显式比例重排（含多笔单条历史边批次）
 和历史时光机只读投影；UI 不接触底层命令、版本旁表或 History 重放入口。应用层另有
 13 项公开 API 集成验收，覆盖上述用例、轨道隔离、跨轨整体撤销、pin 冲突/降级/恢复与失败原子性。
+`SvsSession::set_generation_graph` 按当前游标更新单条人声轨的版本引用；`TrackView::generation_graph` 随历史快照重访。图内容和资源由宿主管理。
 
 时间轴快照投影内核的全局速度事件（整数 milli-BPM）和 TPQN，音符保留乐谱 tick。
 初始速度事件为空表示未设置速度，不隐式补默认 BPM；`set_tempo_milli_bpm` 可经同一
@@ -108,5 +109,5 @@ rustup run 1.91.0 cargo clippy --workspace --all-targets --all-features --offlin
 本机不使用 rustup proxy 的 Scoop cargo shim。`--offline` 只要求依赖已获取，
 首次构建仍需正常访问所选 crates.io registry。
 
-完整 675 条向量已签入 `conformance/vectors/`。常规测试只读取本仓库快照，
+完整 681 条向量已签入 `conformance/vectors/`。常规测试只读取本仓库快照，
 不依赖相邻的 NeumeCore、Equinox checkout，也不要求 Lean、Python 或 Elixir。

@@ -1237,7 +1237,7 @@ impl CaptureRunner {
                 .controller
                 .track_graphs
                 .get(&editor.editing.track)
-                .cloned(),
+                .map(|archive| archive.current().clone()),
             notes: notes.clone(),
             tpqn: snap.timeline.tpqn,
             bpm,

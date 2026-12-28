@@ -14,6 +14,7 @@ use std::fmt;
 
 mod pins;
 mod score_edit;
+pub use parhelion::pin_lifecycle::GenerationGraphRef;
 
 pub use pins::{
     CurvePoint, DurationSegmentView, LocalPoint, PinCheckReport, PinDraft, PinHost, PinIssueReason,
@@ -123,6 +124,7 @@ impl NoteView {
 /// 声乐轨投影；音符 ID 只在所属轨道内定位。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TrackView {
+    pub generation_graph: Option<GenerationGraphRef>,
     pub id: String,
     pub notes: Vec<NoteView>,
 }
@@ -485,6 +487,26 @@ impl SvsSession {
         })
     }
 
+    pub fn set_generation_graph(
+        &mut self,
+        expected: HistoryPin,
+        track_id: &str,
+        target: Option<GenerationGraphRef>,
+    ) -> Result<EditOutcome, AppError> {
+        use parhelion::generation_graph::{self, Error};
+        let next = generation_graph::set(&self.history, expected.value(), track_id, target)
+            .map_err(|reason| match reason {
+                Error::History(error) => map_history_error(error),
+                Error::NotVocal(id) => AppError::Rejected(format!("非人声轨道: {id}")),
+            })?;
+        let changed = next.cursor != self.history.cursor;
+        self.history = next;
+        Ok(EditOutcome {
+            history_pin: self.history_pin(),
+            changed,
+        })
+    }
+
     fn ensure_current(&self, expected: HistoryPin) -> Result<(), AppError> {
         let current = self.history_pin();
         if expected == current {
@@ -532,6 +554,7 @@ fn project_snapshot(
         .tracks
         .iter()
         .map(|(id, track)| TrackView {
+            generation_graph: track.extras.generation_graph,
             id: id.clone(),
             notes: track
                 .space
@@ -622,6 +645,68 @@ mod tests {
 
     fn session() -> SvsSession {
         SvsSession::new("ui-session", "lead", 480).unwrap()
+    }
+
+    #[test]
+    fn graph_binding_follows_history_and_rejects_stale_writes() {
+        let mut session = SvsSession::new("project", "lead", 480).unwrap();
+        let root = session.history_pin();
+        let first = GenerationGraphRef {
+            graph_id: 7,
+            revision: 1,
+        };
+        let second = GenerationGraphRef {
+            revision: 2,
+            ..first
+        };
+        let left = session
+            .set_generation_graph(root, "lead", Some(first))
+            .unwrap()
+            .history_pin;
+        assert!(
+            !session
+                .set_generation_graph(left, "lead", Some(first))
+                .unwrap()
+                .changed
+        );
+        assert!(matches!(
+            session.set_generation_graph(root, "lead", Some(first)),
+            Err(AppError::StaleHistory { .. })
+        ));
+        assert!(
+            session
+                .set_generation_graph(left, "global:tempo", Some(first))
+                .is_err()
+        );
+        assert_eq!(session.history_pin(), left);
+        session.undo(left).unwrap();
+        assert_eq!(
+            session.snapshot().track("lead").unwrap().generation_graph,
+            None
+        );
+        let right = session
+            .set_generation_graph(root, "lead", Some(second))
+            .unwrap()
+            .history_pin;
+        assert_eq!(
+            session
+                .snapshot_at(left)
+                .unwrap()
+                .track("lead")
+                .unwrap()
+                .generation_graph,
+            Some(first)
+        );
+        assert_eq!(
+            session.snapshot().track("lead").unwrap().generation_graph,
+            Some(second)
+        );
+        session.jump_to(right, left).unwrap();
+        assert_eq!(
+            session.snapshot().track("lead").unwrap().generation_graph,
+            Some(first)
+        );
+        assert_eq!(session.history_nodes().len(), 3);
     }
 
     #[test]

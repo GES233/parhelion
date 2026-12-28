@@ -77,6 +77,7 @@ impl Editor {
         match project::save_project(
             &path,
             &self.controller.session,
+            &self.controller.track_graphs,
             self.playback.voice_body,
             self.playback.pitch_engine,
             &self.pin_host(),
@@ -126,6 +127,7 @@ impl Editor {
                     self.files.file_path_input.trim().to_owned(),
                     true,
                 );
+                self.controller.track_graphs = loaded.graphs;
                 let extra = if loaded.non_effective_pins > 0 {
                     format!(
                         " · {} 处手调保持原冲突状态待处理",

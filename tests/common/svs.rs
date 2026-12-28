@@ -1164,15 +1164,27 @@ fn dead_patch_json((patch, reason): &(SvsPatch, DeadReason)) -> Value {
     json!([patch_json(patch), dead_reason_json(reason)])
 }
 
+pub fn graph_ref(value: &Value) -> Result<Option<GenerationGraphRef>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let fields = object(value)?;
+    Ok(Some(GenerationGraphRef {
+        graph_id: version(required(fields, "graphId")?)?,
+        revision: version(required(fields, "revision")?)?,
+    }))
+}
+
 pub fn extras(value: &Value) -> Result<SvsExtras, String> {
     let fields = object(value)?;
     Ok(SvsExtras {
         unimplemented: id_list(required(fields, "unimplemented")?)?,
+        generation_graph: graph_ref(required(fields, "generationGraph")?)?,
     })
 }
 
 pub fn extras_json(extras: &SvsExtras) -> Value {
-    json!({"unimplemented": extras.unimplemented})
+    json!({"unimplemented": extras.unimplemented, "generationGraph": extras.generation_graph.map(|graph| json!({"graphId":graph.graph_id,"revision":graph.revision}))})
 }
 
 fn track_kind(value: &Value) -> Result<TrackKind, String> {

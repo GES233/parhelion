@@ -3,6 +3,7 @@
 //! Parhelion 的 SVS 领域层：Pin、Output、Gestures、Windowing 与 Instances。
 
 pub mod edit;
+pub mod generation_graph;
 pub mod gestures;
 pub mod instances;
 pub mod intervention;

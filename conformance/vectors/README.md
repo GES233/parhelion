@@ -6,10 +6,10 @@ NeumeCore 是唯一语义真值源；Equinox 不参与向量生成或行为裁�
 
 当前基线：
 
-- NeumeCore 源提交：`161e3ba`；工具链：Lean 4.36.0；
+- NeumeCore 源提交：`0ee9542`；工具链：Lean 4.36.0；
 - 格式：`neumecore-conformance/1`；
-- 总计 675 条：`op` 236、`trace` 439、`assert` 0；
-- Parhelion 当前通过：`CoordWarp` **46/46**，其余 suite 随后续移植阶段接入。
+- 总计 681 条：`op` 236、`trace` 445、`assert` 0；
+- Parhelion 当前通过：**681/681**，含 `GenerationGraph` 6 条 trace。
 
 在 NeumeCore checkout 中重新生成（输出路径按本机调整）：
 

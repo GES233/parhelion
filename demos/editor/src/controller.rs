@@ -58,8 +58,7 @@ impl ControllerState {
 }
 
 pub(super) struct SessionController {
-    pub(super) track_graphs:
-        std::collections::BTreeMap<String, crate::adapter::graph::GraphInstance>,
+    pub(super) track_graphs: crate::project::TrackGraphs,
     pub(super) session: SvsSession,
     pub(super) registry: AdapterRegistry,
     default_adapter_id: &'static str,
