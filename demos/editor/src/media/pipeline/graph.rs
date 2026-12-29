@@ -8,6 +8,83 @@ use std::collections::BTreeMap;
 #[derive(Clone, Default)]
 pub struct PipelineCache {
     entries: Cache<Value>,
+    /// Only addresses visited by the last successful execution may be archived.
+    completed: Vec<String>,
+    completed_source: Option<crate::project::generated::Source>,
+}
+
+impl PipelineCache {
+    pub fn generated(
+        &self,
+        source: &crate::project::generated::Source,
+    ) -> Result<Vec<crate::project::generated::Candidate>, String> {
+        use crate::project::generated::{Candidate, Fact};
+        if !self
+            .completed_source
+            .as_ref()
+            .is_some_and(|actual| actual.graph == source.graph && actual.input == source.input)
+        {
+            return Err("缓存产物与归档来源输入不一致".into());
+        }
+        let mut facts = Vec::new();
+        for stage in &self.completed {
+            let entry = self
+                .entries
+                .get(stage)
+                .ok_or_else(|| format!("已执行阶段 {stage} 缺少归档结果"))?;
+            for (port, output) in &entry.outputs {
+                let fact = match &*output.0 {
+                    Data::Phones(phrases) => {
+                        let Some(Data::Score(score)) = entry.inputs.get("score").map(|v| &*v.0)
+                        else {
+                            return Err("音素归档缺少乐谱来源".into());
+                        };
+                        Fact::Phones {
+                            note_ids: score.clipped.iter().map(|n| n.id.clone()).collect(),
+                            phrases: phrases
+                                .iter()
+                                .map(|phrase| {
+                                    phrase
+                                        .iter()
+                                        .map(|syllable| {
+                                            tokens_for_syllable(
+                                                syllable,
+                                                syllable.melisma == Some(true),
+                                            )
+                                            .into_iter()
+                                            .map(|t| t.code)
+                                            .collect()
+                                        })
+                                        .collect()
+                                })
+                                .collect(),
+                        }
+                    }
+                    Data::Base(curve, _) => Fact::BasePitch {
+                        segments: curve.segments.clone(),
+                        hop: curve.hop,
+                    },
+                    Data::Artic(artic) => Fact::Timing {
+                        notes: artic.note_token_timings.clone(),
+                    },
+                    Data::Pcm(samples) => Fact::Audio {
+                        sample_rate: SAMPLE_RATE,
+                        samples: samples.iter().map(|s| s.to_bits()).collect(),
+                    },
+                    _ => continue,
+                };
+                facts.push(Candidate {
+                    source: source.clone(),
+                    stage: stage.clone(),
+                    port: port.clone(),
+                    implementation_version: entry.identity.version.clone(),
+                    resources: entry.identity.resources.clone(),
+                    fact,
+                });
+            }
+        }
+        Ok(facts)
+    }
 }
 
 #[derive(PartialEq, Eq, Clone)]
@@ -83,6 +160,7 @@ pub fn run_pipeline(
     let registry = operators(job, &template);
     let score = Value(Arc::new(Data::Score(Arc::new(prepare_score(job)?))));
     let plan = graph.compile(Target::Terminal, &registry)?;
+    let completed = plan.stages().map(str::to_owned).collect();
     let execution = plan.cached(&score, cancel, &mut cache.entries);
     let output = execution.output.map_err(|error| match error {
         Failure::Cancelled => "渲染已取消".to_owned(),
@@ -91,6 +169,8 @@ pub fn run_pipeline(
     let Data::Pcm(samples) = &*output.0 else {
         return Err("终端未返回音频".into());
     };
+    cache.completed = completed;
+    cache.completed_source = Some(crate::project::generated::Source::capture("", job));
     let duration_sec = samples.len() as f64 / FS;
     let artic_status =
         if graph.stages.iter().any(|stage| {
@@ -154,6 +234,7 @@ fn operators(job: &RenderJob, template: &DagSpec) -> Registry<Value> {
         if schema.kind == "chimera.pitch_stage" {
             for (kind, engine) in [
                 ("chimera.stepped", PitchEngineKind::SteppedAutoTune),
+                ("chimera.default", PitchEngineKind::ChimeraDefault),
                 ("chimera.portamento", PitchEngineKind::Portamento),
             ] {
                 registry.insert(

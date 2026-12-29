@@ -1,0 +1,289 @@
+//! Editor-owned v4 codec for resolved history facts. No provider is consulted.
+use num_bigint::BigInt;
+use parhelion::{
+    editing::{command::Command, track::*, warp_provider::*, workspace::Workspace},
+    history::{HistorySnapshot, TreeNode},
+    phonology::phonology_ref::SegmentRef,
+    pin::PinNote,
+    pin_lifecycle::*,
+    temporal::{
+        anchor::*,
+        coord::{self, Coord},
+        op::Op,
+        space::Space,
+        transport::{Error as TransportError, TransportResult, UndefinedReason},
+        warp::{AssemblyError, Coverage, Interval},
+    },
+};
+use parhelion_app::SessionArchive;
+use serde_json::{Map, Value};
+
+pub(super) fn encode(archive: &SessionArchive) -> Value {
+    archive.encode()
+}
+pub(super) fn decode(value: Value) -> Result<SessionArchive, String> {
+    SessionArchive::decode(value)
+}
+
+trait Json: Sized {
+    fn encode(&self) -> Value;
+    fn decode(value: Value) -> Result<Self, String>;
+}
+fn object(value: Value) -> Result<Map<String, Value>, String> {
+    match value {
+        Value::Object(fields) => Ok(fields),
+        _ => Err("expected history object".into()),
+    }
+}
+fn field<T: Json>(fields: &mut Map<String, Value>, key: &str) -> Result<T, String> {
+    T::decode(
+        fields
+            .remove(key)
+            .ok_or_else(|| format!("missing history field {key}"))?,
+    )
+    .map_err(|error| format!("{key}: {error}"))
+}
+fn finish(fields: Map<String, Value>) -> Result<(), String> {
+    if fields.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "unknown history fields: {:?}",
+            fields.keys().collect::<Vec<_>>()
+        ))
+    }
+}
+macro_rules! primitive {
+    ($($ty:ty),*) => { $(impl Json for $ty {
+        fn encode(&self) -> Value { serde_json::json!(self) }
+        fn decode(value: Value) -> Result<Self, String> { serde_json::from_value(value).map_err(|error| error.to_string()) }
+    })* };
+}
+primitive!(String, u64, bool, ());
+impl Json for BigInt {
+    fn encode(&self) -> Value {
+        Value::String(self.to_string())
+    }
+    fn decode(value: Value) -> Result<Self, String> {
+        String::decode(value)?
+            .parse()
+            .map_err(|error| format!("invalid integer: {error}"))
+    }
+}
+impl Json for Coord {
+    fn encode(&self) -> Value {
+        (self.numer().clone(), self.denom().clone()).encode()
+    }
+    fn decode(value: Value) -> Result<Self, String> {
+        let (num, den) = <(BigInt, BigInt)>::decode(value)?;
+        coord::of_fraction(num, den).map_err(|error| format!("invalid coordinate: {error:?}"))
+    }
+}
+impl<T: Json> Json for Vec<T> {
+    fn encode(&self) -> Value {
+        Value::Array(self.iter().map(Json::encode).collect())
+    }
+    fn decode(value: Value) -> Result<Self, String> {
+        match value {
+            Value::Array(items) => items.into_iter().map(T::decode).collect(),
+            _ => Err("expected history array".into()),
+        }
+    }
+}
+impl<T: Json> Json for Option<T> {
+    fn encode(&self) -> Value {
+        self.as_ref().map_or(Value::Null, Json::encode)
+    }
+    fn decode(value: Value) -> Result<Self, String> {
+        if value.is_null() {
+            Ok(None)
+        } else {
+            T::decode(value).map(Some)
+        }
+    }
+}
+impl<T: Json> Json for Box<T> {
+    fn encode(&self) -> Value {
+        self.as_ref().encode()
+    }
+    fn decode(value: Value) -> Result<Self, String> {
+        T::decode(value).map(Box::new)
+    }
+}
+impl<A: Json, B: Json> Json for (A, B) {
+    fn encode(&self) -> Value {
+        Value::Array(vec![self.0.encode(), self.1.encode()])
+    }
+    fn decode(value: Value) -> Result<Self, String> {
+        let Value::Array(mut items) = value else {
+            return Err("expected pair".into());
+        };
+        if items.len() != 2 {
+            return Err("expected pair".into());
+        }
+        let b = B::decode(items.pop().unwrap())?;
+        Ok((A::decode(items.pop().unwrap())?, b))
+    }
+}
+impl<A: Json, B: Json, C: Json> Json for (A, B, C) {
+    fn encode(&self) -> Value {
+        Value::Array(vec![self.0.encode(), self.1.encode(), self.2.encode()])
+    }
+    fn decode(value: Value) -> Result<Self, String> {
+        let Value::Array(mut items) = value else {
+            return Err("expected triple".into());
+        };
+        if items.len() != 3 {
+            return Err("expected triple".into());
+        }
+        let c = C::decode(items.pop().unwrap())?;
+        let b = B::decode(items.pop().unwrap())?;
+        Ok((A::decode(items.pop().unwrap())?, b, c))
+    }
+}
+macro_rules! record {
+    ($ty:ty; $($field:ident),* $(,)?) => { impl Json for $ty {
+        fn encode(&self) -> Value { Value::Object(Map::from_iter([$( (stringify!($field).into(), self.$field.encode()), )*])) }
+        fn decode(value: Value) -> Result<Self, String> {
+            let mut fields = object(value)?;
+            let result = Self { $($field: field(&mut fields, stringify!($field))?,)* };
+            finish(fields)?;
+            Ok(result)
+        }
+    }};
+}
+macro_rules! variants {
+    ($ty:ty; [$($unit:ident),*]; [$($tuple:ident),*]; [$($named:ident { $($field:ident),* }),*]) => { impl Json for $ty {
+        fn encode(&self) -> Value {
+            let (tag, fields) = match self {
+                $(Self::$unit => (stringify!($unit), Map::new()),)*
+                $(Self::$tuple(value) => (stringify!($tuple), Map::from_iter([("value".into(), value.encode())])),)*
+                $(Self::$named { $($field),* } => (stringify!($named), Map::from_iter([$( (stringify!($field).into(), $field.encode()), )*])),)*
+            };
+            let mut fields = fields;
+            fields.insert("tag".into(), Value::String(tag.into()));
+            Value::Object(fields)
+        }
+        fn decode(value: Value) -> Result<Self, String> {
+            let mut fields = object(value)?;
+            let tag: String = field(&mut fields, "tag")?;
+            let result = match tag.as_str() {
+                $(stringify!($unit) => Self::$unit,)*
+                $(stringify!($tuple) => Self::$tuple(field(&mut fields, "value")?),)*
+                $(stringify!($named) => Self::$named { $($field: field(&mut fields, stringify!($field))?,)* },)*
+                _ => return Err(format!("unknown history tag {tag}")),
+            };
+            finish(fields)?;
+            Ok(result)
+        }
+    }};
+}
+
+record!(HistorySnapshot<SvsWorkspace, SvsCommand>; nodes, cursor, seq, root_seq, checkpoint_interval, max_edges);
+record!(TreeNode<SvsWorkspace, SvsCommand>; parent, record, checkpoint, label);
+record!(Workspace<PinNote, (), SvsExtras, PinPayload>; id, edit_version, tracks, globals, seen_track_ids, next_patch_seq, tempo_steps_by_edit_version, tpqn, frame_rate, time_sigs);
+record!(Track<PinNote, (), SvsExtras, PinPayload>; id, kind, name, metadata, extras, space, spans_by_version, version_clock, elements_by_id, patches, dead_patches, seen_patch_ids);
+record!(Space<String>; ids, version, log, base_version, seen);
+record!(PinNote; id, start_tick, end_tick, pitch, lyric, explicit_phonemes, melisma_flag);
+record!(SvsExtras; unimplemented, generation_graph);
+record!(GenerationGraphRef; graph_id, revision);
+record!(EditPatch<PinPayload>; id, track_id, anchor, channel, base_digest, anchor_version, payload);
+record!(Ordinal<String>; refs, adjacent, at_version);
+record!(Metric<CoordDomain>; coord, start, stop, at_version);
+record!(Relative<String>; reference, from_offset, to_offset, at_version);
+record!(SideChanges<PinNote, PinPayload>; elements, span_snapshot, patches_remove, patches_add);
+record!(CurvePointV2; offset_tick, value, handle_left, handle_right);
+record!(SegmentDuration; segment, duration_tick);
+record!(SegmentRef; unit, member, index);
+record!(OutputBase; channel, start_frame, end_frame, frame_rate, segments, values);
+record!(SegmentShape; language, phoneme, start_offset, end_offset);
+variants!(TrackKind; [Vocal, Tempo, Audio]; []; []);
+variants!(CoordDomain; [Tick, Frame]; []; []);
+variants!(OutputChannel; [Duration, Pitch]; []; []);
+variants!(OutputPayload; []; [Duration, Pitch]; []);
+variants!(PacketValues; []; [Duration, Pitch]; []);
+variants!(PinPayload; []; [ScorePitchV2, PitchOffsetV2, PitchCurveV2, PhonemeDurationV2]; [ModelOutputV1 { channel, payload, feature }]);
+variants!(TrackElement<PinNote>; []; [Content, Tempo]; []);
+variants!(Delta<TrackElement<PinNote>>; [Delete]; [Upsert]; []);
+variants!(Delta<Interval>; [Delete]; [Upsert]; []);
+variants!(Anchor<String, CoordDomain>; []; [Ordinal, Metric, Relative]; []);
+variants!(Op<String>; []; []; [Insert { id, after_id }, Delete { id }, Split { id, children }, Merge { ids, into }, Move { id, after_id }, Retime { id, old_span, new_span }]);
+variants!(DeadReason; []; [TransportResult, TransportError, EchoMapResult, EchoWarpFailed, Discarded]; []);
+variants!(TransportResult<String, CoordDomain>; []; [Ok, Ambiguous, Undefined]; [Clip { covered, lost }]);
+variants!(TransportError<String, WarpProviderError>; [LogTruncated, WarpProviderRequired, InvalidInterval, InvalidLog]; [FutureVersion, UnknownRef, Provider]; []);
+variants!(UndefinedReason<String>; [BoundaryMerged, AdjacencyBroken, OutsideWarp]; [Deleted]; []);
+variants!(Coverage; [Undefined]; [Ok]; [Clip { covered, lost }]);
+variants!(WarpConstructionError; [MissingTempoEvents, InvalidTempoSteps, InvalidFrameRate]; [Assembly]; []);
+variants!(WarpProviderError; [WarpProviderRequired]; [ConstructionFailed]; []);
+variants!(AssemblyError; [InvalidSegment, SegmentsOverlap, NonMonotone]; []; []);
+variants!(Command<PinNote, (), SvsExtras, PinPayload>; []; []; [Batch { batches, label }, AttachPatches { patches, label }, DiscardPatches { entries, label }, RepatchPatches { discards, patches, label }, AddTrack { track, label }, RemoveTrack { track_id, label }, RenameTrack { track_id, name, label }, PutTrackMetadata { track_id, metadata, label }, PutTrackExtras { track_id, extras, label }, SetTimeSigs { events, label }, ConsumeDead { drained, label }]);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codec_keeps_exact_coordinates_and_rejects_malformed_shapes() {
+        let large: BigInt = "1234567890123456789012345678901234567890".parse().unwrap();
+        let coord = coord::of_fraction(large, BigInt::from(7)).unwrap();
+        assert_eq!(Coord::decode(coord.encode()).unwrap(), coord);
+        assert!(Coord::decode(serde_json::json!(["1", "0"])).is_err());
+        assert!(Coord::decode(serde_json::json!([1.5, "2"])).is_err());
+        assert!(Coord::decode(serde_json::json!(["1", "2", "3"])).is_err());
+        assert!(PinPayload::decode(serde_json::json!({"tag": "future_payload"})).is_err());
+        assert!(
+            GenerationGraphRef::decode(
+                serde_json::json!({"graph_id": 1, "revision": 0, "extra": 1})
+            )
+            .is_err()
+        );
+        assert!(GenerationGraphRef::decode(serde_json::json!({"graph_id": 1})).is_err());
+    }
+
+    #[test]
+    fn codec_preserves_curve_handles_duration_refs_and_model_output_features() {
+        let coord = coord::of_fraction(BigInt::from(-7), BigInt::from(3)).unwrap();
+        let values = vec![
+            PinPayload::PitchCurveV2(vec![CurvePointV2 {
+                offset_tick: BigInt::from(-20),
+                value: coord.clone(),
+                handle_left: Some((BigInt::from(-30), coord.clone())),
+                handle_right: Some((BigInt::from(40), coord.clone())),
+            }]),
+            PinPayload::PhonemeDurationV2(vec![SegmentDuration {
+                segment: SegmentRef {
+                    unit: "n1".into(),
+                    member: 2,
+                    index: 3,
+                },
+                duration_tick: BigInt::from(120),
+            }]),
+            PinPayload::ModelOutputV1 {
+                channel: OutputChannel::Pitch,
+                payload: OutputPayload::Pitch(vec![(BigInt::from(1), coord.clone())]),
+                feature: Some(Box::new((
+                    OutputBase {
+                        channel: OutputChannel::Pitch,
+                        start_frame: BigInt::from(0),
+                        end_frame: BigInt::from(1),
+                        frame_rate: Coord::from_integer(BigInt::from(100)),
+                        segments: vec![SegmentShape {
+                            language: "test".into(),
+                            phoneme: "a".into(),
+                            start_offset: 0,
+                            end_offset: 1,
+                        }],
+                        values: PacketValues::Pitch(vec![coord.clone()]),
+                    },
+                    coord,
+                ))),
+            },
+            PinPayload::ModelOutputV1 {
+                channel: OutputChannel::Duration,
+                payload: OutputPayload::Duration(vec![BigInt::from(12)]),
+                feature: None,
+            },
+        ];
+        assert_eq!(Vec::<PinPayload>::decode(values.encode()).unwrap(), values);
+    }
+}

@@ -86,6 +86,20 @@ pub struct GraphArchive {
 }
 
 impl GraphArchive {
+    pub fn resolve(&self, reference: GenerationGraphRef) -> Result<&GraphInstance, String> {
+        if self.saved.graph_id != reference.graph_id {
+            return Err(format!("生成图身份不匹配：{}", reference.graph_id));
+        }
+        self.instance(reference.revision)
+    }
+
+    pub fn saved_at(&self, reference: GenerationGraphRef) -> Result<SavedGraph, String> {
+        self.resolve(reference)?;
+        let mut saved = self.saved.clone();
+        saved.current = reference.revision;
+        Ok(saved)
+    }
+
     pub fn new(graph_id: u64, template: Template) -> Result<Self, String> {
         if template.provider.trim().is_empty()
             || template.version.trim().is_empty()

@@ -7,6 +7,12 @@ fn imported_project_drops_previous_interactions_and_needs_save_as() {
     editor.drags.pan_drag = Some((Pos2::ZERO, 12.0, 64));
     editor.receipt.receipt_unchecked.insert("old".into());
     editor.playback.cursor_tick = 480;
+    editor
+        .files
+        .generated
+        .retain(&[project::generated::test_candidate()])
+        .unwrap();
+    editor.files.generated_dirty = true;
     editor.install_project(
         SvsSession::new("new", "vocal", 480).unwrap(),
         "vocal".into(),
@@ -21,6 +27,8 @@ fn imported_project_drops_previous_interactions_and_needs_save_as() {
     assert!(editor.editing.selected.is_empty());
     assert!(editor.editing.draft.is_none());
     assert_eq!(editor.files.saved_history_pin, None);
+    assert_eq!(editor.files.generated.entries().count(), 0);
+    assert!(!editor.files.generated_dirty);
     editor.save_project_now(&egui::Context::default());
     assert_eq!(editor.files.file_modal, Some(FileModalMode::SaveAs));
     assert_eq!(editor.files.file_path_input, "import.json");

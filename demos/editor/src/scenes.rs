@@ -2,7 +2,9 @@ use super::*;
 
 impl Editor {
     pub fn load_scene(&mut self, scene: DemoScene, ctx: &egui::Context) {
-        self.playback.player.stop();
+        self.playback.player.clear_project();
+        self.files.generated = project::generated::GeneratedArchive::default();
+        self.files.generated_dirty = false;
         let host = self.pin_host();
         self.controller.session = scene_session(scene, &host);
         self.controller.track_graphs.clear();

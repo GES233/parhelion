@@ -1235,9 +1235,8 @@ impl CaptureRunner {
         let base = RenderJob {
             graph: editor
                 .controller
-                .track_graphs
-                .get(&editor.editing.track)
-                .map(|archive| archive.current().clone()),
+                .graph_for(track)
+                .expect("recording graph must resolve"),
             notes: notes.clone(),
             tpqn: snap.timeline.tpqn,
             bpm,

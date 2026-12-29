@@ -64,6 +64,7 @@ enum AudioCmd {
 }
 
 struct MultiRenderOut {
+    generated: Vec<crate::project::generated::Candidate>,
     interleaved: Vec<f32>,
     peaks: Vec<f32>,
     duration_sec: f64,
@@ -118,6 +119,7 @@ impl Source for TrackedSamples {
 }
 
 pub struct AudioPlayer {
+    generated: Vec<crate::project::generated::Candidate>,
     audio_tx: Option<Sender<AudioCmd>>,
     audio_err_rx: Option<Receiver<String>>,
     playing: Arc<AtomicBool>,
@@ -126,6 +128,7 @@ pub struct AudioPlayer {
     last_peaks: Vec<f32>,
     last_duration_sec: f64,
     last_start_tick: u64,
+    archived_playback: bool,
     pending: Option<PendingRender>,
     caches: HashMap<String, PipelineCache>,
 }
@@ -223,6 +226,7 @@ impl AudioPlayer {
         played_samples: Arc<AtomicU64>,
     ) -> Self {
         Self {
+            generated: Vec::new(),
             audio_tx,
             audio_err_rx,
             playing,
@@ -231,6 +235,7 @@ impl AudioPlayer {
             last_peaks: Vec::new(),
             last_duration_sec: 0.0,
             last_start_tick: 0,
+            archived_playback: false,
             pending: None,
             caches: HashMap::new(),
         }
@@ -279,6 +284,9 @@ impl AudioPlayer {
     pub fn last_start_tick(&self) -> u64 {
         self.last_start_tick
     }
+    pub fn is_archived_playback(&self) -> bool {
+        self.archived_playback
+    }
 
     pub fn export_last_wav(&self, path: &Path) -> Result<f64, String> {
         let Some(samples) = &self.last_samples else {
@@ -288,19 +296,90 @@ impl AudioPlayer {
         Ok(samples.len() as f64 / 2.0 / SAMPLE_RATE as f64)
     }
 
-    pub fn start_render_tracks(&mut self, jobs: Vec<(String, RenderJob)>) -> Result<(), String> {
+    pub fn generated(&self) -> &[crate::project::generated::Candidate] {
+        &self.generated
+    }
+
+    /// Project boundaries discard transient results, never durable project archives.
+    pub fn clear_project(&mut self) {
+        self.stop();
+        self.caches.clear();
+        self.generated.clear();
+        self.last_samples = None;
+        self.last_peaks.clear();
+        self.last_duration_sec = 0.0;
+        self.last_start_tick = 0;
+        self.archived_playback = false;
+    }
+
+    pub fn play_archived(
+        &mut self,
+        fact: &crate::project::generated::Fact,
+        start_tick: u64,
+    ) -> Result<(), String> {
+        fact.validate()?;
+        let samples = fact.stereo_samples().ok_or("所选归档不是音频")?;
+        self.stop();
+        self.generated.clear();
+        self.last_duration_sec = samples.len() as f64 / 2.0 / SAMPLE_RATE as f64;
+        self.last_samples = Some(samples.clone());
+        self.last_start_tick = start_tick;
+        self.archived_playback = true;
+        self.last_peaks.clear();
+        if let Some(tx) = &self.audio_tx {
+            self.playing.store(true, Ordering::Relaxed);
+            tx.send(AudioCmd::Play(samples))
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn start_render_tracks(
+        &mut self,
+        jobs: Vec<(String, RenderJob)>,
+        snapshot: Option<parhelion_app::SessionSnapshot>,
+    ) -> Result<(), String> {
         if jobs.is_empty() || jobs.iter().all(|(_, j)| j.notes.is_empty()) {
             return Err("当前工程没有可播放的音符".into());
         }
+        let sources = jobs
+            .iter()
+            .map(|(id, job)| {
+                let mut source = crate::project::generated::Source::capture(id, job);
+                if let Some(snapshot) = &snapshot {
+                    let track = snapshot.track(id).ok_or("渲染来源轨道不存在")?;
+                    if track.notes != job.notes {
+                        return Err("渲染输入与历史来源不一致".to_owned());
+                    }
+                    source.history_pin = Some(snapshot.history_pin.value());
+                    source.graph_ref = track.generation_graph.map(|r| (r.graph_id, r.revision));
+                }
+                Ok(source)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         self.stop();
+        self.archived_playback = false;
+        self.generated.clear();
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_worker = Arc::clone(&cancel);
         let mut caches = std::mem::take(&mut self.caches);
         let start_tick = jobs[0].1.start_tick;
         thread::spawn(move || {
-            let result = render_tracks_stereo(&jobs, &mut caches, &cancel_worker).map(
+            let result = render_tracks_stereo(&jobs, &mut caches, &cancel_worker).and_then(
                 |(stereo, summary): (crate::audio::StereoPcm, String)| {
+                    let generated = sources
+                        .iter()
+                        .map(|source| {
+                            caches
+                                .get(&source.track_id)
+                                .ok_or("缺少成功渲染的轨道结果")?
+                                .generated(source)
+                        })
+                        .collect::<Result<Vec<_>, String>>()?
+                        .into_iter()
+                        .flatten()
+                        .collect();
                     let interleaved = stereo.to_interleaved();
                     let mut peaks = vec![0.0f32; 200];
                     let len = stereo.len().max(1);
@@ -315,13 +394,14 @@ impl AudioPlayer {
                     for p in &mut peaks {
                         *p = (*p / max_peak).clamp(0.0, 1.0);
                     }
-                    MultiRenderOut {
+                    Ok(MultiRenderOut {
+                        generated,
                         duration_sec: stereo.duration_sec(),
                         interleaved,
                         peaks,
                         summary,
                         caches,
-                    }
+                    })
                 },
             );
             let _ = tx.send(result);
@@ -340,6 +420,7 @@ impl AudioPlayer {
         let pending = self.pending.as_ref()?;
         match pending.rx.try_recv() {
             Ok(Ok(output)) => {
+                self.generated = output.generated;
                 self.pending = None;
                 self.caches = output.caches;
                 self.last_duration_sec = output.duration_sec;
@@ -368,6 +449,95 @@ impl AudioPlayer {
                 Some(Err("管线渲染线程异常退出".into()))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod generated_tests {
+    use super::*;
+    use crate::{
+        pipeline::PitchEngineKind,
+        project::generated::{Fact, GeneratedArchive, Source},
+    };
+    use parhelion_app::{NewNote, NoteContent, SvsSession};
+
+    fn complete(player: &mut AudioPlayer) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(result) = player.poll() {
+                result.unwrap();
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "render timed out");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn generated_facts_keep_submission_sources_across_edits_cache_hits_and_clears() {
+        let mut session = SvsSession::new("generated", "lead", 480).unwrap();
+        session
+            .insert_note(session.history_pin(), "lead", NewNote::new("n", 0, 120, 60))
+            .unwrap();
+        let submitted = session.snapshot();
+        let job = RenderJob {
+            graph: None,
+            notes: submitted.track("lead").unwrap().notes.clone(),
+            tpqn: 480,
+            bpm: 120.0,
+            body: VoiceBody::Female,
+            pitch_engine: PitchEngineKind::Portamento,
+            pitch_offsets: Vec::new(),
+            score_pitches: Vec::new(),
+            duration_overrides: Vec::new(),
+            start_tick: 0,
+        };
+        let mut player = AudioPlayer::offline_only();
+        player
+            .start_render_tracks(vec![("lead".into(), job.clone())], Some(submitted.clone()))
+            .unwrap();
+        session
+            .update_note(session.history_pin(), "lead", "n", NoteContent::new(67))
+            .unwrap();
+        complete(&mut player);
+        assert_eq!(player.generated().len(), 4);
+        for candidate in player.generated() {
+            assert_eq!(
+                candidate.source.history_pin,
+                Some(submitted.history_pin.value())
+            );
+            assert_eq!(candidate.source.input["notes"][0]["pitch"], 60);
+        }
+        let mut cold = GeneratedArchive::default();
+        cold.retain(player.generated()).unwrap();
+        let audio = player
+            .generated()
+            .iter()
+            .find(|c| matches!(c.fact, Fact::Audio { .. }))
+            .unwrap()
+            .clone();
+        let mut selective = GeneratedArchive::default();
+        selective.retain(&[audio]).unwrap();
+        assert_eq!(selective.entries().count(), 1);
+        let mut wrong = Source::capture("lead", &job);
+        wrong.input["start_tick"] = 480.into();
+        assert!(player.caches["lead"].generated(&wrong).is_err());
+        player
+            .start_render_tracks(vec![("lead".into(), job.clone())], Some(submitted.clone()))
+            .unwrap();
+        complete(&mut player);
+        let mut warm = GeneratedArchive::default();
+        warm.retain(player.generated()).unwrap();
+        assert_eq!(cold, warm);
+        player
+            .start_render_tracks(vec![("lead".into(), job)], Some(submitted))
+            .unwrap();
+        player.clear_project();
+        assert!(player.poll().is_none());
+        assert!(player.generated().is_empty());
+        assert!(!player.has_rendered_audio());
+        assert_eq!(selective.entries().count(), 1);
+        cold.validate().unwrap();
     }
 }
 

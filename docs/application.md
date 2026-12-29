@@ -84,11 +84,18 @@ fn demo() -> Result<(), parhelion_app::AppError> {
   把当前游标移动到指定节点（不新增历史边）。
 - 只读预览时 UI 可用 `preview_node` 显示 `snapshot_at` 快照；真正编辑或写入前必须先回到
   当前游标，不能在旧快照上直接写入。
+- 宿主持久化使用 `archive() -> SessionArchive` 和 `SvsSession::from_archive`；档案包含
+  保留窗口内的全部节点、父边、已解析命令、checkpoint、游标及窗口参数。恢复逐分支验证
+  工作区和重放一致性，失败不发布会话；不需要 `PinHost`，不调用声库、不重签或丢弃手调。
+  档案是面向宿主编解码器的纯数据端口，不用于 UI 构造编辑命令；继续编辑仍走窄用例。
+  既有 History 压缩规则不变，已淘汰的窗口外节点不在档案中。
 
 ## 尚未在纯应用层提供的能力
 
-- 工程文件格式读写与版本迁移属于宿主适配（demo 的 JSON v2 在 `demos/editor/src/project.rs`，
-  通过 `from_score` 恢复干净撤销根并保留原底料摘要）；`parhelion-app` 不读写文件系统。
+- 工程文件格式读写与版本迁移属于宿主适配（demo 的 JSON v5 在 `demos/editor/src/project.rs`，
+  完整历史编解码在 `src/project/history.rs`，可选生成归档在 `src/project/generated.rs`；
+  v4 完整历史可直接读取，v1–v3 旧快照仍通过 `from_score_with_graphs`
+  恢复干净撤销根）；`parhelion-app` 不读写文件系统，也不依赖 JSON。
 - 音频合成、声卡播放、Chimera 模型调用与 UI 均不属于 `parhelion-app`；demo 通过显式端口与
   独立宿主 crate 组合这些能力。
 - 删除整条声乐轨不在当前应用层契约内。

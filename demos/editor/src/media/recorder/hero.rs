@@ -617,7 +617,9 @@ impl HeroDirector {
             .session
             .snapshot_at(pin)
             .expect("snapshot_at must succeed for live history pin");
-        let jobs = editor.build_track_jobs(&snap, Some(pin), false, 0);
+        let jobs = editor
+            .build_track_jobs(&snap, Some(pin), false, 0)
+            .expect("history graph must resolve");
         let cancel = AtomicBool::new(false);
         let (pcm, summary) = render_tracks_stereo(&jobs, &mut bus.pipeline_caches, &cancel)
             .expect("master render for history pin must succeed");

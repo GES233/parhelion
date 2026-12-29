@@ -82,6 +82,8 @@ impl DragState {
 }
 
 pub(super) struct ProjectFiles {
+    pub generated: project::generated::GeneratedArchive,
+    pub generated_dirty: bool,
     pub saved_history_pin: Option<HistoryPin>,
     pub midi_preview: Option<midi::ImportedMidi>,
     pub project_path: String,
@@ -94,6 +96,8 @@ pub(super) struct ProjectFiles {
 impl ProjectFiles {
     pub(super) fn new(initial_pin: HistoryPin) -> Self {
         Self {
+            generated: project::generated::GeneratedArchive::default(),
+            generated_dirty: false,
             saved_history_pin: Some(initial_pin),
             midi_preview: None,
             project_path: DEFAULT_PROJECT_PATH.to_owned(),

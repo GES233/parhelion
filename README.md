@@ -41,8 +41,8 @@ Protocol、Repatch、StageGraph）、BodyModel、ScoreAdapter、GridAnchor 和 J
 `PinTransfer` **71/71**（71 条 trace）、`Output` **36/36**（36 条 trace）、
 `RuntimeSpec` **22/22**（15 条 op、7 条 trace）、`Gestures` **15/15**
 （15 条 trace）、`Generic` **61/61**（61 条 trace）、`Anchor` **25/25**
-（25 条 trace）、`GridAnchor` **24/24**（24 条 trace）、`GenerationGraph` **6/6**（6 条 trace），另有 138 项 Rust
-单元测试（内核 122、宿主 8、应用 8）。NeumeCore 681 条向量已全部通过；首个跨层产品
+（25 条 trace）、`GridAnchor` **24/24**（24 条 trace）、`GenerationGraph` **6/6**（6 条 trace），另有 141 项 Rust
+单元测试（内核 122、宿主 8、应用 11）。NeumeCore 681 条向量已全部通过；首个跨层产品
 验收场景也已通过：
 
 ```text
@@ -97,7 +97,9 @@ workspace 的最低 Rust 版本为 1.85（edition 2024）；开发工具链通�
 桌面原型见 [Parhelion Studio 独立 Demo](demos/editor/README.md)。它直接调用应用层窄用例
 与显式宿主端口，使用独立 workspace，不参与下面的内核常规构建。当前已支持横向移动、
 时值拉伸、手绘音高、音素/时长泳道、拆分合并与显式重适配、时光机、Chimera 物理建模试听、
-WAV 导出与工程 JSON 存取；这些宿主与 UI 能力不进入纯内核依赖链。
+WAV 导出与工程 JSON 存取。JSON v5 保存会话保留窗口内的完整历史和所有分支图引用，
+并支持显式选择生成事实归档，离线查看曲线和播放原音频。无需原声库即可恢复游标、音符、
+歌词和原签名手调；这些宿主与 UI 能力不进入纯内核依赖链。
 
 ```powershell
 rustup run 1.91.0 cargo fmt --all --check

@@ -12,8 +12,10 @@
 
 use std::fmt;
 
+mod archive;
 mod pins;
 mod score_edit;
+pub use archive::SessionArchive;
 pub use parhelion::pin_lifecycle::GenerationGraphRef;
 
 pub use pins::{

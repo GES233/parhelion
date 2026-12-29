@@ -21,6 +21,7 @@ use parhelion_host::WorkspaceScopedMinter;
 use crate::adapter::chimera::ChimeraAdapter;
 use crate::adapter::{AcousticAdapter, AdapterRegistry, ExtraValue, RenderRequest, WaveformOutput};
 use crate::phonetics::kernel_phonemes;
+mod graphs;
 
 /// 与具体渲染框架无关的编辑工具模式。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -397,6 +398,7 @@ impl EditorController {
             })
             .collect();
         Ok(RenderRequest {
+            graph: self.core.graph_for(track).map_err(AppError::Rejected)?,
             notes: track.notes.clone(),
             tpqn: snap.timeline.tpqn,
             bpm,

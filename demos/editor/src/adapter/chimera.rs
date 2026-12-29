@@ -210,7 +210,7 @@ impl AcousticAdapter for ChimeraAdapter {
         cancel: &AtomicBool,
     ) -> Result<WaveformOutput, String> {
         let job = RenderJob {
-            graph: None,
+            graph: request.graph.clone(),
             notes: request.notes.clone(),
             tpqn: request.tpqn,
             bpm: request.bpm,
@@ -286,6 +286,7 @@ mod tests {
             ExtraValue::Enum("portamento".into()),
         );
         let req = RenderRequest {
+            graph: None,
             notes: vec![note],
             tpqn: 480,
             bpm: 120.0,

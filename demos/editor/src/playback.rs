@@ -7,7 +7,7 @@ impl Editor {
         pin_for_pins: Option<HistoryPin>,
         base_only: bool,
         start_tick: u64,
-    ) -> Vec<(String, RenderJob)> {
+    ) -> Result<Vec<(String, RenderJob)>, String> {
         let tpqn = snap.timeline.tpqn;
         let bpm = self.playback_bpm();
         let mut track_ids: Vec<String> = snap
@@ -65,24 +65,27 @@ impl Editor {
         for (track, job) in &mut jobs {
             job.graph = self
                 .controller
-                .track_graphs
-                .get(track)
-                .map(|archive| archive.current().clone());
+                .graph_for(snap.track(track).ok_or("试听轨道不存在")?)?;
         }
-        jobs
+        Ok(jobs)
     }
 
     pub fn start_audition_tracks(
         &mut self,
-        jobs: Vec<(String, RenderJob)>,
+        jobs: Result<Vec<(String, RenderJob)>, String>,
         start_tick: u64,
+        snapshot: Option<SessionSnapshot>,
         ctx: &egui::Context,
     ) {
+        let jobs = match jobs {
+            Ok(jobs) => jobs,
+            Err(error) => return self.flash(error, StatusKind::Error, ctx),
+        };
         if jobs.is_empty() || jobs.iter().all(|(_, j)| j.notes.is_empty()) {
             self.flash("当前没有可播放的音符", StatusKind::Warn, ctx);
             return;
         }
-        if let Err(error) = self.playback.player.start_render_tracks(jobs) {
+        if let Err(error) = self.playback.player.start_render_tracks(jobs, snapshot) {
             self.flash(error, StatusKind::Error, ctx);
             return;
         }
@@ -99,17 +102,17 @@ impl Editor {
                     for (_, j) in &mut jobs {
                         j.start_tick = start_tick;
                     }
-                    self.start_audition_tracks(jobs, start_tick, ctx);
+                    self.start_audition_tracks(Ok(jobs), start_tick, None, ctx);
                     return;
                 }
                 let snap = self.controller.session.snapshot();
                 let jobs = self.build_track_jobs(&snap, None, false, start_tick);
-                self.start_audition_tracks(jobs, start_tick, ctx);
+                self.start_audition_tracks(jobs, start_tick, Some(snap), ctx);
             }
             AuditionMode::CurrentProjectNow => {
                 let snap = self.controller.session.snapshot();
                 let jobs = self.build_track_jobs(&snap, None, false, start_tick);
-                self.start_audition_tracks(jobs, start_tick, ctx);
+                self.start_audition_tracks(jobs, start_tick, Some(snap), ctx);
             }
             AuditionMode::CurrentPins => {
                 let (snap, pin) = if let Some((p, s)) = &self.preview_node {
@@ -118,7 +121,7 @@ impl Editor {
                     (self.controller.session.snapshot(), None)
                 };
                 let jobs = self.build_track_jobs(&snap, pin, false, start_tick);
-                self.start_audition_tracks(jobs, start_tick, ctx);
+                self.start_audition_tracks(jobs, start_tick, Some(snap), ctx);
             }
             AuditionMode::BaseOnly => {
                 let (snap, _) = if let Some((_, s)) = &self.preview_node {
@@ -127,7 +130,7 @@ impl Editor {
                     (self.controller.session.snapshot(), ())
                 };
                 let jobs = self.build_track_jobs(&snap, None, true, start_tick);
-                self.start_audition_tracks(jobs, start_tick, ctx);
+                self.start_audition_tracks(jobs, start_tick, Some(snap), ctx);
             }
         }
     }
@@ -153,7 +156,7 @@ impl Editor {
                     self.playback.cursor_tick
                 };
                 let jobs = self.build_track_jobs(&snap, preview_pin, false, start_tick);
-                self.start_audition_tracks(jobs, start_tick, ctx);
+                self.start_audition_tracks(jobs, start_tick, Some(snap), ctx);
             }
             PlaybackState::Rendering => {
                 self.playback.player.stop();
@@ -161,7 +164,9 @@ impl Editor {
                 self.flash("已取消本次合成，工程未改动", StatusKind::Info, ctx);
             }
             PlaybackState::Playing => {
-                if let Some(secs) = self.playback.player.playback_seconds() {
+                if !self.playback.player.is_archived_playback()
+                    && let Some(secs) = self.playback.player.playback_seconds()
+                {
                     let song_sec = (secs - pipeline::LEAD_IN_SEC).max(0.0);
                     let tick = self.playback.player.last_start_tick() as f64
                         + song_sec * self.playback_bpm() / 60.0 * TPQN_DEFAULT as f64;
@@ -175,6 +180,9 @@ impl Editor {
     }
 
     pub fn playhead_tick(&self) -> Option<f64> {
+        if self.playback.player.is_archived_playback() {
+            return None;
+        }
         if let Some(tick) = self.guide.virtual_playhead_tick {
             return Some(tick);
         }

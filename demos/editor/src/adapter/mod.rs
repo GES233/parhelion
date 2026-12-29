@@ -322,6 +322,7 @@ impl DagSpec {
 /// 引擎无关的渲染请求。
 #[derive(Clone, Debug)]
 pub struct RenderRequest {
+    pub graph: Option<graph::GraphInstance>,
     pub notes: Vec<NoteView>,
     pub tpqn: u64,
     /// 本次渲染的实际 BPM（工程速度 × 试听倍率）。
@@ -565,6 +566,7 @@ mod tests {
         let utau = registry.get("utau.dummy").expect("utau registered");
         let cancel = AtomicBool::new(false);
         let req = RenderRequest {
+            graph: None,
             notes: vec![],
             tpqn: 480,
             bpm: 120.0,

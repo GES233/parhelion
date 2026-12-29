@@ -178,6 +178,7 @@ impl Editor {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(10.0);
+                        ui.menu_button("生成归档", |ui| self.generated_archive_menu(ui, ctx));
                         // 最右侧：保存 / 打开 / 导出 WAV
                         let export_r = ui.add_enabled(
                             self.playback.player.has_rendered_audio(),
@@ -218,11 +219,32 @@ impl Editor {
                                 ui.selectable_value(&mut self.playback.voice_body, body, body.label());
                             }
                         });
-                        combo_box(ui, "top_pitch_engine", self.playback.pitch_engine.label(), 108.0, |ui| {
-                            for kind in PitchEngineKind::ALL {
-                                ui.selectable_value(&mut self.playback.pitch_engine, kind, kind.label());
+                        let displayed = self.preview_node.as_ref().map_or(snapshot, |(_, preview)| preview);
+                        if let Some(track) = displayed.track(&self.editing.track) {
+                            match self.controller.pitch_node(track, self.playback.pitch_engine) {
+                                Ok((mut node, current)) => {
+                                    let mut selected = current;
+                                    ui.add_enabled_ui(self.preview_node.is_none(), |ui| {
+                                        combo_box(ui, "top_pitch_engine", current.label(), 108.0, |ui| {
+                                            for kind in PitchEngineKind::ALL {
+                                                ui.selectable_value(&mut selected, kind, kind.label());
+                                            }
+                                        });
+                                    });
+                                    if selected != current {
+                                        node.kind = match selected {
+                                            PitchEngineKind::ChimeraDefault => "chimera.default",
+                                            PitchEngineKind::Portamento => "chimera.portamento",
+                                            PitchEngineKind::SteppedAutoTune => "chimera.stepped",
+                                        }.into();
+                                        let result = self.controller.edit_graph(displayed.history_pin, &track.id,
+                                            vec![crate::adapter::graph::Edit::Replace(node)]);
+                                        self.report_edit(result, "已更换当前轨的基底唱法", ctx);
+                                    }
+                                }
+                                Err(error) => { ui.label("唱法不可选").on_hover_text(error); }
                             }
-                        });
+                        }
                         if !narrow {
                             // 外层已是 right_to_left，这里显式建 LTR 子 Ui，保证视觉顺序为 [物理建模预览] [试听倍率] [100%]。
                             let (r_box, _) =
@@ -295,7 +317,9 @@ impl Editor {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(10.0);
-                let dirty = if Some(snapshot.history_pin) == self.files.saved_history_pin {
+                let dirty = if Some(snapshot.history_pin) == self.files.saved_history_pin
+                    && !self.files.generated_dirty
+                {
                     "已保存到本次打开状态"
                 } else {
                     "有未存盘改动"

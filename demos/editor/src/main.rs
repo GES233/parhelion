@@ -29,6 +29,7 @@ mod midi;
 mod midi_preview;
 mod phonetics;
 use media::pipeline;
+mod generated_actions;
 mod project;
 #[cfg(test)]
 mod project_switch_tests;

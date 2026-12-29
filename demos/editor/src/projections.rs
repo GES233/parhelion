@@ -227,8 +227,9 @@ impl Editor {
             });
         if need_conflict_ref {
             let snap_now = self.controller.session.snapshot();
-            let jobs = self.build_track_jobs(&snap_now, None, false, 0);
-            if !jobs.is_empty() {
+            if let Ok(jobs) = self.build_track_jobs(&snap_now, None, false, 0)
+                && !jobs.is_empty()
+            {
                 let cap_pin = snap_now.history_pin.value();
                 self.receipt.conflict_reference = Some(ConflictReference {
                     captured_at_pin: cap_pin,

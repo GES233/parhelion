@@ -33,7 +33,7 @@ rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取�
 （71 trace）、`Output` **36/36**（36 trace）、`RuntimeSpec` **22/22**
 （15 op + 7 trace）、`Gestures` **15/15**（15 trace）、`Generic` **61/61**
 （61 trace）、`Anchor` **25/25**（25 trace）与 `GridAnchor` **24/24**
-（24 trace）、`GenerationGraph` **6/6**（6 trace），另有 138 项 Rust 单元测试（内核 122、宿主 8、应用 8）与 13 项应用层集成测试。NeumeCore 681 条向量已全部通过；
+（24 trace）、`GenerationGraph` **6/6**（6 trace），另有 141 项 Rust 单元测试（内核 122、宿主 8、应用 11）与 13 项应用层集成测试。NeumeCore 681 条向量已全部通过；
 `tests/vertical_slice.rs` 的 2 条跨层产品场景也已通过（保留重签、机械重定向、
 全降级零边、checkpoint 重放与失败隔离）。这些场景不能替代逐层向量。
 
@@ -139,6 +139,12 @@ M7 已完整通过：`Generic` 61 条、`Anchor` 25 条与 `GridAnchor` 24 条�
 （单笔与多笔原子批次），以及历史投影（`history_nodes`/`snapshot_at`/`jump_to`），
 不把底层命令、泛型或 History 重放暴露给 UI。内核 `History` 的 `undo`/`redo` 保持
 NeumeCore 的数值游标扫掠定律，应用层不另造历史语义。
+
+G5.4 已完成：应用层 `archive` / `from_archive` 提供纯宿主持久化边界，校验全部保留分支
+及 checkpoint。编辑器 JSON v5 保存完整历史窗口与所有分支图引用，无原声库也能恢复
+编辑状态和原签名手调；既有窗口压缩规则不变。G5.6 已支持显式选择生成事实归档与离线
+查看/播放，归档独立于缓存，尚不自动归档手调底料。下一步见 `demos/editor/graph-plan.md`
+的 G5.5（依赖身份核验与渲染隔离）。
 
 桌面交互原型在独立 workspace `demos/editor`（直接调用 `parhelion-app` 与显式宿主端口，
 用 Chimera 物理建模做主唱+和声多轨立体声即时试听与 48kHz 双声道 WAV 导出，支持工程 JSON

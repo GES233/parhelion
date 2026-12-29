@@ -8,7 +8,9 @@ impl Editor {
         path: String,
         saved: bool,
     ) {
-        self.playback.player.stop();
+        self.playback.player.clear_project();
+        self.files.generated = project::generated::GeneratedArchive::default();
+        self.files.generated_dirty = false;
         self.playback.cursor_tick = 0;
         self.playback.was_playing = false;
         self.controller.session = session;
@@ -78,11 +80,13 @@ impl Editor {
             &path,
             &self.controller.session,
             &self.controller.track_graphs,
+            &self.files.generated,
             self.playback.voice_body,
             self.playback.pitch_engine,
             &self.pin_host(),
         ) {
             Ok(()) => {
+                self.files.generated_dirty = false;
                 self.files.project_path = target.trim().to_owned();
                 self.files.saved_history_pin = Some(self.controller.session.history_pin());
                 self.files.saved_flash_at = Some(self.now_seconds(ctx));
@@ -128,17 +132,18 @@ impl Editor {
                     true,
                 );
                 self.controller.track_graphs = loaded.graphs;
-                let extra = if loaded.non_effective_pins > 0 {
-                    format!(
-                        " · {} 处手调保持原冲突状态待处理",
-                        loaded.non_effective_pins
-                    )
-                } else {
-                    String::new()
-                };
+                self.files.generated = loaded.generated;
+                let extra =
+                    if let Some(count) = loaded.non_effective_pins.filter(|count| *count > 0) {
+                        format!(" · {} 处手调保持原冲突状态待处理", count)
+                    } else if loaded.non_effective_pins.is_none() {
+                        " · 手调原签名已保留，待检查".to_owned()
+                    } else {
+                        String::new()
+                    };
                 self.flash(
                     format!(
-                        "已打开 {} · 工程速度 {:.1} BPM · 撤销栈干净起步{extra}",
+                        "已打开 {} · 工程速度 {:.1} BPM{extra}",
                         path.display(),
                         loaded.project_tempo_milli_bpm as f64 / 1000.0
                     ),
