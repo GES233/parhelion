@@ -62,8 +62,6 @@ const TPQN_DEFAULT: u64 = 480;
 const DEFAULT_BPM_MILLI: u64 = 112_000;
 const DEFAULT_PROJECT_PATH: &str = "parhelion-studio-project.json";
 const DEFAULT_WAV_PATH: &str = "parhelion-preview.wav";
-const VOICEBANK_DIGEST: &str = "chimera.physical-model.preview.v1";
-const PHONOLOGY_DIGEST: &str = "parhelion.mandarin.phonology.v1";
 pub const KEY_GUTTER: f32 = 56.0;
 pub const RULER_H: f32 = 34.0;
 pub const LOW_PITCH: i64 = 36;
@@ -509,8 +507,8 @@ impl Editor {
             DemoScene::Studio,
             &PinHost {
                 digest: &parhelion_host::pin_base_digest,
-                voicebank_digest: Some(VOICEBANK_DIGEST),
-                phonology_digest: Some(PHONOLOGY_DIGEST),
+                voicebank_digest: adapter::dependencies::voicebank_digest(),
+                phonology_digest: adapter::dependencies::phonology_digest(),
                 phonemes: &phonetics::kernel_phonemes,
                 mint_id: host_mint,
             },
@@ -550,8 +548,8 @@ impl Editor {
     pub fn pin_host(&self) -> PinHost<'static> {
         PinHost {
             digest: &parhelion_host::pin_base_digest,
-            voicebank_digest: Some(VOICEBANK_DIGEST),
-            phonology_digest: Some(PHONOLOGY_DIGEST),
+            voicebank_digest: adapter::dependencies::voicebank_digest(),
+            phonology_digest: adapter::dependencies::phonology_digest(),
             phonemes: &phonetics::kernel_phonemes,
             mint_id: self.host_mint,
         }
@@ -665,6 +663,7 @@ impl eframe::App for Editor {
         #[cfg(feature = "demo-harness")]
         Recorder::before_ui(self, ctx);
 
+        self.synchronize_render_context();
         if let Some(result) = self.playback.player.poll() {
             match result {
                 Ok(msg) => self.set_status(msg, StatusKind::Good),
@@ -760,6 +759,7 @@ impl eframe::App for Editor {
             });
 
         self.draw_modals(ctx);
+        self.synchronize_render_context();
         self.draw_toast(ctx);
         self.draw_screen_overlays(ctx);
 

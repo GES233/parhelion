@@ -7,9 +7,57 @@ use crate::pipeline::PitchEngineKind;
 use parhelion_app::TrackView;
 
 impl SessionController {
+    /// Replace a template in one graph revision; the source template and old branches remain intact.
+    pub(crate) fn replace_template(
+        &mut self,
+        expected: HistoryPin,
+        id: &str,
+        template: &crate::adapter::DagSpec,
+    ) -> Result<EditOutcome, AppError> {
+        template.validate().map_err(AppError::Rejected)?;
+        let snapshot = self.session.snapshot();
+        let track = snapshot.track(id).ok_or_else(|| AppError::TrackNotFound {
+            track_id: id.into(),
+        })?;
+        let current = self
+            .graph_for(track)
+            .map_err(AppError::Rejected)?
+            .unwrap_or(
+                ChimeraAdapter::new()
+                    .dag_spec()
+                    .instantiate()
+                    .map_err(AppError::Rejected)?,
+            );
+        let mut edits: Vec<_> = current
+            .spec()
+            .stages
+            .iter()
+            .map(|node| Edit::Remove(node.id.clone()))
+            .collect();
+        edits.extend(template.stages.iter().cloned().map(Edit::Add));
+        edits.extend(template.edges.iter().cloned().map(Edit::Connect));
+        edits.push(Edit::Terminal {
+            stage: template.terminal_stage.clone(),
+            port: template.terminal_port.clone(),
+        });
+        self.edit_graph(expected, id, edits)
+    }
+
     pub(crate) fn graph_for(&self, track: &TrackView) -> Result<Option<GraphInstance>, String> {
         let Some(reference) = track.generation_graph else {
-            return Ok(None);
+            return self
+                .track_graphs
+                .get(&track.id)
+                .map(|archive| {
+                    archive
+                        .resolve(parhelion_app::GenerationGraphRef {
+                            graph_id: archive.reference().graph_id,
+                            revision: 0,
+                        })
+                        .cloned()
+                        .map(Some)
+                })
+                .unwrap_or(Ok(None));
         };
         let archive = self
             .track_graphs
@@ -114,6 +162,115 @@ impl EditorController {
 mod tests {
     use super::*;
 
+    #[test]
+    fn explicit_dependency_and_template_replacements_keep_old_branches_and_signatures() {
+        let mut editor = EditorController::new("dependency-history", "lead", 480).unwrap();
+        editor
+            .core
+            .session
+            .insert_note(
+                editor.snapshot().history_pin,
+                "lead",
+                NewNote::new("n", 0, 480, 60),
+            )
+            .unwrap();
+        editor
+            .upsert_pin(
+                "n",
+                PinDraft::PitchOffset(vec![parhelion_app::LocalPoint {
+                    offset_tick: 0,
+                    value_milli: 100,
+                }]),
+            )
+            .unwrap();
+        let before = editor.snapshot();
+        let signatures = |editor: &EditorController| {
+            editor
+                .inspect_active_track_pins()
+                .unwrap()
+                .pins
+                .into_iter()
+                .map(|pin| (pin.id, pin.base_digest, pin.points, pin.durations))
+                .collect::<Vec<_>>()
+        };
+        let original_pins = signatures(&editor);
+        let mut unavailable = ChimeraAdapter::new().dag_spec();
+        unavailable.stages[0]
+            .dependency
+            .as_mut()
+            .unwrap()
+            .resources
+            .insert("mandarin-overlay".into(), "not-installed".into());
+        let left = editor
+            .core
+            .replace_template(before.history_pin, "lead", &unavailable)
+            .unwrap()
+            .history_pin;
+        assert_eq!(signatures(&editor), original_pins);
+        let old_graph = editor
+            .core
+            .graph_for(editor.snapshot().track("lead").unwrap())
+            .unwrap()
+            .unwrap();
+        let installed = ChimeraAdapter::new().dag_spec();
+        let right = editor
+            .core
+            .replace_template(left, "lead", &installed)
+            .unwrap()
+            .history_pin;
+        assert_ne!(left, right);
+        assert!(
+            !editor
+                .core
+                .replace_template(right, "lead", &installed)
+                .unwrap()
+                .changed
+        );
+        editor.jump_to(left).unwrap();
+        assert_eq!(
+            editor
+                .core
+                .graph_for(editor.snapshot().track("lead").unwrap())
+                .unwrap()
+                .unwrap()
+                .spec(),
+            old_graph.spec()
+        );
+        assert_eq!(signatures(&editor), original_pins);
+        let mut sibling = installed.clone();
+        sibling
+            .stages
+            .iter_mut()
+            .find(|n| n.id == "pitch_stage")
+            .unwrap()
+            .kind = "chimera.stepped".into();
+        let branch = editor
+            .core
+            .replace_template(left, "lead", &sibling)
+            .unwrap()
+            .history_pin;
+        assert_ne!(branch, right);
+        editor.jump_to(right).unwrap();
+        assert_eq!(
+            editor
+                .core
+                .graph_for(editor.snapshot().track("lead").unwrap())
+                .unwrap()
+                .unwrap()
+                .spec(),
+            &installed
+        );
+        let mut invalid = installed.clone();
+        invalid.edges.clear();
+        assert!(
+            editor
+                .core
+                .replace_template(right, "lead", &invalid)
+                .is_err()
+        );
+        assert_eq!(editor.snapshot().history_pin, right);
+    }
+
     fn replace(kind: &str) -> Vec<Edit> {
         let mut node = ChimeraAdapter::new()
             .dag_spec()
@@ -154,7 +311,10 @@ mod tests {
                 .changed
         );
         assert_eq!(editor.undo().unwrap().history_pin, root);
-        assert_eq!(rendered_kind(&editor), None);
+        assert_eq!(
+            rendered_kind(&editor).as_deref(),
+            Some("chimera.pitch_stage")
+        );
         assert_eq!(editor.redo().unwrap().history_pin, left);
         editor.jump_to(root).unwrap();
         let right = editor

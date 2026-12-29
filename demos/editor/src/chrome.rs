@@ -179,6 +179,7 @@ impl Editor {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(10.0);
                         ui.menu_button("生成归档", |ui| self.generated_archive_menu(ui, ctx));
+                        ui.menu_button("执行依赖", |ui| self.execution_dependencies_menu(ui, ctx));
                         // 最右侧：保存 / 打开 / 导出 WAV
                         let export_r = ui.add_enabled(
                             self.playback.player.has_rendered_audio(),

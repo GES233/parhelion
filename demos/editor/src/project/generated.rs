@@ -377,11 +377,6 @@ mod tests {
         let mut v4: serde_json::Value = serde_json::from_str(&text).unwrap();
         v4["version"] = 4.into();
         v4.as_object_mut().unwrap().remove("generated");
-        assert_eq!(
-            crate::project::decode_project(&v4.to_string(), &unavailable)
-                .unwrap()
-                .session,
-            session
-        );
+        assert!(crate::project::decode_project(&v4.to_string(), &unavailable).is_err());
     }
 }

@@ -1,6 +1,37 @@
 use super::*;
 
 impl Editor {
+    pub(super) fn synchronize_render_context(&mut self) {
+        let current = self.controller.session.snapshot();
+        let preview = self
+            .preview_node
+            .as_ref()
+            .map(|(_, snapshot)| snapshot.clone());
+        let viewed = preview.as_ref().unwrap_or(&current);
+        let graphs = viewed
+            .tracks
+            .iter()
+            .map(|track| {
+                (
+                    track.id.clone(),
+                    self.controller
+                        .graph_for(track)
+                        .map(|graph| graph.map(|g| g.spec().clone())),
+                )
+            })
+            .collect();
+        self.playback
+            .player
+            .synchronize(crate::synth::RenderContext {
+                current,
+                preview,
+                graphs,
+                body: self.playback.voice_body,
+                pitch: self.playback.pitch_engine,
+                rate_bits: self.playback.preview_rate.to_bits(),
+            });
+    }
+
     pub fn build_track_jobs(
         &self,
         snap: &SessionSnapshot,
@@ -77,6 +108,7 @@ impl Editor {
         snapshot: Option<SessionSnapshot>,
         ctx: &egui::Context,
     ) {
+        self.synchronize_render_context();
         let jobs = match jobs {
             Ok(jobs) => jobs,
             Err(error) => return self.flash(error, StatusKind::Error, ctx),
@@ -196,6 +228,7 @@ impl Editor {
     }
 
     pub fn export_wav_now(&mut self, ctx: &egui::Context) {
+        self.synchronize_render_context();
         let path = PathBuf::from(self.files.wav_path.trim());
         match self.playback.player.export_last_wav(&path) {
             Ok(secs) => self.flash(

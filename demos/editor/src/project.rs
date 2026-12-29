@@ -1,7 +1,6 @@
-//! Demo 私有 JSON 工程文件 v5（非 NeumeCore 正式交换格式）。
+//! Demo 私有 JSON 工程文件 v6（非 NeumeCore 正式交换格式）。
 //! 完整保存会话保留窗口内的历史与所有分支图引用，无声库恢复，不重新签署手调。
-//! v5 增加用户明确选择的生成事实归档；v4 完整历史仍可读取。
-//! v1–v3 仍按旧快照格式导入为新撤销根。
+//! v6 锁定节点执行依赖与默认图。不迁移未发布的旧格式。
 
 pub mod generated;
 mod history;
@@ -24,69 +23,13 @@ struct ProjectHistory {
     generated: generated::GeneratedArchive,
 }
 
-use parhelion_app::{LocalPoint, NewNote, NoteContent, PinDraft, PinHost, PinUpsert, SvsSession};
+#[cfg(test)]
+use parhelion_app::{LocalPoint, NewNote, NoteContent, PinDraft, PinUpsert};
+use parhelion_app::{PinHost, SvsSession};
 use serde::{Deserialize, Serialize};
 
 use crate::pipeline::PitchEngineKind;
 use crate::synth::VoiceBody;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ProjectFile {
-    pub version: u32,
-    pub tpqn: u64,
-    #[serde(default)]
-    pub project_tempo_milli_bpm: Option<u64>,
-    #[serde(default)]
-    pub preview_bpm: Option<f64>,
-    pub voice_body: VoiceBody,
-    pub pitch_engine: PitchEngineKind,
-    pub tracks: Vec<SavedTrack>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SavedTrack {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub graph: Option<SavedGraph>,
-    pub id: String,
-    pub notes: Vec<SavedNote>,
-    #[serde(default)]
-    pub pins: Vec<SavedPin>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SavedNote {
-    pub id: String,
-    pub start_tick: u64,
-    pub end_tick: u64,
-    pub pitch: i64,
-    pub lyric: Option<String>,
-    #[serde(default)]
-    pub explicit_phonemes: Option<Vec<(String, String)>>,
-    #[serde(default)]
-    pub melisma_flag: bool,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum SavedPinKind {
-    PitchOffset,
-    ScorePitch,
-    Duration,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SavedPin {
-    pub note_id: String,
-    pub kind: SavedPinKind,
-    #[serde(default)]
-    pub points: Vec<(i64, i64)>,
-    pub duration: Option<(u64, i64)>,
-    #[serde(default)]
-    pub segment_unit: Option<String>,
-    #[serde(default)]
-    pub segment_member: Option<u64>,
-    pub base_digest: String,
-}
 
 pub fn save_project(
     path: &Path,
@@ -150,8 +93,42 @@ pub fn encode_project_with_generated(
             saved_graphs.insert(track.id.clone(), graphs[&track.id].saved_at(reference)?);
         }
     }
+    // Unbound historical tracks still need the exact default graph they used.
+    // This is persistence data, not a new semantic history edge.
+    let mut next_id = graphs
+        .values()
+        .map(|g| g.reference().graph_id)
+        .max()
+        .unwrap_or(0);
+    for node in session.history_nodes() {
+        for track in session
+            .snapshot_at(node.pin)
+            .map_err(|e| e.to_string())?
+            .tracks
+        {
+            if saved_graphs.contains_key(&track.id) {
+                continue;
+            }
+            let archive = if let Some(graph) = graphs.get(&track.id) {
+                graph.clone()
+            } else {
+                use crate::adapter::AcousticAdapter;
+                next_id = next_id.checked_add(1).ok_or("生成图身份耗尽")?;
+                GraphArchive::new(
+                    next_id,
+                    crate::adapter::graph::archive::Template {
+                        provider: "chimera.physical".into(),
+                        version: "chimera.v1".into(),
+                        resources: BTreeMap::new(),
+                        spec: crate::adapter::chimera::ChimeraAdapter::new().dag_spec(),
+                    },
+                )?
+            };
+            saved_graphs.insert(track.id, archive.saved().clone());
+        }
+    }
     let project = ProjectHistory {
-        version: 5,
+        version: 6,
         voice_body,
         pitch_engine,
         history: history::encode(&session.archive()),
@@ -206,6 +183,17 @@ fn decode_history(value: serde_json::Value) -> Result<LoadedProject, String> {
             .ok_or_else(|| format!("轨道 {track} 缺少生成图档案"))?
             .resolve(reference)?;
     }
+    for node in session.history_nodes() {
+        for track in session
+            .snapshot_at(node.pin)
+            .map_err(|e| e.to_string())?
+            .tracks
+        {
+            if !graphs.contains_key(&track.id) {
+                return Err(format!("轨道 {} 缺少锁定的默认图", track.id));
+            }
+        }
+    }
     let snapshot = session.snapshot();
     let initial_track = snapshot
         .tracks
@@ -251,154 +239,79 @@ pub fn load_project(path: &Path, host: &PinHost<'_>) -> Result<LoadedProject, St
 pub fn decode_project(text: &str, host: &PinHost<'_>) -> Result<LoadedProject, String> {
     let value: serde_json::Value =
         serde_json::from_str(text).map_err(|error| format!("解析工程 JSON 失败：{error}"))?;
-    if matches!(
-        value.get("version").and_then(serde_json::Value::as_u64),
-        Some(4 | 5)
-    ) {
-        return decode_history(value);
+    if value.get("version").and_then(serde_json::Value::as_u64) != Some(6) {
+        return Err("不支持的工程格式：需要 JSON v6；未发布旧格式不做迁移".into());
     }
-    let project: ProjectFile =
-        serde_json::from_str(text).map_err(|error| format!("解析工程 JSON 失败：{error}"))?;
-    if !(1..=3).contains(&project.version) {
-        return Err(format!("不支持的工程版本 {}", project.version));
-    }
-    let first_track = project
-        .tracks
-        .first()
-        .ok_or_else(|| "工程文件中没有声乐轨".to_owned())?;
-    let tempo = project.project_tempo_milli_bpm.unwrap_or_else(|| {
-        let bpm = project.preview_bpm.unwrap_or(120.0).clamp(40.0, 240.0);
-        (bpm * 1000.0).round() as u64
-    });
-
-    let mut tracks = Vec::with_capacity(project.tracks.len());
-    let mut initial_pins = Vec::new();
-    let mut graphs = TrackGraphs::new();
-    let mut refs = BTreeMap::new();
-    let mut ids = BTreeSet::new();
-    for saved_track in &project.tracks {
-        if let Some(saved) = &saved_track.graph {
-            if project.version < 3 {
-                return Err("旧工程版本不支持生成图".into());
-            }
-            let archive = saved
-                .clone()
-                .restore()
-                .map_err(|error| format!("轨道 {}：{error}", saved_track.id))?;
-            let reference = archive.reference();
-            if !ids.insert(reference.graph_id) {
-                return Err(format!("重复生成图身份 {}", reference.graph_id));
-            }
-            refs.insert(saved_track.id.clone(), reference);
-            graphs.insert(saved_track.id.clone(), archive);
-        }
-        let mut notes_sorted = saved_track.notes.clone();
-        notes_sorted.sort_by_key(|n| (n.start_tick, n.id.clone()));
-        let mut new_notes = Vec::with_capacity(notes_sorted.len());
-        let mut previous: Option<String> = None;
-        for saved in &notes_sorted {
-            let mut note = NewNote::new(&saved.id, saved.start_tick, saved.end_tick, saved.pitch);
-            note.content = NoteContent {
-                pitch: saved.pitch,
-                lyric: saved.lyric.clone(),
-                explicit_phonemes: saved.explicit_phonemes.clone(),
-                melisma_flag: saved.melisma_flag,
-            };
-            note.after_id = previous.clone();
-            previous = Some(saved.id.clone());
-            new_notes.push(note);
-        }
-        for pin in &saved_track.pins {
-            let draft = match pin.kind {
-                SavedPinKind::PitchOffset => PinDraft::PitchOffset(
-                    pin.points
-                        .iter()
-                        .map(|(offset, value)| LocalPoint {
-                            offset_tick: *offset,
-                            value_milli: *value,
-                        })
-                        .collect(),
-                ),
-                SavedPinKind::ScorePitch => PinDraft::ScorePitch(
-                    pin.points
-                        .iter()
-                        .map(|(offset, value)| LocalPoint {
-                            offset_tick: *offset,
-                            value_milli: *value,
-                        })
-                        .collect(),
-                ),
-                SavedPinKind::Duration => {
-                    let (index, duration_tick) = pin
-                        .duration
-                        .ok_or_else(|| "工程中的时长手调缺少 duration 字段".to_owned())?;
-                    match (&pin.segment_unit, pin.segment_member) {
-                        (Some(unit), Some(member)) => PinDraft::DurationRef {
-                            unit: unit.clone(),
-                            member,
-                            index,
-                            duration_tick,
-                        },
-                        _ => PinDraft::Duration {
-                            index,
-                            duration_tick,
-                        },
-                    }
-                }
-            };
-            let mut upsert = PinUpsert::new(&saved_track.id, &pin.note_id, draft);
-            upsert.base_digest = if pin.base_digest.is_empty() {
-                None
-            } else {
-                Some(pin.base_digest.clone())
-            };
-            initial_pins.push(upsert);
-        }
-        tracks.push(parhelion_app::InitialTrack {
-            id: saved_track.id.clone(),
-            notes: new_notes,
-        });
-    }
-
-    let session = SvsSession::from_score_with_graphs(
-        "loaded-project",
-        tracks,
-        project.tpqn,
-        Some(tempo),
-        initial_pins,
-        host,
-        &refs,
-    )
-    .map_err(|error| format!("重建工程会话失败：{error}"))?;
-
-    let mut non_effective_pins = 0usize;
-    for track in &session.snapshot().tracks {
-        let check = session
-            .inspect_pins(&track.id, host)
-            .map_err(|error| format!("恢复手调后检查失败：{error}"))?;
-        non_effective_pins += check
-            .pins
-            .iter()
-            .filter(|pin| pin.status != parhelion_app::PinStatus::Effective)
-            .count();
-    }
-
-    Ok(LoadedProject {
-        generated: generated::GeneratedArchive::default(),
-        graphs,
-        session,
-        project_tempo_milli_bpm: tempo,
-        voice_body: project.voice_body,
-        pitch_engine: project.pitch_engine,
-        initial_track: first_track.id.clone(),
-        non_effective_pins: Some(non_effective_pins),
-    })
+    let _ = host;
+    decode_history(value)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use parhelion_host::{WorkspaceScopedMinter, pin_base_digest};
+
+    #[test]
+    fn unbound_defaults_keep_missing_dependencies_on_load_and_resave() {
+        let minter = WorkspaceScopedMinter::new("locked-default").unwrap();
+        let mint = |scope, index| minter.mint(scope, index);
+        let host = make_host(&mint, &phonemes);
+        let mut session = SvsSession::new("locked-default", "lead", 480).unwrap();
+        session
+            .insert_note(session.history_pin(), "lead", NewNote::new("n", 0, 120, 60))
+            .unwrap();
+        let text = encode_project(
+            &session,
+            &TrackGraphs::new(),
+            VoiceBody::Female,
+            PitchEngineKind::Portamento,
+            &host,
+        )
+        .unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        value["graphs"]["lead"]["template"]["spec"]["stages"][0]["dependency"]["resources"]["mandarin-overlay"] =
+            "uninstalled-dictionary".into();
+        let loaded = decode_project(&value.to_string(), &host).unwrap();
+        assert_eq!(loaded.session, session);
+        let default = loaded.graphs["lead"].current().clone();
+        let job = crate::pipeline::RenderJob {
+            graph: Some(default.clone()),
+            notes: session.snapshot().track("lead").unwrap().notes.clone(),
+            tpqn: 480,
+            bpm: 120.0,
+            body: VoiceBody::Female,
+            pitch_engine: PitchEngineKind::Portamento,
+            pitch_offsets: Vec::new(),
+            score_pitches: Vec::new(),
+            duration_overrides: Vec::new(),
+            start_tick: 0,
+        };
+        let failure = crate::pipeline::run_pipeline(
+            &job,
+            Default::default(),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .err()
+        .unwrap();
+        assert!(failure.contains("phonemize") && failure.contains("依赖不匹配"));
+        let saved = encode_project(
+            &loaded.session,
+            &loaded.graphs,
+            loaded.voice_body,
+            loaded.pitch_engine,
+            &host,
+        )
+        .unwrap();
+        let restored = decode_project(&saved, &host).unwrap();
+        assert_eq!(restored.graphs["lead"].current().spec(), default.spec());
+        value["graphs"].as_object_mut().unwrap().remove("lead");
+        assert!(
+            decode_project(&value.to_string(), &host)
+                .err()
+                .unwrap()
+                .contains("默认图")
+        );
+    }
 
     fn phonemes(c: &NoteContent) -> Option<Vec<String>> {
         if c.melisma_flag {
@@ -567,9 +480,7 @@ mod tests {
         });
         for version in [1, 2, 3] {
             legacy["version"] = version.into();
-            let loaded = decode_project(&legacy.to_string(), &host).unwrap();
-            assert!(loaded.graphs.is_empty());
-            assert_eq!(loaded.session.history_pin().value(), 0);
+            assert!(decode_project(&legacy.to_string(), &host).is_err());
         }
         let mut graph = crate::adapter::graph::archive::test_archive();
         let mut node = graph.current().spec().stages[0].clone();
@@ -580,7 +491,7 @@ mod tests {
         let reference = graph.reference();
         let mut graphs = TrackGraphs::from([("lead".into(), graph)]);
         let unbound = encode(&session, &graphs).unwrap();
-        assert!(decode_project(&unbound, &host).unwrap().graphs.is_empty());
+        assert_eq!(decode_project(&unbound, &host).unwrap().graphs.len(), 1);
         session
             .set_generation_graph(session.history_pin(), "lead", Some(reference))
             .unwrap();

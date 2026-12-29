@@ -304,8 +304,8 @@ impl EditorController {
         let mint_id = |seq: u64, idx: u64| minter.mint(seq, idx);
         let host = PinHost {
             digest: &parhelion_host::pin_base_digest,
-            voicebank_digest: Some(vb_digest.as_str()),
-            phonology_digest: Some(ph_digest.as_str()),
+            voicebank_digest: vb_digest.as_deref(),
+            phonology_digest: ph_digest.as_deref(),
             phonemes: &phonemes,
             mint_id: &mint_id,
         };
@@ -327,8 +327,8 @@ impl EditorController {
         let mint_id = |seq: u64, idx: u64| self.minter.mint(seq, idx);
         let host = PinHost {
             digest: &parhelion_host::pin_base_digest,
-            voicebank_digest: Some(vb_digest.as_str()),
-            phonology_digest: Some(ph_digest.as_str()),
+            voicebank_digest: vb_digest.as_deref(),
+            phonology_digest: ph_digest.as_deref(),
             phonemes: &phonemes,
             mint_id: &mint_id,
         };
@@ -360,8 +360,8 @@ impl EditorController {
         let mint_id = |seq: u64, idx: u64| self.minter.mint(seq, idx);
         let host = PinHost {
             digest: &parhelion_host::pin_base_digest,
-            voicebank_digest: Some(vb_digest.as_str()),
-            phonology_digest: Some(ph_digest.as_str()),
+            voicebank_digest: vb_digest.as_deref(),
+            phonology_digest: ph_digest.as_deref(),
             phonemes: &phonemes,
             mint_id: &mint_id,
         };
@@ -443,6 +443,7 @@ mod tests {
         fn dag_spec(&self) -> DagSpec {
             DagSpec {
                 stages: vec![StageNodeSpec {
+                    dependency: None,
                     id: "render".into(),
                     kind: "render".into(),
                     params: Default::default(),
@@ -461,12 +462,12 @@ mod tests {
             vec![]
         }
 
-        fn voicebank_digest(&self) -> String {
-            "mock.vb.v1".into()
+        fn voicebank_digest(&self) -> Option<String> {
+            Some("mock.vb.v1".into())
         }
 
-        fn phonology_digest(&self) -> String {
-            "mock.ph.v1".into()
+        fn phonology_digest(&self) -> Option<String> {
+            Some("mock.ph.v1".into())
         }
 
         fn render_waveform(

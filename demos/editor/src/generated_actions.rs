@@ -2,7 +2,89 @@ use super::*;
 use project::generated::Fact;
 
 impl Editor {
+    pub(super) fn execution_dependencies_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        use crate::adapter::{AcousticAdapter, chimera::ChimeraAdapter, dependencies, graph::Edit};
+        let snapshot = self
+            .preview_node
+            .as_ref()
+            .map(|(_, s)| s.clone())
+            .unwrap_or_else(|| self.controller.session.snapshot());
+        let Some(track) = snapshot.track(&self.editing.track) else {
+            return;
+        };
+        let graph = match self.controller.graph_for(track) {
+            Ok(Some(graph)) => graph,
+            Ok(None) => ChimeraAdapter::new()
+                .dag_spec()
+                .instantiate()
+                .expect("built-in graph"),
+            Err(error) => {
+                ui.label(error);
+                return;
+            }
+        };
+        ui.label("当前轨道 · 依赖检查不运行合成");
+        let mut replacement = None;
+        for node in &graph.spec().stages {
+            let installed = dependencies::select_installed(node);
+            let matches = installed
+                .as_ref()
+                .is_ok_and(|next| next.dependency == node.dependency);
+            ui.collapsing(
+                format!(
+                    "{} · {}",
+                    node.label,
+                    if matches { "匹配" } else { "不可执行" }
+                ),
+                |ui| {
+                    ui.label(format!("实现：{}", node.kind));
+                    ui.label(format!("工程要求：{:?}", node.dependency));
+                    match &installed {
+                        Ok(next) => {
+                            ui.label(format!("已安装：{:?}", next.dependency));
+                            if ui
+                                .add_enabled(
+                                    !matches && self.preview_node.is_none(),
+                                    egui::Button::new("此节点改用已安装版本（可撤销）"),
+                                )
+                                .clicked()
+                            {
+                                replacement = Some(next.clone());
+                            }
+                        }
+                        Err(error) => {
+                            ui.label(error);
+                        }
+                    }
+                },
+            );
+        }
+        if let Some(node) = replacement {
+            let result = self.controller.edit_graph(
+                snapshot.history_pin,
+                &track.id,
+                vec![Edit::Replace(node)],
+            );
+            self.report_edit(result, "已记录依赖更换；原分支与手调签名保留", ctx);
+        }
+        ui.separator();
+        if ui
+            .add_enabled(
+                self.preview_node.is_none(),
+                egui::Button::new("当前轨道改用已安装 Chimera 默认图（可撤销）"),
+            )
+            .clicked()
+        {
+            let template = ChimeraAdapter::new().dag_spec();
+            let result =
+                self.controller
+                    .replace_template(snapshot.history_pin, &track.id, &template);
+            self.report_edit(result, "已记录模板更换；原分支仍可重访", ctx);
+        }
+    }
+
     pub(super) fn generated_archive_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        self.synchronize_render_context();
         ui.set_min_width(330.0);
         ui.label("选择保留最近一次成功渲染的产物，随工程保存。");
         let mut chosen = None;

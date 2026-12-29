@@ -92,10 +92,9 @@ fn demo() -> Result<(), parhelion_app::AppError> {
 
 ## 尚未在纯应用层提供的能力
 
-- 工程文件格式读写与版本迁移属于宿主适配（demo 的 JSON v5 在 `demos/editor/src/project.rs`，
+- 工程文件格式读写与版本迁移属于宿主适配（demo 的 JSON v6 在 `demos/editor/src/project.rs`，
   完整历史编解码在 `src/project/history.rs`，可选生成归档在 `src/project/generated.rs`；
-  v4 完整历史可直接读取，v1–v3 旧快照仍通过 `from_score_with_graphs`
-  恢复干净撤销根）；`parhelion-app` 不读写文件系统，也不依赖 JSON。
+  v6 还锁定默认图及节点依赖，未发布旧格式不做迁移）；`parhelion-app` 不读写文件系统，也不依赖 JSON。
 - 音频合成、声卡播放、Chimera 模型调用与 UI 均不属于 `parhelion-app`；demo 通过显式端口与
   独立宿主 crate 组合这些能力。
 - 删除整条声乐轨不在当前应用层契约内。

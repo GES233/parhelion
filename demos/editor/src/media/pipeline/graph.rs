@@ -265,10 +265,12 @@ impl Stage<Value> for Operator {
     }
 
     fn identity(&self) -> Identity {
-        Identity {
-            version: "chimera.v1".into(),
-            resources: BTreeMap::new(),
-        }
+        self.verified_identity()
+            .expect("identity verified before execution")
+    }
+
+    fn verified_identity(&self) -> Result<Identity, String> {
+        crate::adapter::dependencies::installed(&self.schema.kind)
     }
 
     fn validate(&self, node: &StageNodeSpec) -> Result<(), String> {

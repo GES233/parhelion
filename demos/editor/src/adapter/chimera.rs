@@ -67,6 +67,7 @@ impl AcousticAdapter for ChimeraAdapter {
     fn dag_spec(&self) -> DagSpec {
         use PortType::*;
         let stage = |id: &str, label: &str, inputs, outputs, supported_pins| StageNodeSpec {
+            dependency: crate::adapter::dependencies::installed(&format!("chimera.{id}")).ok(),
             id: id.into(),
             kind: format!("chimera.{id}"),
             params: Default::default(),
@@ -196,12 +197,12 @@ impl AcousticAdapter for ChimeraAdapter {
         ]
     }
 
-    fn voicebank_digest(&self) -> String {
-        "chimera.physical-model.preview.v1".into()
+    fn voicebank_digest(&self) -> Option<String> {
+        super::dependencies::voicebank_digest().map(str::to_owned)
     }
 
-    fn phonology_digest(&self) -> String {
-        "parhelion.mandarin.phonology.v1".into()
+    fn phonology_digest(&self) -> Option<String> {
+        super::dependencies::phonology_digest().map(str::to_owned)
     }
 
     fn render_waveform(

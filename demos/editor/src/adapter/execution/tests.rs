@@ -82,6 +82,10 @@ fn edge(from: &str, to: &str, port: &str) -> DagEdge {
 fn diamond() -> DagSpec {
     let input = |name: &str| PortSpec::required(name, PortType::PitchCurve);
     let node = |id: &str, kind: &str, inputs, output| StageNodeSpec {
+        dependency: Some(Identity {
+            version: "1".into(),
+            resources: BTreeMap::new(),
+        }),
         id: id.into(),
         kind: kind.into(),
         label: id.into(),
@@ -124,6 +128,110 @@ fn diamond() -> DagSpec {
 }
 
 const SCORE: Sample = Sample(PortType::Score, 3);
+
+#[test]
+fn dependencies_are_target_local_and_checked_even_with_warm_cache() {
+    let calls = Calls::default();
+    let registry = registry(&calls);
+    let mut graph = diamond();
+    let cancel = AtomicBool::new(false);
+    let mut cache = Cache::new();
+    assert!(
+        graph
+            .compile(Target::Terminal, &registry)
+            .unwrap()
+            .cached(&SCORE, &cancel, &mut cache)
+            .output
+            .is_ok()
+    );
+    calls.take();
+    graph.stages[3]
+        .dependency
+        .as_mut()
+        .unwrap()
+        .resources
+        .insert("voice".into(), "missing-content".into());
+    assert!(
+        graph
+            .compile(Target::Terminal, &registry)
+            .err()
+            .unwrap()
+            .contains("synth")
+    );
+    let analysis = graph
+        .compile(Target::Output("left", "out"), &registry)
+        .unwrap()
+        .cached(&SCORE, &cancel, &mut cache);
+    assert_eq!(analysis.output, Ok(curve(6)));
+    assert!(calls.borrow().is_empty());
+    graph.stages[0].dependency = None;
+    assert!(
+        graph
+            .compile(Target::Output("left", "out"), &registry)
+            .err()
+            .unwrap()
+            .contains("锁定")
+    );
+    assert!(calls.borrow().is_empty());
+}
+
+struct InstalledProbe {
+    probe: Probe,
+    installed: Rc<RefCell<Identity>>,
+}
+
+impl Stage<Sample> for InstalledProbe {
+    fn identity(&self) -> Identity {
+        self.installed.borrow().clone()
+    }
+    fn validate(&self, node: &StageNodeSpec) -> Result<(), String> {
+        self.probe.validate(node)
+    }
+    fn run(
+        &self,
+        node: &StageNodeSpec,
+        inputs: &BTreeMap<&str, &Sample>,
+        cancel: &AtomicBool,
+    ) -> Result<BTreeMap<String, Sample>, String> {
+        self.probe.run(node, inputs, cancel)
+    }
+}
+
+#[test]
+fn changed_installation_rejects_old_plan_and_explicit_upgrade_keeps_pin_pending() {
+    let calls = Calls::default();
+    let mut registry = registry(&calls);
+    let installed = Rc::new(RefCell::new(Probe(calls.clone()).identity()));
+    registry.insert(
+        "double".into(),
+        Box::new(InstalledProbe {
+            probe: Probe(calls.clone()),
+            installed: installed.clone(),
+        }),
+    );
+    let graph = diamond();
+    let cancel = AtomicBool::new(false);
+    let plan = graph.compile(Target::Terminal, &registry).unwrap();
+    installed.borrow_mut().version = "2".into();
+    let result = plan.execute(&SCORE, &cancel);
+    assert!(matches!(result.output, Err(Failure::Invalid(_))));
+    assert!(calls.borrow().is_empty());
+    drop(plan);
+    let mut runtime = Runtime::new(graph.instantiate().unwrap(), SCORE, registry);
+    let address = ("left".into(), "out".into());
+    runtime
+        .attach(address.clone(), curve(6), curve(90))
+        .unwrap();
+    let mut node = graph.stages[2].clone();
+    node.dependency = Some(installed.borrow().clone());
+    runtime.commit(vec![Edit::Replace(node)]).unwrap();
+    assert_eq!(runtime.review(&address), Ok(None));
+    assert!(calls.borrow().is_empty());
+    runtime.preview(&cancel).unwrap();
+    assert_eq!(runtime.review(&address), Ok(None));
+    assert_eq!(runtime.check(&address, &cancel), Ok(Decision::Accepted));
+    assert_eq!(graph.stages[2].dependency.as_ref().unwrap().version, "1");
+}
 
 fn curve(number: i32) -> Sample {
     Sample(PortType::PitchCurve, number)

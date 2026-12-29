@@ -9,6 +9,7 @@
 //! 3. 最终统一汇流输出为定采样率 PCM 波形（[`WaveformOutput`]），交给通用的混音与播放层。
 
 pub mod chimera;
+pub mod dependencies;
 pub mod execution;
 pub mod graph;
 
@@ -121,6 +122,8 @@ pub struct ExtraInputSpec {
 pub struct StageNodeSpec {
     pub id: String,
     pub kind: String,
+    /// Expected installed implementation and resource content, owned by this graph revision.
+    pub dependency: Option<execution::Identity>,
     pub params: BTreeMap<String, ExtraValue>,
     pub label: String,
     pub inputs: Vec<PortSpec>,
@@ -174,6 +177,11 @@ impl DagSpec {
             }
             if stage.kind.trim().is_empty() {
                 return Err(format!("节点 {} 缺少类型", stage.id));
+            }
+            if let Some(identity) = &stage.dependency {
+                identity
+                    .validate()
+                    .map_err(|error| format!("{}: {error}", stage.id))?;
             }
             for (key, value) in &stage.params {
                 if key.trim().is_empty()
@@ -355,8 +363,8 @@ pub trait AcousticAdapter: Send + Sync {
     fn display_name(&self) -> &'static str;
     fn dag_spec(&self) -> DagSpec;
     fn extra_inputs(&self) -> Vec<ExtraInputSpec>;
-    fn voicebank_digest(&self) -> String;
-    fn phonology_digest(&self) -> String;
+    fn voicebank_digest(&self) -> Option<String>;
+    fn phonology_digest(&self) -> Option<String>;
     fn render_waveform(
         &self,
         request: &RenderRequest,
@@ -409,6 +417,7 @@ mod tests {
             DagSpec {
                 stages: vec![
                     StageNodeSpec {
+                        dependency: None,
                         id: "resampler".into(),
                         kind: "resampler".into(),
                         params: Default::default(),
@@ -421,6 +430,7 @@ mod tests {
                         supported_pins: vec![PinKind::PitchOffset],
                     },
                     StageNodeSpec {
+                        dependency: None,
                         id: "wavtool".into(),
                         kind: "wavtool".into(),
                         params: Default::default(),
@@ -451,12 +461,12 @@ mod tests {
             }]
         }
 
-        fn voicebank_digest(&self) -> String {
-            "utau.mock.vb.v1".into()
+        fn voicebank_digest(&self) -> Option<String> {
+            Some("utau.mock.vb.v1".into())
         }
 
-        fn phonology_digest(&self) -> String {
-            "utau.mock.oto.v1".into()
+        fn phonology_digest(&self) -> Option<String> {
+            Some("utau.mock.oto.v1".into())
         }
 
         fn render_waveform(
@@ -479,6 +489,7 @@ mod tests {
         let cyclic = DagSpec {
             stages: vec![
                 StageNodeSpec {
+                    dependency: None,
                     id: "a".into(),
                     kind: "a".into(),
                     params: Default::default(),
@@ -488,6 +499,7 @@ mod tests {
                     supported_pins: vec![],
                 },
                 StageNodeSpec {
+                    dependency: None,
                     id: "b".into(),
                     kind: "b".into(),
                     params: Default::default(),
@@ -522,6 +534,7 @@ mod tests {
         let mismatch = DagSpec {
             stages: vec![
                 StageNodeSpec {
+                    dependency: None,
                     id: "a".into(),
                     kind: "a".into(),
                     params: Default::default(),
@@ -531,6 +544,7 @@ mod tests {
                     supported_pins: vec![],
                 },
                 StageNodeSpec {
+                    dependency: None,
                     id: "b".into(),
                     kind: "b".into(),
                     params: Default::default(),

@@ -15,6 +15,10 @@ pub trait Stage<Value: Artifact> {
         None
     }
     fn identity(&self) -> Identity;
+    /// Hosts must report the identity of the resources actually loaded for execution.
+    fn verified_identity(&self) -> Result<Identity, String> {
+        Ok(self.identity())
+    }
     fn validate(&self, node: &StageNodeSpec) -> Result<(), String>;
 
     fn run(
@@ -25,10 +29,40 @@ pub trait Stage<Value: Artifact> {
     ) -> Result<BTreeMap<String, Value>, String>;
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Identity {
     pub version: String,
     pub resources: BTreeMap<String, String>,
+}
+
+impl Identity {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.version.trim().is_empty()
+            || self
+                .resources
+                .iter()
+                .any(|(key, value)| key.trim().is_empty() || value.trim().is_empty())
+        {
+            return Err("依赖缺少版本或资源内容摘要".into());
+        }
+        Ok(())
+    }
+
+    fn verify(&self, node: &StageNodeSpec) -> Result<(), String> {
+        self.validate()?;
+        let expected = node
+            .dependency
+            .as_ref()
+            .ok_or_else(|| format!("节点 {} 缺少依赖锁定信息，请显式选择已安装依赖", node.id))?;
+        if expected != self {
+            return Err(format!(
+                "节点 {} ({}) 依赖不匹配：工程要求 {:?}，已安装 {:?}",
+                node.id, node.kind, expected, self
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub type Registry<Value> = BTreeMap<String, Box<dyn Stage<Value>>>;
@@ -42,6 +76,7 @@ struct Step<'a, Value> {
     node: &'a StageNodeSpec,
     implementation: &'a dyn Stage<Value>,
     incoming: Vec<&'a DagEdge>,
+    identity: Identity,
 }
 
 pub struct Plan<'a, Value> {
@@ -101,10 +136,15 @@ impl DagSpec {
             implementation
                 .validate(node)
                 .map_err(|error| format!("{}: {error}", node.id))?;
+            let identity = implementation
+                .verified_identity()
+                .map_err(|error| format!("{}: {error}", node.id))?;
+            identity.verify(node)?;
             steps.push(Step {
                 node,
                 implementation: implementation.as_ref(),
                 incoming: edges,
+                identity,
             });
         }
         steps.reverse();
@@ -168,6 +208,21 @@ impl<Value: Artifact> Plan<'_, Value> {
             }
         };
         let mut results = BTreeMap::<&str, BTreeMap<String, Value>>::new();
+        // Recheck before cache lookup or any stage runs: plans may outlive host resource changes.
+        for step in &self.steps {
+            check()?;
+            let actual = step
+                .implementation
+                .verified_identity()
+                .map_err(Failure::Invalid)?;
+            actual.verify(step.node).map_err(Failure::Invalid)?;
+            if actual != step.identity {
+                return Err(Failure::Invalid(format!(
+                    "{}: 执行依赖在编译后发生变化",
+                    step.node.id
+                )));
+            }
+        }
         for step in &self.steps {
             check()?;
             let node = step.node;
@@ -194,7 +249,7 @@ impl<Value: Artifact> Plan<'_, Value> {
                     })?;
                 inputs.insert(edge.to_port.as_str(), value);
             }
-            let identity = step.implementation.identity();
+            let identity = step.identity.clone();
             let context = step.implementation.context();
             if let Some(hit) = cache
                 .get(&node.id)

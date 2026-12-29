@@ -5,6 +5,7 @@ fn template() -> DagSpec {
     DagSpec {
         stages: vec![
             StageNodeSpec {
+                dependency: None,
                 id: "pitch".into(),
                 kind: "linear".into(),
                 label: "Pitch".into(),
@@ -17,6 +18,7 @@ fn template() -> DagSpec {
                 outputs: vec![PortSpec::required("curve", PortType::PitchCurve)],
             },
             StageNodeSpec {
+                dependency: None,
                 id: "voice".into(),
                 kind: "synth".into(),
                 label: "Voice".into(),

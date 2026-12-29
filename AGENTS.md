@@ -141,10 +141,10 @@ M7 已完整通过：`Generic` 61 条、`Anchor` 25 条与 `GridAnchor` 24 条�
 NeumeCore 的数值游标扫掠定律，应用层不另造历史语义。
 
 G5.4 已完成：应用层 `archive` / `from_archive` 提供纯宿主持久化边界，校验全部保留分支
-及 checkpoint。编辑器 JSON v5 保存完整历史窗口与所有分支图引用，无原声库也能恢复
+及 checkpoint。编辑器 JSON v6 保存完整历史窗口与所有分支图引用，无原声库也能恢复
 编辑状态和原签名手调；既有窗口压缩规则不变。G5.6 已支持显式选择生成事实归档与离线
-查看/播放，归档独立于缓存，尚不自动归档手调底料。下一步见 `demos/editor/graph-plan.md`
-的 G5.5（依赖身份核验与渲染隔离）。
+查看/播放，归档独立于缓存，尚不自动归档手调底料。G5.5 已接入目标局部依赖核验、过期结果隔离与显式依赖/模板更换。
+下一步见 `demos/editor/graph-plan.md` 的 G5.7 组合验收；未发布的旧 JSON 格式不做迁移。
 
 桌面交互原型在独立 workspace `demos/editor`（直接调用 `parhelion-app` 与显式宿主端口，
 用 Chimera 物理建模做主唱+和声多轨立体声即时试听与 48kHz 双声道 WAV 导出，支持工程 JSON

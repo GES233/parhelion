@@ -58,6 +58,17 @@ pub enum PlaybackState {
     Playing,
 }
 
+/// UI submission context, including non-history audition controls and the viewed branch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderContext {
+    pub current: parhelion_app::SessionSnapshot,
+    pub preview: Option<parhelion_app::SessionSnapshot>,
+    pub graphs: Vec<(String, Result<Option<crate::adapter::DagSpec>, String>)>,
+    pub body: VoiceBody,
+    pub pitch: crate::pipeline::PitchEngineKind,
+    pub rate_bits: u32,
+}
+
 enum AudioCmd {
     Play(Vec<f32>),
     Stop,
@@ -119,6 +130,7 @@ impl Source for TrackedSamples {
 }
 
 pub struct AudioPlayer {
+    context: Option<RenderContext>,
     generated: Vec<crate::project::generated::Candidate>,
     audio_tx: Option<Sender<AudioCmd>>,
     audio_err_rx: Option<Receiver<String>>,
@@ -226,6 +238,7 @@ impl AudioPlayer {
         played_samples: Arc<AtomicU64>,
     ) -> Self {
         Self {
+            context: None,
             generated: Vec::new(),
             audio_tx,
             audio_err_rx,
@@ -300,6 +313,19 @@ impl AudioPlayer {
         &self.generated
     }
 
+    /// Drop the receiver as well as setting cancellation: a completed late worker cannot publish.
+    pub fn synchronize(&mut self, context: RenderContext) -> bool {
+        if self.context.as_ref() == Some(&context) {
+            return false;
+        }
+        let changed = self.context.is_some();
+        if changed && !self.archived_playback {
+            self.clear_project();
+        }
+        self.context = Some(context);
+        changed
+    }
+
     /// Project boundaries discard transient results, never durable project archives.
     pub fn clear_project(&mut self) {
         self.stop();
@@ -310,6 +336,7 @@ impl AudioPlayer {
         self.last_duration_sec = 0.0;
         self.last_start_tick = 0;
         self.archived_playback = false;
+        self.context = None;
     }
 
     pub fn play_archived(
@@ -360,6 +387,9 @@ impl AudioPlayer {
         self.stop();
         self.archived_playback = false;
         self.generated.clear();
+        self.last_samples = None;
+        self.last_peaks.clear();
+        self.last_duration_sec = 0.0;
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_worker = Arc::clone(&cancel);
@@ -460,6 +490,88 @@ mod generated_tests {
         project::generated::{Fact, GeneratedArchive, Source},
     };
     use parhelion_app::{NewNote, NoteContent, SvsSession};
+
+    fn context() -> RenderContext {
+        RenderContext {
+            current: SvsSession::new("isolation", "lead", 480)
+                .unwrap()
+                .snapshot(),
+            preview: None,
+            graphs: Vec::new(),
+            body: VoiceBody::Female,
+            pitch: PitchEngineKind::Portamento,
+            rate_bits: 1.0f32.to_bits(),
+        }
+    }
+
+    fn ready(player: &mut AudioPlayer) -> Sender<Result<MultiRenderOut, String>> {
+        let (tx, rx) = mpsc::channel();
+        player.pending = Some(PendingRender {
+            rx,
+            cancel: Arc::new(AtomicBool::new(false)),
+        });
+        tx
+    }
+
+    fn output() -> MultiRenderOut {
+        MultiRenderOut {
+            generated: Vec::new(),
+            interleaved: vec![0.1, 0.1],
+            peaks: vec![0.1],
+            duration_sec: 1.0 / SAMPLE_RATE as f64,
+            summary: "test".into(),
+            caches: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn late_success_and_failure_cannot_publish_after_branch_graph_or_control_changes() {
+        let original = context();
+        let mut branch = original.clone();
+        branch.preview = Some(original.current.clone());
+        let mut graph = original.clone();
+        graph
+            .graphs
+            .push(("lead".into(), Err("graph revision changed".into())));
+        let mut voice = original.clone();
+        voice.body = VoiceBody::Male;
+        let mut rate = original.clone();
+        rate.rate_bits = 1.2f32.to_bits();
+        let mut pitch = original.clone();
+        pitch.pitch = PitchEngineKind::SteppedAutoTune;
+        let mut session = SvsSession::new("isolation", "lead", 480).unwrap();
+        session
+            .insert_note(session.history_pin(), "lead", NewNote::new("n", 0, 120, 60))
+            .unwrap();
+        let mut edited = original.clone();
+        edited.current = session.snapshot();
+        for changed in [branch, graph, voice, rate, pitch, edited] {
+            for success in [false, true] {
+                let mut player = AudioPlayer::offline_only();
+                player.synchronize(original.clone());
+                let tx = ready(&mut player);
+                tx.send(if success {
+                    Ok(output())
+                } else {
+                    Err("old failure".into())
+                })
+                .ok()
+                .unwrap();
+                assert!(player.synchronize(changed.clone()));
+                assert!(player.poll().is_none());
+                assert!(!player.has_rendered_audio());
+                assert!(player.peaks().is_empty());
+                assert!(player.generated().is_empty());
+                assert!(tx.send(Ok(output())).is_err());
+                let current = ready(&mut player);
+                current.send(Ok(output())).ok().unwrap();
+                assert!(player.poll().unwrap().is_ok());
+                assert!(player.has_rendered_audio());
+                player.synchronize(original.clone());
+                assert!(!player.has_rendered_audio());
+            }
+        }
+    }
 
     fn complete(player: &mut AudioPlayer) {
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
@@ -703,10 +815,8 @@ pub fn load_mandarin_lexicon() -> MandarinLexicon {
 长大\tzhang3 da4
 ";
     lex.load(BUILTIN_MANDARIN);
-    if let Ok(path) = std::env::var("CHIMERA_MANDARIN_DICT")
-        && let Ok(text) = std::fs::read_to_string(path)
-    {
-        lex.load(&text);
+    if let Ok(text) = crate::adapter::dependencies::dictionary() {
+        lex.load(text);
     }
     lex
 }
