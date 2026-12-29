@@ -14,13 +14,15 @@ use parhelion_app::{
 
 use crate::{
     BottomLane, BoundaryHit, CurveStroke, DurationBoundaryDrag, Editor, HIGH_PITCH, InlineLyric,
-    InspectorTab, KEY_GUTTER, LOW_PITCH, NoteDragKind, NoteDragState, ParamPointDrag, RULER_H,
-    StatusKind, TimelineGeom, ToolMode, app_error_zh, curve, history_label_zh,
+    InspectorTab, KEY_GUTTER, LOW_PITCH, NoteDragKind, NoteDragState, PX_PER_BEAT_DEFAULT,
+    PX_PER_BEAT_MAX, PX_PER_BEAT_MIN, ParamPointDrag, RULER_H, StatusKind, TimelineGeom, ToolMode,
+    app_error_zh, curve, history_label_zh,
     icons::{self, Icon},
     phonetics::{self, SegmentRole},
     pipeline::LEAD_IN_SEC,
     synth::PlaybackState,
     theme::*,
+    track_accent_for, track_display_name,
 };
 
 const TPQN_F: f64 = 480.0;
@@ -31,6 +33,20 @@ fn cr(r: f32) -> CornerRadius {
 
 fn is_black_key(pitch: i64) -> bool {
     matches!(pitch.rem_euclid(12), 1 | 3 | 6 | 8 | 10)
+}
+
+/// 卷帘内唯一的歌词文本规则：连音延续画短横，缺词画占位横线，绝不为参考音符加前缀符号。
+fn note_lyric_text(note: &NoteView) -> String {
+    if note.content.melisma_flag {
+        "–".to_owned()
+    } else {
+        note.content
+            .lyric
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("—")
+            .to_owned()
+    }
 }
 
 /// D 大调音阶（默认示例的调内高亮）：D E F# G A B C#。
@@ -291,7 +307,7 @@ impl Editor {
                     ((max_tick as f64 + 720.0) - self.view.view_start_tick).max(1920.0);
                 let usable_w = (area.width() - KEY_GUTTER - 16.0).max(240.0);
                 let raw_ppb = (usable_w * 480.0 / span_ticks as f32 * 2.0).round() / 2.0;
-                self.view.px_per_beat = raw_ppb.clamp(32.0, 160.0);
+                self.view.px_per_beat = raw_ppb.clamp(PX_PER_BEAT_MIN, PX_PER_BEAT_MAX);
                 self.view.top_pitch = (max_p + 5)
                     .max(min_p + 12)
                     .clamp(LOW_PITCH + 12, HIGH_PITCH + 2);
@@ -640,5 +656,26 @@ mod tests {
                 .iter()
                 .any(|p| p.offset_tick == 200 && p.value_milli == 300)
         );
+    }
+
+    #[test]
+    fn lyric_label_never_invents_prefix_and_keeps_melisma_and_empty_fallback() {
+        let note = |lyric: Option<&str>, melisma_flag: bool| NoteView {
+            id: "n".to_owned(),
+            start_tick: 0,
+            end_tick: 480,
+            content: NoteContent {
+                pitch: 60,
+                lyric: lyric.map(str::to_owned),
+                explicit_phonemes: None,
+                melisma_flag,
+            },
+        };
+        assert_eq!(note_lyric_text(&note(Some("啊"), false)), "啊");
+        // 其他轨参考音符使用同一规则：不得为歌词添加前缀符号冒充文字内容。
+        assert_eq!(note_lyric_text(&note(Some("窗"), false)), "窗");
+        assert_eq!(note_lyric_text(&note(None, false)), "—");
+        assert_eq!(note_lyric_text(&note(Some(""), false)), "—");
+        assert_eq!(note_lyric_text(&note(Some("云"), true)), "–");
     }
 }

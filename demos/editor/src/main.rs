@@ -67,6 +67,10 @@ pub const RULER_H: f32 = 34.0;
 pub const LOW_PITCH: i64 = 36;
 pub const HIGH_PITCH: i64 = 88;
 pub const VISIBLE_PITCH_ROWS: i64 = 19;
+/// 横向缩放的唯一范围与百分比基准，工具栏、滚轮与适应视图共用。
+pub const PX_PER_BEAT_DEFAULT: f32 = 76.0;
+pub const PX_PER_BEAT_MIN: f32 = 28.0;
+pub const PX_PER_BEAT_MAX: f32 = 260.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ToolMode {
@@ -591,6 +595,15 @@ pub fn track_display_name(id: &str) -> String {
         "harmony" => "和声伴唱".to_owned(),
         other => other.to_owned(),
     }
+}
+
+/// 按轨道在工程中的顺序取强调色；未知轨道退回主色。
+pub fn track_accent_for(snap: &SessionSnapshot, track_id: &str) -> Color32 {
+    snap.tracks
+        .iter()
+        .position(|t| t.id == track_id)
+        .map(track_accent)
+        .unwrap_or(SKY)
 }
 
 fn main() -> eframe::Result {

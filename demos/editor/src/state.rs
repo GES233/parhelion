@@ -44,7 +44,7 @@ impl Viewport {
         Self {
             snap: 120,
             view_start_tick: 0.0,
-            px_per_beat: 76.0,
+            px_per_beat: PX_PER_BEAT_DEFAULT,
             top_pitch: 74,
             top_pitch_frac: 0.0,
             lane_height: 168.0,

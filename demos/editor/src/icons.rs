@@ -21,6 +21,8 @@ pub enum Icon {
     Fit,
     Check,
     Reset,
+    Eye,
+    EyeOff,
 }
 
 pub fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -168,6 +170,23 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32
                 vec![pt(5.2, -6.5), pt(5.8, -1.0), pt(0.8, -2.5)],
                 st,
             ));
+        }
+        Icon::Eye | Icon::EyeOff => {
+            let mut upper = Vec::new();
+            let mut lower = Vec::new();
+            for i in 0..=10 {
+                let t = i as f32 / 10.0;
+                let x = -7.5 + 15.0 * t;
+                let h = (1.0 - (2.0 * t - 1.0).powi(2)).sqrt() * 4.4;
+                upper.push(pt(x, -h));
+                lower.push(pt(x, h));
+            }
+            painter.add(Shape::line(upper, st));
+            painter.add(Shape::line(lower, st));
+            painter.circle_stroke(c, 2.2 * s, st);
+            if icon == Icon::EyeOff {
+                painter.line_segment([pt(-7.2, -7.2), pt(7.2, 7.2)], st);
+            }
         }
     }
 }

@@ -98,19 +98,22 @@ impl CanvasFrame<'_> {
                 Pos2::new(geom.left, y_row),
                 Pos2::new(geom.right, (y_row + row_h).min(rect.bottom())),
             );
-            let scale_row = view.scale_highlight && in_scale(pitch);
-            let color = match (pitch.rem_euclid(2) == 0, scale_row) {
-                (true, true) => ROW_SCALE_DARK,
-                (false, true) => ROW_SCALE_LIGHT,
-                (true, false) => ROW_DARK,
-                (false, false) => ROW_LIGHT,
-            };
-            let color = if view.scale_highlight && !scale_row {
-                color.gamma_multiply(0.88)
+            let color = if is_black_key(pitch) {
+                ROW_BLACK_KEY
             } else {
-                color
+                ROW_WHITE_KEY
             };
             tp.rect_filled(row_rect, 0.0, color);
+            // 相邻白键行（E/F、B/C）之间也必须有分隔线，否则会并成一条两倍高的亮带。
+            let line = if pitch.rem_euclid(12) == 0 {
+                GRID_BEAT.gamma_multiply(0.62)
+            } else {
+                GRID_SUB.gamma_multiply(0.55)
+            };
+            tp.line_segment(
+                [Pos2::new(geom.left, y_row), Pos2::new(geom.right, y_row)],
+                Stroke::new(1.0, line),
+            );
             pitch -= 1;
         }
 
@@ -147,7 +150,8 @@ impl CanvasFrame<'_> {
 
         // 键盘侧栏（固定 sticky，不随横向滚动移动）
         let gutter = Rect::from_min_max(rect.left_top(), Pos2::new(geom.left, rect.bottom()));
-        painter.rect_filled(gutter, 0.0, PANEL_BG);
+        // 键盘底板略亮于卷帘井底，近黑键面才能在深色界面上保持可辨的轮廓。
+        painter.rect_filled(gutter, 0.0, Color32::from_rgb(26, 32, 45));
         let gp = painter.with_clip_rect(gutter);
         let mut pitch = top_pitch.ceil() as i64;
         loop {
@@ -155,16 +159,46 @@ impl CanvasFrame<'_> {
             if y >= rect.bottom() {
                 break;
             }
-            // 调内高亮只染卷帘行背景，不染琴键本体：白键恒亮、黑键恒深并带右缘高光。
+            // 调内标记只落在琴键上（冰蓝调）；卷帘行底色恒按黑白键，不参与调式染色。
+            let scale_key = view.scale_highlight && in_scale(pitch);
             if !is_black_key(pitch) {
                 let key_rect = Rect::from_min_max(
                     Pos2::new(rect.left() + 1.0, y),
                     Pos2::new(geom.left - 1.0, y + row_h - 0.5),
                 );
-                gp.rect_filled(key_rect, cr(1.5), Color32::from_rgb(213, 218, 227));
+                gp.rect_filled(
+                    key_rect,
+                    cr(1.5),
+                    if scale_key {
+                        Color32::from_rgb(188, 216, 241)
+                    } else {
+                        Color32::from_rgb(213, 218, 227)
+                    },
+                );
+                gp.line_segment(
+                    [
+                        Pos2::new(key_rect.left() + 2.0, key_rect.top() + 0.5),
+                        Pos2::new(key_rect.right() - 2.0, key_rect.top() + 0.5),
+                    ],
+                    Stroke::new(
+                        1.0,
+                        if scale_key {
+                            Color32::from_rgb(221, 238, 251)
+                        } else {
+                            Color32::from_rgb(236, 240, 247)
+                        },
+                    ),
+                );
                 gp.line_segment(
                     [key_rect.left_bottom(), key_rect.right_bottom()],
-                    Stroke::new(1.0, Color32::from_rgb(88, 96, 112)),
+                    Stroke::new(
+                        if pitch.rem_euclid(12) == 0 { 1.8 } else { 1.0 },
+                        if pitch.rem_euclid(12) == 0 {
+                            Color32::from_rgb(62, 70, 88)
+                        } else {
+                            Color32::from_rgb(88, 96, 112)
+                        },
+                    ),
                 );
                 if pitch.rem_euclid(12) == 0 {
                     gp.text(
@@ -176,14 +210,67 @@ impl CanvasFrame<'_> {
                     );
                 }
             } else {
+                let key_top = y + row_h * 0.14;
+                let key_bottom = y + row_h * 0.86;
                 let key_rect = Rect::from_min_max(
-                    Pos2::new(rect.left(), y + 0.5),
-                    Pos2::new(rect.left() + KEY_GUTTER * 0.64, y + row_h * 0.92),
+                    Pos2::new(rect.left(), key_top),
+                    Pos2::new(rect.left() + KEY_GUTTER * 0.62, key_bottom),
                 );
-                gp.rect_filled(key_rect, cr(1.5), Color32::from_rgb(20, 24, 33));
+                gp.rect_filled(
+                    key_rect,
+                    cr(2.0),
+                    if scale_key {
+                        Color32::from_rgb(20, 46, 74)
+                    } else {
+                        Color32::from_rgb(7, 10, 16)
+                    },
+                );
+                gp.line_segment(
+                    [key_rect.left_top(), key_rect.right_top()],
+                    Stroke::new(
+                        1.0,
+                        if scale_key {
+                            Color32::from_rgb(66, 100, 136)
+                        } else {
+                            Color32::from_rgb(58, 68, 88)
+                        },
+                    ),
+                );
+                gp.line_segment(
+                    [key_rect.left_bottom(), key_rect.right_bottom()],
+                    Stroke::new(
+                        1.0,
+                        if scale_key {
+                            Color32::from_rgb(66, 100, 136)
+                        } else {
+                            Color32::from_rgb(58, 68, 88)
+                        },
+                    ),
+                );
+                gp.line_segment(
+                    [
+                        Pos2::new(key_rect.left(), key_top + 1.0),
+                        Pos2::new(key_rect.left(), key_bottom - 1.0),
+                    ],
+                    Stroke::new(
+                        1.0,
+                        if scale_key {
+                            Color32::from_rgb(74, 110, 148)
+                        } else {
+                            Color32::from_rgb(64, 74, 96)
+                        },
+                    ),
+                );
                 gp.line_segment(
                     [key_rect.right_top(), key_rect.right_bottom()],
-                    Stroke::new(1.4, Color32::from_rgb(82, 92, 112)),
+                    Stroke::new(
+                        1.5,
+                        if scale_key {
+                            Color32::from_rgb(126, 184, 232)
+                        } else {
+                            Color32::from_rgb(116, 132, 160)
+                        },
+                    ),
                 );
             }
             if active_pitch == Some(pitch) {
@@ -211,22 +298,36 @@ impl CanvasFrame<'_> {
                 if other.id == track {
                     continue;
                 }
+                let accent = track_accent_for(snap, &other.id);
                 for note in &other.notes {
                     let r = note_rect(note, geom, roll_top, top_pitch, row_h);
-                    tp.rect_filled(r, cr(2.0), Color32::from_rgba_unmultiplied(72, 92, 122, 38));
+                    tp.rect_filled(
+                        r,
+                        cr(2.0),
+                        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 24),
+                    );
                     tp.rect_stroke(
                         r,
                         cr(2.0),
-                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(126, 150, 184, 64)),
+                        Stroke::new(
+                            1.0,
+                            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 70),
+                        ),
                         StrokeKind::Inside,
                     );
                     if r.width() > 30.0 {
-                        tp.text(
+                        let ltp = tp.with_clip_rect(r.shrink2(Vec2::new(2.0, 1.0)));
+                        ltp.text(
                             r.center(),
                             Align2::CENTER_CENTER,
-                            format!("· {}", note.content.lyric.as_deref().unwrap_or("")),
+                            note_lyric_text(note),
                             sans_font(10.5),
-                            Color32::from_rgba_unmultiplied(167, 177, 196, 90),
+                            Color32::from_rgba_unmultiplied(
+                                accent.r(),
+                                accent.g(),
+                                accent.b(),
+                                150,
+                            ),
                         );
                     }
                 }

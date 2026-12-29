@@ -12,10 +12,9 @@ pub const CHROME_BG: Color32 = Color32::from_rgb(13, 16, 23);
 pub const PANEL_BG: Color32 = Color32::from_rgb(18, 22, 32);
 pub const WELL_BG: Color32 = Color32::from_rgb(10, 13, 19);
 pub const ELEVATED_BG: Color32 = Color32::from_rgb(26, 32, 46);
-pub const ROW_DARK: Color32 = Color32::from_rgb(14, 18, 26);
-pub const ROW_LIGHT: Color32 = Color32::from_rgb(19, 24, 35);
-pub const ROW_SCALE_DARK: Color32 = Color32::from_rgb(16, 22, 33);
-pub const ROW_SCALE_LIGHT: Color32 = Color32::from_rgb(22, 29, 43);
+/// 卷帘行底色只由琴键属性决定：所有白键行同色、所有黑键行同色，不随音高奇偶或调式变化。
+pub const ROW_WHITE_KEY: Color32 = Color32::from_rgb(20, 25, 36);
+pub const ROW_BLACK_KEY: Color32 = Color32::from_rgb(12, 16, 24);
 pub const GRID_SUB: Color32 = Color32::from_rgb(28, 35, 50);
 pub const GRID_BEAT: Color32 = Color32::from_rgb(42, 52, 74);
 pub const GRID_BAR: Color32 = Color32::from_rgb(78, 94, 128);
@@ -46,6 +45,18 @@ pub const SAND: Color32 = Color32::from_rgb(200, 194, 180);
 
 pub fn mono_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("mono".into()))
+}
+
+/// 声乐轨强调色：侧栏轨道列表与卷帘内其他轨道参考音符共用同一组颜色。
+pub const TRACK_ACCENTS: [Color32; 4] = [
+    SKY,
+    HARMONY_ACCENT,
+    HUMAN_GOLD,
+    Color32::from_rgb(116, 224, 198),
+];
+
+pub fn track_accent(index: usize) -> Color32 {
+    TRACK_ACCENTS[index % TRACK_ACCENTS.len()]
 }
 
 pub fn semi_font(size: f32) -> FontId {

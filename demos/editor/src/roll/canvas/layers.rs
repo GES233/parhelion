@@ -442,14 +442,8 @@ impl Editor {
             let (ltxt, lfont, lcol) = if note.content.melisma_flag {
                 ("–".to_owned(), sans_font(15.0), TEXT_SECONDARY)
             } else {
-                let s = note
-                    .content
-                    .lyric
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("—");
                 let fs = if r.width() >= 24.0 { 15.0 } else { 11.5 };
-                (s.to_owned(), lyric_font(fs), TEXT_PRIMARY)
+                (note_lyric_text(note), lyric_font(fs), TEXT_PRIMARY)
             };
             let ltw = ltp
                 .layout_no_wrap(ltxt.clone(), lfont.clone(), lcol)

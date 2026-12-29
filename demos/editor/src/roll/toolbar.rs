@@ -186,10 +186,30 @@ impl Editor {
             });
 
         if button_styled(&mut row, "调内", self.view.scale_highlight, true, false)
-            .on_hover_text("调式内音高行高亮（D 大调）· 时间轴网格吸附见左侧下拉")
+            .on_hover_text("在琴键上标出调内音（D 大调）· 卷帘行底色恒按黑白键")
             .clicked()
         {
             self.view.scale_highlight = !self.view.scale_highlight;
+        }
+        let eye = icons::icon_button(
+            &mut row,
+            if self.view.show_other_tracks {
+                Icon::Eye
+            } else {
+                Icon::EyeOff
+            },
+            if self.view.show_other_tracks {
+                "隐藏其他轨道的参考音符（仅作对照，不可在此轨编辑）"
+            } else {
+                "显示其他轨道的参考音符（仅作对照，不可在此轨编辑）"
+            },
+            true,
+            self.view.show_other_tracks,
+        );
+        self.ui_hit_rects
+            .insert("view_other_tracks".to_owned(), eye.rect);
+        if eye.clicked() {
+            self.view.show_other_tracks = !self.view.show_other_tracks;
         }
 
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -214,15 +234,9 @@ impl Editor {
             if hbtn.clicked() {
                 self.panels.history_open = !self.panels.history_open;
             }
-            if button_styled(
-                ui,
-                if compact { "诊断" } else { "开发者" },
-                self.panels.developer_mode,
-                true,
-                false,
-            )
-            .on_hover_text("显示手调摘要短码、版本编号与原始校验计数")
-            .clicked()
+            if button_styled(ui, "诊断", self.panels.developer_mode, true, false)
+                .on_hover_text("显示手调摘要短码、版本编号与原始校验计数（开发者诊断）")
+                .clicked()
             {
                 self.panels.developer_mode = !self.panels.developer_mode;
             }
@@ -231,10 +245,14 @@ impl Editor {
                 .clicked()
             {
                 self.view.auto_fit_view = false;
-                self.view.px_per_beat = (self.view.px_per_beat * 1.18).clamp(24.0, 240.0);
+                self.view.px_per_beat =
+                    (self.view.px_per_beat * 1.18).clamp(PX_PER_BEAT_MIN, PX_PER_BEAT_MAX);
             }
             ui.label(rich(
-                format!("{}%", (self.view.px_per_beat / 76.0 * 100.0).round() as i32),
+                format!(
+                    "{}%",
+                    (self.view.px_per_beat / PX_PER_BEAT_DEFAULT * 100.0).round() as i32
+                ),
                 11.0,
                 TEXT_MUTED,
             ))
@@ -244,7 +262,8 @@ impl Editor {
                 .clicked()
             {
                 self.view.auto_fit_view = false;
-                self.view.px_per_beat = (self.view.px_per_beat / 1.18).clamp(24.0, 240.0);
+                self.view.px_per_beat =
+                    (self.view.px_per_beat / 1.18).clamp(PX_PER_BEAT_MIN, PX_PER_BEAT_MAX);
             }
             if icons::icon_button(ui, Icon::Fit, "适应乐句宽度与音高范围", true, false).clicked()
             {
@@ -389,11 +408,26 @@ impl Editor {
             ],
             Stroke::new(1.0, BORDER_SUBTLE),
         );
-        painter.text(
-            gutter.center(),
-            Align2::CENTER_CENTER,
+        // 卷帘内直接标出当前编辑轨（与侧栏同一强调色），避免把其他轨的参考音符当成可编辑对象。
+        let accent = track_accent_for(snap, &self.editing.track);
+        let gp = painter.with_clip_rect(gutter);
+        gp.circle_filled(
+            Pos2::new(gutter.left() + 8.0, rect.top() + 11.0),
+            2.2,
+            accent,
+        );
+        gp.text(
+            Pos2::new(gutter.left() + 13.0, rect.top() + 11.0),
+            Align2::LEFT_CENTER,
+            track_display_name(&self.editing.track),
+            semi_font(9.5),
+            TEXT_PRIMARY,
+        );
+        gp.text(
+            Pos2::new(gutter.left() + 8.0, rect.bottom() - 9.0),
+            Align2::LEFT_CENTER,
             "小节 · 拍",
-            sans_font(10.5),
+            sans_font(9.0),
             TEXT_MUTED,
         );
 

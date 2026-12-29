@@ -59,16 +59,10 @@ impl Editor {
             });
             ui.add_space(6.0);
 
-            let track_colors = [
-                SKY,
-                HARMONY_ACCENT,
-                HUMAN_GOLD,
-                Color32::from_rgb(116, 224, 198),
-            ];
             let display_snap = self.display_snapshot();
             for (idx, track) in display_snap.tracks.iter().enumerate() {
                 let is_active = track.id == self.editing.track;
-                let color = track_colors[idx % track_colors.len()];
+                let color = track_accent(idx);
                 let (rect, resp) = ui.allocate_exact_size(
                     Vec2::new(ui.available_width(), 45.0),
                     egui::Sense::click(),

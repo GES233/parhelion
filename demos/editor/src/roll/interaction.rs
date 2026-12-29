@@ -142,7 +142,8 @@ impl Editor {
         if ui.input(|i| i.modifiers.ctrl) {
             let anchor_tick = geom.x_to_tick(pos.x);
             let factor = (1.0 + scroll.y * 0.0018).clamp(0.5, 2.0);
-            let new_px_per_beat = (self.view.px_per_beat * factor).clamp(28.0, 260.0);
+            let new_px_per_beat =
+                (self.view.px_per_beat * factor).clamp(PX_PER_BEAT_MIN, PX_PER_BEAT_MAX);
             let new_px_per_tick = new_px_per_beat / TPQN_F as f32;
             self.view.px_per_beat = new_px_per_beat;
             self.view.view_start_tick =
