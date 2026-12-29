@@ -203,7 +203,7 @@ impl Editor {
                 );
                 ui.add_space(6.0);
                 ui.label(rich(
-                    "支持 .json 工程（含全部手调与冲突状态）及标准 .mid MIDI 导入导出；重新打开后撤销栈从干净初始版本开始。",
+                    "支持 .json 工程（保留历史分支、手调与生成归档）及标准 .mid MIDI 导入导出；导入 MIDI 会新建工程历史。",
                     11.0,
                     TEXT_MUTED,
                 ));

@@ -483,6 +483,9 @@ impl AudioPlayer {
 }
 
 #[cfg(test)]
+mod g5_7_tests;
+
+#[cfg(test)]
 mod generated_tests {
     use super::*;
     use crate::{
