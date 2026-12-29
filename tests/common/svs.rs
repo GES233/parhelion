@@ -14,6 +14,7 @@ use parhelion::{
     pin::{BaseSchema, Carrier, Descriptor, PayloadSchema, PinNote},
     pin_binding::Evidence,
     pin_lifecycle::*,
+    pitch::{Pitch, PitchProjection},
     temporal::{
         anchor::{Anchor, Metric, Ordinal, Relative},
         coord::Coord,
@@ -64,6 +65,71 @@ pub fn unit(value: &Value) -> Result<(), String> {
     }
 }
 
+pub fn pitch(value: &Value) -> Result<Pitch, String> {
+    match tagged(value)? {
+        ("NeumeCore.Pitch.midi", [value]) => Ok(Pitch::Midi(coord_value(value)?)),
+        ("NeumeCore.Pitch.ratio", [value]) => Ok(Pitch::Ratio(coord_value(value)?)),
+        (name, _) => Err(format!("unknown Pitch constructor: `{name}`")),
+    }
+}
+
+pub fn pitch_json(value: &Pitch) -> Value {
+    match value {
+        Pitch::Midi(semitones) => tag("NeumeCore.Pitch.midi", vec![coord_json(semitones)]),
+        Pitch::Ratio(ratio) => tag("NeumeCore.Pitch.ratio", vec![coord_json(ratio)]),
+    }
+}
+
+pub fn pitch_projection(value: &Value) -> Result<PitchProjection, String> {
+    match tagged(value)? {
+        ("NeumeCore.PitchProjection.midi", [value]) => {
+            Ok(PitchProjection::Midi(coord_value(value)?))
+        }
+        ("NeumeCore.PitchProjection.frequencyRatio", [value]) => {
+            Ok(PitchProjection::FrequencyRatio(coord_value(value)?))
+        }
+        (name, _) => Err(format!("unknown PitchProjection constructor: `{name}`")),
+    }
+}
+
+pub fn pitch_projection_json(value: &PitchProjection) -> Value {
+    match value {
+        PitchProjection::Midi(semitones) => tag(
+            "NeumeCore.PitchProjection.midi",
+            vec![coord_json(semitones)],
+        ),
+        PitchProjection::FrequencyRatio(ratio) => tag(
+            "NeumeCore.PitchProjection.frequencyRatio",
+            vec![coord_json(ratio)],
+        ),
+    }
+}
+
+pub fn pitch_value(value: &Value) -> Result<PitchValue, String> {
+    match tagged(value)? {
+        ("NeumeCore.PinLifecycle.PitchValue.absolute", [value]) => {
+            Ok(PitchValue::Absolute(pitch(value)?))
+        }
+        ("NeumeCore.PinLifecycle.PitchValue.offset", [value]) => {
+            Ok(PitchValue::Offset(coord_value(value)?))
+        }
+        (name, _) => Err(format!("unknown PitchValue constructor: `{name}`")),
+    }
+}
+
+pub fn pitch_value_json(value: &PitchValue) -> Value {
+    match value {
+        PitchValue::Absolute(value) => tag(
+            "NeumeCore.PinLifecycle.PitchValue.absolute",
+            vec![pitch_json(value)],
+        ),
+        PitchValue::Offset(value) => tag(
+            "NeumeCore.PinLifecycle.PitchValue.offset",
+            vec![coord_json(value)],
+        ),
+    }
+}
+
 pub fn pin_note(value: &Value) -> Result<PinNote, String> {
     let fields = object(value)?;
     let explicit_phonemes = match required(fields, "explicitPhonemes")? {
@@ -82,7 +148,7 @@ pub fn pin_note(value: &Value) -> Result<PinNote, String> {
         id: string(required(fields, "id")?)?,
         start_tick: version(required(fields, "startTick")?)?,
         end_tick: version(required(fields, "endTick")?)?,
-        pitch: big_int(required(fields, "pitch")?)?,
+        pitch: pitch(required(fields, "pitch")?)?,
         lyric: optional_string(required(fields, "lyric")?)?,
         explicit_phonemes,
         melisma_flag: bool_value(required(fields, "melismaFlag")?)?,
@@ -98,7 +164,7 @@ pub fn pin_note_json(note: &PinNote) -> Value {
         "id": note.id,
         "startTick": note.start_tick,
         "endTick": note.end_tick,
-        "pitch": integer_json(&note.pitch),
+        "pitch": pitch_json(&note.pitch),
         "lyric": note.lyric,
         "explicitPhonemes": note.explicit_phonemes,
         "melismaFlag": bool_json(note.melisma_flag),
@@ -235,6 +301,25 @@ fn pitch_points_json(points: &[(BigInt, Coord)]) -> Value {
         points
             .iter()
             .map(|(offset, value)| json!([integer_json(offset), coord_json(value)]))
+            .collect(),
+    )
+}
+
+fn absolute_pitch_points(value: &Value) -> Result<Vec<(BigInt, Pitch)>, String> {
+    array(value)?
+        .iter()
+        .map(|entry| {
+            let [offset, value] = arguments(entry)?;
+            Ok((big_int(offset)?, pitch(value)?))
+        })
+        .collect()
+}
+
+fn absolute_pitch_points_json(points: &[(BigInt, Pitch)]) -> Value {
+    Value::Array(
+        points
+            .iter()
+            .map(|(offset, value)| json!([integer_json(offset), pitch_json(value)]))
             .collect(),
     )
 }
@@ -430,7 +515,7 @@ fn curve_point(value: &Value) -> Result<CurvePointV2, String> {
     let fields = object(value)?;
     Ok(CurvePointV2 {
         offset_tick: big_int(required(fields, "offsetTick")?)?,
-        value: coord_value(required(fields, "value")?)?,
+        value: pitch(required(fields, "value")?)?,
         handle_left: optional_offset_coord(required(fields, "handleLeft")?)?,
         handle_right: optional_offset_coord(required(fields, "handleRight")?)?,
     })
@@ -439,7 +524,7 @@ fn curve_point(value: &Value) -> Result<CurvePointV2, String> {
 fn curve_point_json(point: &CurvePointV2) -> Value {
     json!({
         "offsetTick": integer_json(&point.offset_tick),
-        "value": coord_json(&point.value),
+        "value": pitch_json(&point.value),
         "handleLeft": optional_offset_coord_json(&point.handle_left),
         "handleRight": optional_offset_coord_json(&point.handle_right),
     })
@@ -450,7 +535,7 @@ pub fn pin_payload(value: &Value) -> Result<PinPayload, String> {
     match name {
         "NeumeCore.PinLifecycle.PinPayload.scorePitchV2" => {
             let [points] = tagged_arguments(value, name)?;
-            Ok(PinPayload::ScorePitchV2(pitch_points(points)?))
+            Ok(PinPayload::ScorePitchV2(absolute_pitch_points(points)?))
         }
         "NeumeCore.PinLifecycle.PinPayload.pitchOffsetV2" => {
             let [points] = tagged_arguments(value, name)?;
@@ -491,7 +576,7 @@ pub fn pin_payload_json(payload: &PinPayload) -> Value {
     match payload {
         PinPayload::ScorePitchV2(points) => tag(
             &format!("{prefix}.scorePitchV2"),
-            vec![pitch_points_json(points)],
+            vec![absolute_pitch_points_json(points)],
         ),
         PinPayload::PitchOffsetV2(points) => tag(
             &format!("{prefix}.pitchOffsetV2"),
@@ -627,7 +712,7 @@ pub fn lowered_payload_json(payload: &LoweredPayload) -> Value {
     match payload {
         LoweredPayload::PitchPoints(points) => tag(
             &format!("{prefix}.pitchPoints"),
-            vec![pitch_points_json(points)],
+            vec![absolute_pitch_points_json(points)],
         ),
         LoweredPayload::PitchOffsets(points) => tag(
             &format!("{prefix}.pitchOffsets"),
@@ -641,7 +726,7 @@ pub fn lowered_payload_json(payload: &LoweredPayload) -> Value {
                     .map(|point| {
                         json!({
                             "tick": integer_json(&point.tick),
-                            "value": coord_json(&point.value),
+                            "value": pitch_json(&point.value),
                             "handleLeft": optional_offset_coord_json(&point.handle_left),
                             "handleRight": optional_offset_coord_json(&point.handle_right),
                         })
@@ -699,7 +784,7 @@ pub fn frame_intent_json(intent: &FrameIntent) -> Value {
             vec![
                 pin_channel_json(*channel),
                 coord_json(frame),
-                coord_json(value),
+                pitch_value_json(value),
             ],
         ),
         FrameIntent::Duration {

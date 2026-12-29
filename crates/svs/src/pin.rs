@@ -9,7 +9,7 @@ use crate::{
         workspace::Workspace,
     },
     phonology::syllable::Membership,
-    temporal::coord::Coord,
+    pitch::Pitch,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,7 +77,7 @@ pub struct PinNote {
     pub id: ElemId,
     pub start_tick: u64,
     pub end_tick: u64,
-    pub pitch: BigInt,
+    pub pitch: Pitch,
     pub lyric: Option<String>,
     pub explicit_phonemes: Option<Vec<(String, String)>>,
     pub melisma_flag: bool,
@@ -140,7 +140,10 @@ pub fn derive_phoneme_correspondence_v1(
     }
 }
 
-pub fn lower_pitch_v2(note_start: u64, offsets: &[(BigInt, Coord)]) -> Vec<(BigInt, Coord)> {
+pub fn lower_pitch_v2<Value: Clone>(
+    note_start: u64,
+    offsets: &[(BigInt, Value)],
+) -> Vec<(BigInt, Value)> {
     offsets
         .iter()
         .map(|(offset, value)| (BigInt::from(note_start) + offset, value.clone()))
@@ -175,8 +178,14 @@ mod tests {
             check_engine::{PortRef, resolve_one},
             workspace::Workspace,
         },
+        pitch::Pitch,
         temporal::anchor::{Anchor, Ordinal},
+        temporal::coord::Coord,
     };
+
+    fn midi_pitch(semitones: i64) -> Pitch {
+        Pitch::Midi(Coord::from_integer(BigInt::from(semitones)))
+    }
 
     const SCHEMAS: [PayloadSchema; 5] = [
         PayloadSchema::ScorePitchV2,
@@ -191,7 +200,7 @@ mod tests {
             id: id.to_owned(),
             start_tick: 0,
             end_tick: 480,
-            pitch: BigInt::from(60),
+            pitch: midi_pitch(60),
             lyric: Some("la".to_owned()),
             explicit_phonemes: None,
             melisma_flag: false,
@@ -249,7 +258,7 @@ mod tests {
         let changed = PinNote {
             start_tick: 960,
             end_tick: 1440,
-            pitch: BigInt::from(72),
+            pitch: midi_pitch(72),
             lyric: Some("mi".to_owned()),
             explicit_phonemes: Some(vec![("zh".to_owned(), "m".to_owned())]),
             melisma_flag: true,
@@ -282,7 +291,7 @@ mod tests {
             .map(|member| PinNote {
                 start_tick: member.start_tick + 720,
                 end_tick: member.end_tick + 720,
-                pitch: BigInt::from(72),
+                pitch: midi_pitch(72),
                 ..member.clone()
             })
             .collect::<Vec<_>>();
@@ -334,10 +343,13 @@ mod tests {
     #[test]
     fn lowering_shifts_signed_offsets_and_preserves_exact_values() {
         let offsets = vec![
-            (BigInt::from(-120), Coord::from_integer(BigInt::from(60))),
+            (BigInt::from(-120), midi_pitch(60)),
             (
                 BigInt::from(120),
-                crate::temporal::coord::div_int(BigInt::from(125), BigInt::from(2)),
+                Pitch::Midi(crate::temporal::coord::div_int(
+                    BigInt::from(125),
+                    BigInt::from(2),
+                )),
             ),
         ];
         assert_eq!(

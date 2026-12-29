@@ -15,6 +15,7 @@ use parhelion::{
     gestures::{Gesture, GestureReport, apply_gesture, plan_gesture},
     pin::PinNote,
     pin_lifecycle::{SvsCommand, SvsExtras, SvsHistory, SvsTrack, SvsWorkspace, track_notes},
+    pitch::Pitch,
     temporal::coord::Coord,
 };
 
@@ -48,7 +49,7 @@ pub struct NoteRetime {
     pub note_id: String,
     pub start_tick: u64,
     pub end_tick: u64,
-    pub pitch: i64,
+    pub pitch: Pitch,
 }
 
 impl NoteRetime {
@@ -57,14 +58,14 @@ impl NoteRetime {
         note_id: impl Into<String>,
         start_tick: u64,
         end_tick: u64,
-        pitch: i64,
+        pitch: impl Into<Pitch>,
     ) -> Self {
         Self {
             track_id: track_id.into(),
             note_id: note_id.into(),
             start_tick,
             end_tick,
-            pitch,
+            pitch: pitch.into(),
         }
     }
 }
@@ -210,7 +211,7 @@ fn insert_ops_and_changes(
             id: note.id.clone(),
             start_tick: note.start_tick,
             end_tick: note.end_tick,
-            pitch: BigInt::from(note.content.pitch),
+            pitch: note.content.pitch.clone(),
             lyric: note.content.lyric.clone(),
             explicit_phonemes: note.content.explicit_phonemes.clone(),
             melisma_flag: note.content.melisma_flag,
@@ -478,7 +479,7 @@ impl SvsSession {
                 }
                 note.start_tick = edit.start_tick;
                 note.end_tick = edit.end_tick;
-                note.pitch = BigInt::from(edit.pitch);
+                note.pitch = edit.pitch.clone();
                 edited_ids.push(edit.note_id.clone());
             }
 

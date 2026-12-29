@@ -492,15 +492,20 @@ mod tests {
             CheckStage, LifecycleError, PinBase, SvsExtras, SvsPatch, adjudicate, memberships_of,
             mk_svs_patch,
         },
+        pitch::Pitch,
         temporal::transport::{TransportResult, UndefinedReason},
     };
+
+    fn midi_pitch(semitones: i64) -> Pitch {
+        Pitch::Midi(Coord::from_integer(BigInt::from(semitones)))
+    }
 
     fn note(id: &str, start_tick: u64, end_tick: u64, melisma_flag: bool) -> PinNote {
         PinNote {
             id: id.to_owned(),
             start_tick,
             end_tick,
-            pitch: BigInt::from(60),
+            pitch: midi_pitch(60),
             lyric: Some("la".to_owned()),
             explicit_phonemes: Some(vec![
                 ("zh".to_owned(), "l".to_owned()),
@@ -586,10 +591,7 @@ mod tests {
             note_id,
             PinChannel::Pitch,
             base_digest,
-            PinPayload::ScorePitchV2(vec![(
-                BigInt::from(60),
-                Coord::from_integer(BigInt::from(70)),
-            )]),
+            PinPayload::ScorePitchV2(vec![(BigInt::from(60), midi_pitch(70))]),
             at_version,
         )
     }
@@ -702,7 +704,7 @@ mod tests {
     fn merge_keeps_into_content_relocates_pins_and_reports_moved_pins() {
         let n1 = note("n1", 0, 480, false);
         let mut n2 = note("n2", 480, 960, false);
-        n2.pitch = BigInt::from(64);
+        n2.pitch = midi_pitch(64);
         let ws0 = workspace_with_tracks(&[("lead", vec![n1.clone(), n2])]);
         let version = ws0.fetch_track("lead").unwrap().space.version;
         let patch = score_patch("p_n2", "lead", "n2", version, "sr:lead:n2");
@@ -806,7 +808,7 @@ mod tests {
     #[test]
     fn drag_copies_content_clears_melisma_kills_source_pins_and_keeps_dead_ids() {
         let mut source = note("s1", 480, 720, true);
-        source.pitch = BigInt::from(67);
+        source.pitch = midi_pitch(67);
         let ws0 = workspace_with_tracks(&[
             ("lead", vec![note("n1", 0, 480, false), source.clone()]),
             ("harmony", vec![note("h0", 480, 720, false)]),

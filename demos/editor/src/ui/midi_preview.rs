@@ -155,14 +155,19 @@ fn draw_roll(ui: &mut egui::Ui, track: &mut midi::PreviewTrack, end: u64) {
         );
     }
     let (low, high) = track.notes.iter().fold((127, 0), |(low, high), note| {
-        (low.min(note.content.pitch), high.max(note.content.pitch))
+        (
+            low.min(crate::pitch_support::midi_key(&note.content.pitch)),
+            high.max(crate::pitch_support::midi_key(&note.content.pitch)),
+        )
     });
     let center = (high + low) as f32 * 0.5;
     let scale = area.height() / (high - low).max(12) as f32;
     for note in &track.notes {
         let left = time_x(note.start_tick);
         let width = (time_x(note.end_tick) - left - 1.0).max(1.5);
-        let top = area.center().y - (note.content.pitch as f32 - center) * scale - 1.75;
+        let top = area.center().y
+            - (crate::pitch_support::semitone_f32(&note.content.pitch) - center) * scale
+            - 1.75;
         painter.rect_filled(
             Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, 3.5)),
             1,

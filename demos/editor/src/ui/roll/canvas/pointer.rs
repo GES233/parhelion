@@ -107,7 +107,7 @@ impl Editor {
                             .clamp(0, span - 1);
                         let base_m = curves
                             .base_at(geom.x_to_tick(origin.x))
-                            .unwrap_or(note.content.pitch as f32);
+                            .unwrap_or(crate::pitch_support::semitone_f32(&note.content.pitch));
                         let cur_m = top_pitch - (origin.y - roll_top - row_h * 0.5) / row_h;
                         // 量化到 0.05 半音（50 milli）步进：先按步长取整再乘回步长（之前漏乘 50 导致偏移缩小 50 倍）。
                         let val_milli = (((cur_m - base_m) * 1000.0 / 50.0).round() * 50.0)
@@ -115,10 +115,7 @@ impl Editor {
                         self.drags.curve_stroke = Some(CurveStroke {
                             track_id: self.editing.track.clone(),
                             note_id: note.id.clone(),
-                            points: vec![LocalPoint {
-                                offset_tick: off,
-                                value_milli: val_milli,
-                            }],
+                            points: vec![LocalPoint::from_offset_milli(off, val_milli)],
                             expected: self.displayed_pin,
                             from_lane: false,
                         });
@@ -140,11 +137,11 @@ impl Editor {
                                 origin_mouse: origin,
                                 origin_start: n.start_tick,
                                 origin_end: n.end_tick,
-                                origin_pitch: n.content.pitch,
+                                origin_pitch: n.content.pitch.clone(),
                                 expected: self.displayed_pin,
                                 preview_start: n.start_tick,
                                 preview_end: n.end_tick,
-                                preview_pitch: n.content.pitch,
+                                preview_pitch: n.content.pitch.clone(),
                             });
                             if !self.editing.selected.contains(&id) {
                                 self.select_single(&id);
@@ -167,11 +164,11 @@ impl Editor {
                                 origin_mouse: origin,
                                 origin_start: n.start_tick,
                                 origin_end: n.end_tick,
-                                origin_pitch: n.content.pitch,
+                                origin_pitch: n.content.pitch.clone(),
                                 expected: self.displayed_pin,
                                 preview_start: n.start_tick,
                                 preview_end: n.end_tick,
-                                preview_pitch: n.content.pitch,
+                                preview_pitch: n.content.pitch.clone(),
                             });
                         }
                     }
@@ -263,8 +260,14 @@ impl Editor {
                             let s = (drag.origin_start as i64 + snapped_ticks).max(0) as u64;
                             drag.preview_start = s;
                             drag.preview_end = s + span;
-                            drag.preview_pitch =
-                                (drag.origin_pitch + dy_pitch).clamp(LOW_PITCH, 96);
+                            drag.preview_pitch = crate::pitch_support::clamp_semitones(
+                                &crate::pitch_support::transpose_semitones(
+                                    &drag.origin_pitch,
+                                    dy_pitch,
+                                ),
+                                LOW_PITCH,
+                                96,
+                            );
                         }
                         NoteDragKind::ResizeRight => {
                             drag.preview_end = (drag.origin_end as i64 + snapped_ticks)
@@ -282,7 +285,8 @@ impl Editor {
             } else {
                 let mut edits = Vec::new();
                 let dtick = drag.preview_start as i64 - drag.origin_start as i64;
-                let dpitch = drag.preview_pitch - drag.origin_pitch;
+                let dpitch = crate::pitch_support::midi_key(&drag.preview_pitch)
+                    - crate::pitch_support::midi_key(&drag.origin_pitch);
                 if drag.kind == NoteDragKind::Move
                     && self.editing.selected.len() > 1
                     && self.editing.selected.contains(&drag.note_id)
@@ -297,7 +301,14 @@ impl Editor {
                                 id,
                                 new_s,
                                 new_s + (n.end_tick - n.start_tick),
-                                (n.content.pitch + dpitch).clamp(LOW_PITCH, HIGH_PITCH),
+                                crate::pitch_support::clamp_semitones(
+                                    &crate::pitch_support::transpose_semitones(
+                                        &n.content.pitch,
+                                        dpitch,
+                                    ),
+                                    LOW_PITCH,
+                                    HIGH_PITCH,
+                                ),
                             ));
                         }
                     }
@@ -339,7 +350,7 @@ impl Editor {
                             .clamp(0, span - 1);
                         let base_m = curves
                             .base_at(geom.x_to_tick(pos.x))
-                            .unwrap_or(note.content.pitch as f32);
+                            .unwrap_or(crate::pitch_support::semitone_f32(&note.content.pitch));
                         let cur_m = top_pitch - (pos.y - roll_top - row_h * 0.5) / row_h;
                         let val_milli = (((cur_m - base_m) * 1000.0 / 50.0).round() * 50.0)
                             .clamp(-7000.0, 7000.0) as i64;
@@ -348,12 +359,11 @@ impl Editor {
                             .last()
                             .is_none_or(|last| (last.offset_tick - off).abs() >= 6)
                         {
-                            stroke.points.push(LocalPoint {
-                                offset_tick: off,
-                                value_milli: val_milli,
-                            });
+                            stroke
+                                .points
+                                .push(LocalPoint::from_offset_milli(off, val_milli));
                         } else if let Some(last) = stroke.points.last_mut() {
-                            last.value_milli = val_milli;
+                            *last = LocalPoint::from_offset_milli(last.offset_tick, val_milli);
                         }
                     }
                     self.drags.curve_stroke = Some(stroke);

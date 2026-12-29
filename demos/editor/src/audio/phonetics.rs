@@ -31,7 +31,6 @@ pub struct PhonemeToken {
     pub display: String,
     pub role: SegmentRole,
     pub dur_sec: Option<f64>,
-    pub aspirated: Option<bool>,
 }
 
 pub fn segment_code(seg: &Segment) -> String {
@@ -165,7 +164,6 @@ fn token_for(seg: &Segment, role: SegmentRole) -> PhonemeToken {
         display,
         role,
         dur_sec: seg.dur,
-        aspirated: seg.aspirated,
     }
 }
 

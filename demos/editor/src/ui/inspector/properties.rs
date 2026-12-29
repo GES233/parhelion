@@ -111,14 +111,14 @@ impl Editor {
                 ui.painter().text(
                     badge.center() + Vec2::new(0.0, -5.0),
                     Align2::CENTER_CENTER,
-                    note_name(draft.pitch),
+                    note_name(crate::pitch_support::midi_key(&draft.pitch)),
                     mono_font(13.5),
                     HUMAN_GOLD,
                 );
                 ui.painter().text(
                     badge.center() + Vec2::new(0.0, 9.0),
                     Align2::CENTER_CENTER,
-                    format!("MIDI {}", draft.pitch),
+                    format!("MIDI {}", crate::pitch_support::midi_key(&draft.pitch)),
                     mono_font(9.5),
                     TEXT_MUTED,
                 );
@@ -356,17 +356,18 @@ impl Editor {
         ui.label(rich_semi("音高与时值", 12.5, TEXT_PRIMARY));
         ui.horizontal(|ui| {
             ui.label(rich("MIDI 音高", 11.5, TEXT_SECONDARY));
-            ui.add(
-                egui::DragValue::new(&mut draft.pitch)
-                    .range(36..=96)
-                    .speed(0.3),
-            );
-            ui.label(rich_mono(note_name(draft.pitch), 12.5, HUMAN_GOLD));
+            let current = crate::pitch_support::midi_key(&draft.pitch);
+            let mut edited = current;
+            ui.add(egui::DragValue::new(&mut edited).range(36..=96).speed(0.3));
+            if edited != current {
+                draft.pitch = parhelion::pitch::Pitch::from(edited);
+            }
+            ui.label(rich_mono(note_name(edited), 12.5, HUMAN_GOLD));
             if small_button(ui, "-1", true).clicked() {
-                draft.pitch = (draft.pitch - 1).max(36);
+                draft.pitch = parhelion::pitch::Pitch::from((current - 1).max(36));
             }
             if small_button(ui, "+1", true).clicked() {
-                draft.pitch = (draft.pitch + 1).min(96);
+                draft.pitch = parhelion::pitch::Pitch::from((current + 1).min(96));
             }
         });
         ui.horizontal(|ui| {
@@ -396,7 +397,7 @@ impl Editor {
                             draft.note_id.clone(),
                             s as u64,
                             e as u64,
-                            draft.pitch,
+                            draft.pitch.clone(),
                         )],
                     );
                     self.report_edit(res, "已修改音符时值（1 步记录）", ctx);

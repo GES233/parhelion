@@ -14,12 +14,13 @@ use parhelion::{
     phonology::phonology_ref::segment_of,
     pin_lifecycle::{
         BaseDigest, CheckOutcome, LifecycleError, LoweredPayload, PinBase, PinChannel, PinPayload,
-        ProbeInput, RepatchItemStatus, RepatchPlan, SvsCommand, SvsPatch, SvsPatchExt, SvsTrack,
-        SvsWorkspace, adjudicate_one, checked_probe, checked_probe_track, derive_base,
+        PitchValue, ProbeInput, RepatchItemStatus, RepatchPlan, SvsCommand, SvsPatch, SvsPatchExt,
+        SvsTrack, SvsWorkspace, adjudicate_one, checked_probe, checked_probe_track, derive_base,
         describe_payload, expressible, find_alive_patch, find_membership, find_note,
         memberships_of, mk_svs_patch, prepare_repatch, run_repatch, track_notes,
     },
-    temporal::coord::{Coord, of_fraction},
+    pitch::Pitch,
+    temporal::coord::Coord,
 };
 
 use crate::{AppError, EditOutcome, HistoryPin, NoteContent, SvsSession, note_view};
@@ -59,18 +60,61 @@ pub enum PinStatus {
     Paused,
 }
 
-/// 相对所属音符起点的字内点。`value_milli` 对偏移通道是半音偏移 × 1000，对绝对音高通道是 MIDI × 1000。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// 相对所属音符起点的字内点，精确值保留在 [`PitchValue`] 中。
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LocalPoint {
     pub offset_tick: i64,
-    pub value_milli: i64,
+    pub value: PitchValue,
+}
+
+impl LocalPoint {
+    /// 以千分之一半音构造相对偏移点。
+    pub fn from_offset_milli(offset_tick: i64, value_milli: i64) -> Self {
+        Self {
+            offset_tick,
+            value: PitchValue::Offset(Coord::new(BigInt::from(value_milli), BigInt::from(1000))),
+        }
+    }
+
+    /// 以千分之一 MIDI 构造绝对音高点。
+    pub fn from_midi_milli(offset_tick: i64, value_milli: i64) -> Self {
+        Self {
+            offset_tick,
+            value: PitchValue::Absolute(Pitch::Midi(Coord::new(
+                BigInt::from(value_milli),
+                BigInt::from(1000),
+            ))),
+        }
+    }
+
+    /// 仅对精确可投影到千分之一半音的值返回展示数字；ratio 没有这一投影。
+    pub fn value_milli(&self) -> Option<i64> {
+        match &self.value {
+            PitchValue::Offset(value) | PitchValue::Absolute(Pitch::Midi(value)) => {
+                Some(coord_to_milli(value))
+            }
+            PitchValue::Absolute(Pitch::Ratio(_)) => None,
+        }
+    }
 }
 
 /// 已 lowering 到乐谱绝对 tick 的点；仅供投影显示与宿主合成消费，不反写身份。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CurvePoint {
     pub tick: i64,
-    pub value_milli: i64,
+    pub value: PitchValue,
+}
+
+impl CurvePoint {
+    /// 仅对精确可投影到千分之一半音的值返回展示数字；ratio 没有这一投影。
+    pub fn value_milli(&self) -> Option<i64> {
+        match &self.value {
+            PitchValue::Offset(value) | PitchValue::Absolute(Pitch::Midi(value)) => {
+                Some(coord_to_milli(value))
+            }
+            PitchValue::Absolute(Pitch::Ratio(_)) => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -84,9 +128,9 @@ pub struct DurationSegmentView {
 /// 新建或替换一笔手调的输入。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PinDraft {
-    /// 字内偏移（tick）与半音偏移（`value_milli` 为千分之一半音），按 offset 严格递增。
+    /// 字内偏移（tick）与半音偏移（`PitchValue::Offset`），按 offset 严格递增。
     PitchOffset(Vec<LocalPoint>),
-    /// 字内偏移（tick）与绝对 MIDI 音高（`value_milli` 为千分之一 MIDI），按 offset 严格递增。
+    /// 字内偏移（tick）与绝对音高（`PitchValue::Absolute`），按 offset 严格递增。
     ScorePitch(Vec<LocalPoint>),
     /// 当前字组内第 `index` 个音素的目标时长（乐谱 tick）。
     Duration { index: u64, duration_tick: i64 },
@@ -280,11 +324,6 @@ fn coord_to_milli(value: &Coord) -> i64 {
         .unwrap_or(if q.is_negative() { i64::MIN } else { i64::MAX })
 }
 
-fn milli_to_coord(value: i64) -> Result<Coord, AppError> {
-    of_fraction(BigInt::from(value), BigInt::from(1000))
-        .map_err(|error| AppError::InvariantViolation(format!("{error:?}")))
-}
-
 fn big_to_i64(value: &BigInt) -> i64 {
     value.to_i64().unwrap_or(if value.is_negative() {
         i64::MIN
@@ -307,17 +346,37 @@ fn points_view(values: &[(BigInt, Coord)]) -> Vec<LocalPoint> {
         .iter()
         .map(|(offset, value)| LocalPoint {
             offset_tick: big_to_i64(offset),
-            value_milli: coord_to_milli(value),
+            value: PitchValue::Offset(value.clone()),
         })
         .collect()
 }
 
-fn curve_points_view(values: &[(BigInt, Coord)]) -> Vec<CurvePoint> {
+fn pitch_points_view(values: &[(BigInt, Pitch)]) -> Vec<LocalPoint> {
+    values
+        .iter()
+        .map(|(offset, value)| LocalPoint {
+            offset_tick: big_to_i64(offset),
+            value: PitchValue::Absolute(value.clone()),
+        })
+        .collect()
+}
+
+fn curve_points_view(values: &[(BigInt, Pitch)]) -> Vec<CurvePoint> {
     values
         .iter()
         .map(|(tick, value)| CurvePoint {
             tick: big_to_i64(tick),
-            value_milli: coord_to_milli(value),
+            value: PitchValue::Absolute(value.clone()),
+        })
+        .collect()
+}
+
+fn offset_curve_points_view(values: &[(BigInt, Coord)]) -> Vec<CurvePoint> {
+    values
+        .iter()
+        .map(|(tick, value)| CurvePoint {
+            tick: big_to_i64(tick),
+            value: PitchValue::Offset(value.clone()),
         })
         .collect()
 }
@@ -330,7 +389,7 @@ pub fn note_member_index(notes: &[crate::NoteView], note_id: &str) -> Option<u64
             id: n.id.clone(),
             start_tick: n.start_tick,
             end_tick: n.end_tick,
-            pitch: BigInt::from(n.content.pitch),
+            pitch: n.content.pitch.clone(),
             lyric: n.content.lyric.clone(),
             explicit_phonemes: n.content.explicit_phonemes.clone(),
             melisma_flag: n.content.melisma_flag,
@@ -347,14 +406,16 @@ fn pin_kind_and_payload(patch: &SvsPatch) -> (PinKind, Vec<LocalPoint>, Vec<Dura
         PinPayload::PitchOffsetV2(values) => {
             (PinKind::PitchOffset, points_view(values), Vec::new())
         }
-        PinPayload::ScorePitchV2(values) => (PinKind::ScorePitch, points_view(values), Vec::new()),
+        PinPayload::ScorePitchV2(values) => {
+            (PinKind::ScorePitch, pitch_points_view(values), Vec::new())
+        }
         PinPayload::PitchCurveV2(points) => (
             PinKind::PitchCurve,
             points
                 .iter()
                 .map(|point| LocalPoint {
                     offset_tick: big_to_i64(&point.offset_tick),
-                    value_milli: coord_to_milli(&point.value),
+                    value: PitchValue::Absolute(point.value.clone()),
                 })
                 .collect(),
             Vec::new(),
@@ -444,10 +505,12 @@ fn draft_payload(
                     if point.offset_tick < 0 {
                         return Err(AppError::Rejected("手调点偏移不能为负".to_owned()));
                     }
-                    Ok((
-                        BigInt::from(point.offset_tick),
-                        milli_to_coord(point.value_milli)?,
-                    ))
+                    let PitchValue::Offset(value) = &point.value else {
+                        return Err(AppError::Rejected(
+                            "偏移通道只能使用 PitchValue::Offset".to_owned(),
+                        ));
+                    };
+                    Ok((BigInt::from(point.offset_tick), value.clone()))
                 })
                 .collect::<Result<Vec<_>, AppError>>()?;
             Ok((PinChannel::PitchOffset, PinPayload::PitchOffsetV2(values)))
@@ -460,10 +523,12 @@ fn draft_payload(
                     if point.offset_tick < 0 {
                         return Err(AppError::Rejected("手调点偏移不能为负".to_owned()));
                     }
-                    Ok((
-                        BigInt::from(point.offset_tick),
-                        milli_to_coord(point.value_milli)?,
-                    ))
+                    let PitchValue::Absolute(value) = &point.value else {
+                        return Err(AppError::Rejected(
+                            "绝对音高通道只能使用 PitchValue::Absolute".to_owned(),
+                        ));
+                    };
+                    Ok((BigInt::from(point.offset_tick), value.clone()))
                 })
                 .collect::<Result<Vec<_>, AppError>>()?;
             Ok((PinChannel::Pitch, PinPayload::ScorePitchV2(values)))
@@ -754,7 +819,7 @@ pub(crate) fn inspect_workspace_pins(
             if let LoweredPayload::PitchOffsets(values) = payload {
                 report
                     .lowered_pitch_offsets
-                    .push((note_id, curve_points_view(&values)));
+                    .push((note_id, offset_curve_points_view(&values)));
             }
         }
         for (note_id, payload) in lowered.pitch {
@@ -1202,7 +1267,7 @@ impl SvsSession {
             .ok_or_else(|| AppError::Pin(LifecycleError::PatchNotAlive(patch_id.to_owned())))?;
         let old_points = match &old.payload {
             PinPayload::PitchOffsetV2(values) => points_view(values),
-            PinPayload::ScorePitchV2(values) => points_view(values),
+            PinPayload::ScorePitchV2(values) => pitch_points_view(values),
             _ => {
                 return Err(AppError::Rejected(
                     "只有音高类手调支持按字长比例重排".to_owned(),
@@ -1233,7 +1298,7 @@ impl SvsSession {
                 .min(span.saturating_sub(1));
             rescaled.push(LocalPoint {
                 offset_tick: offset as i64,
-                value_milli: point.value_milli,
+                value: point.value.clone(),
             });
         }
         rescaled.sort_by_key(|point| point.offset_tick);

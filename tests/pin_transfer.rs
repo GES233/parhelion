@@ -13,10 +13,11 @@ use parhelion::{
     generic::dependency_graph::DependencyGraph,
     history::{HistoryError, NodeId},
     pin_lifecycle::{
-        LifecycleError, PinBase, PinChannel, SvsExtras, SvsHistory, SvsPatch, SvsWorkspace,
-        describe_payload, find_alive_patch, lower, resolve_pins,
+        LifecycleError, PinBase, PinChannel, PitchValue, SvsExtras, SvsHistory, SvsPatch,
+        SvsWorkspace, describe_payload, find_alive_patch, lower, resolve_pins,
     },
     pin_transfer::*,
+    pitch::Pitch,
     temporal::coord::Coord,
 };
 use serde_json::{Value, json};
@@ -240,10 +241,22 @@ fn observation_reference(session: &Session, right: &FragmentRef) -> Result<Slice
         .map_err(|error| format!("{error:?}"))
 }
 
+fn shifted_value(value: &PitchValue, shift: &Coord) -> PitchValue {
+    match value {
+        PitchValue::Absolute(Pitch::Midi(semitones)) => {
+            PitchValue::Absolute(Pitch::Midi(semitones + shift))
+        }
+        PitchValue::Absolute(Pitch::Ratio(ratio)) => {
+            PitchValue::Absolute(Pitch::Ratio(ratio + shift))
+        }
+        PitchValue::Offset(offset) => PitchValue::Offset(offset + shift),
+    }
+}
+
 fn shifted(mut slice: Slice, seed: u64) -> Slice {
     let shift = Coord::from_integer(BigInt::from(seed)) / Coord::from_integer(BigInt::from(2));
     for (_, value) in &mut slice.points {
-        *value += &shift;
+        *value = shifted_value(value, &shift);
     }
     slice
 }
@@ -592,7 +605,7 @@ fn call(op: &str, value: &Value) -> Result<Value, String> {
                         _ => None,
                     }
                 }),
-                |points| points_json(&points),
+                |points| coord_points_json(&points),
             ))
         }
         "NeumeCore.PinTransfer.referenceCandidates" => {

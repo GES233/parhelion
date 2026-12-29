@@ -21,7 +21,7 @@ impl Source {
     pub fn capture(track_id: &str, job: &RenderJob) -> Self {
         let notes = job.notes.iter().map(|note| serde_json::json!({
             "id": note.id, "start_tick": note.start_tick, "end_tick": note.end_tick,
-            "pitch": note.content.pitch, "lyric": note.content.lyric,
+            "pitch": crate::pitch_support::pitch_json(&note.content.pitch), "lyric": note.content.lyric,
             "explicit_phonemes": note.content.explicit_phonemes, "melisma_flag": note.content.melisma_flag,
         })).collect::<Vec<_>>();
         let curves = |values: &[(String, Vec<parhelion_app::CurvePoint>)]| {
@@ -32,7 +32,7 @@ impl Source {
                         id,
                         points
                             .iter()
-                            .map(|p| (p.tick, p.value_milli))
+                            .map(|p| (p.tick, crate::pitch_support::pitch_value_json(&p.value)))
                             .collect::<Vec<_>>(),
                     )
                 })
@@ -291,7 +291,7 @@ mod tests {
         second.source.graph_ref = Some((7, 1));
         second.source.input["start_tick"] = 480.into();
         let mut archive = GeneratedArchive::default();
-        assert!(archive.retain(&[first.clone()]).unwrap());
+        assert!(archive.retain(std::slice::from_ref(&first)).unwrap());
         assert!(!archive.retain(&[first]).unwrap());
         assert!(archive.retain(&[second]).unwrap());
         assert_eq!(archive.records.len(), 2);
@@ -378,5 +378,70 @@ mod tests {
         v4["version"] = 4.into();
         v4.as_object_mut().unwrap().remove("generated");
         assert!(crate::project::decode_project(&v4.to_string(), &unavailable).is_err());
+    }
+
+    #[test]
+    fn source_fingerprint_distinguishes_exact_pitches_and_curve_domains() {
+        use num_bigint::BigInt;
+        use parhelion::{pin_lifecycle::PitchValue, pitch::Pitch, temporal::coord::of_fraction};
+        use parhelion_app::{CurvePoint, NoteContent};
+
+        let mut job = RenderJob {
+            graph: None,
+            notes: vec![parhelion_app::NoteView {
+                id: "n".into(),
+                start_tick: 0,
+                end_tick: 480,
+                content: NoteContent {
+                    pitch: Pitch::Midi(of_fraction(BigInt::from(121), BigInt::from(2)).unwrap()),
+                    lyric: None,
+                    explicit_phonemes: None,
+                    melisma_flag: false,
+                },
+            }],
+            tpqn: 480,
+            bpm: 120.0,
+            body: crate::synth::VoiceBody::Male,
+            pitch_engine: crate::pipeline::PitchEngineKind::Portamento,
+            pitch_offsets: vec![(
+                "n".into(),
+                vec![CurvePoint {
+                    tick: 10,
+                    value: PitchValue::Offset(
+                        of_fraction(BigInt::from(1), BigInt::from(3)).unwrap(),
+                    ),
+                }],
+            )],
+            score_pitches: vec![],
+            duration_overrides: vec![],
+            start_tick: 0,
+        };
+        let fractional = Source::capture("lead", &job);
+        job.notes[0].content.pitch = Pitch::from(61);
+        let rounded = Source::capture("lead", &job);
+        assert_ne!(
+            fractional.input, rounded.input,
+            "fractional MIDI pitch must not collide with its rounded integer key"
+        );
+
+        job.notes[0].content.pitch =
+            Pitch::Ratio(of_fraction(BigInt::from(3), BigInt::from(2)).unwrap());
+        assert_ne!(fractional.input, Source::capture("lead", &job).input);
+
+        job.score_pitches = vec![(
+            "n".into(),
+            vec![CurvePoint {
+                tick: 10,
+                value: PitchValue::Absolute(Pitch::from(60)),
+            }],
+        )];
+        let with_score = Source::capture("lead", &job);
+        job.pitch_offsets[0].1[0].value =
+            PitchValue::Offset(of_fraction(BigInt::from(2), BigInt::from(3)).unwrap());
+        assert_ne!(
+            with_score.input,
+            Source::capture("lead", &job).input,
+            "exact curve offsets and channel domains must stay distinct"
+        );
     }
 }

@@ -123,7 +123,7 @@ impl Editor {
                         StripNote::new(
                             n.start_tick,
                             n.end_tick,
-                            n.content.pitch,
+                            crate::pitch_support::midi_key(&n.content.pitch),
                             color.gamma_multiply(if is_active { 1.0 } else { 0.55 }),
                         )
                     })

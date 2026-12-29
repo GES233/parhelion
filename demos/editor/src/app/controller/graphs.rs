@@ -177,10 +177,7 @@ mod tests {
         editor
             .upsert_pin(
                 "n",
-                PinDraft::PitchOffset(vec![parhelion_app::LocalPoint {
-                    offset_tick: 0,
-                    value_milli: 100,
-                }]),
+                PinDraft::PitchOffset(vec![parhelion_app::LocalPoint::from_offset_milli(0, 100)]),
             )
             .unwrap();
         let before = editor.snapshot();

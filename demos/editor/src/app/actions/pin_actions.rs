@@ -17,42 +17,18 @@ impl Editor {
         }
         let points = match kind {
             "scoop" => vec![
-                LocalPoint {
-                    offset_tick: (span as f64 * 0.06).round() as i64,
-                    value_milli: -1500,
-                },
-                LocalPoint {
-                    offset_tick: (span as f64 * 0.42).round() as i64,
-                    value_milli: -200,
-                },
-                LocalPoint {
-                    offset_tick: (span as f64 * 0.92).round() as i64,
-                    value_milli: 0,
-                },
+                LocalPoint::from_offset_milli((span as f64 * 0.06).round() as i64, -1500),
+                LocalPoint::from_offset_milli((span as f64 * 0.42).round() as i64, -200),
+                LocalPoint::from_offset_milli((span as f64 * 0.92).round() as i64, 0),
             ],
             "lift" => vec![
-                LocalPoint {
-                    offset_tick: (span as f64 * 0.15).round() as i64,
-                    value_milli: 0,
-                },
-                LocalPoint {
-                    offset_tick: (span as f64 * 0.55).round() as i64,
-                    value_milli: 350,
-                },
-                LocalPoint {
-                    offset_tick: (span as f64 * 0.85).round() as i64,
-                    value_milli: 900,
-                },
+                LocalPoint::from_offset_milli((span as f64 * 0.15).round() as i64, 0),
+                LocalPoint::from_offset_milli((span as f64 * 0.55).round() as i64, 350),
+                LocalPoint::from_offset_milli((span as f64 * 0.85).round() as i64, 900),
             ],
             "straight" => vec![
-                LocalPoint {
-                    offset_tick: (span as f64 * 0.08).round() as i64,
-                    value_milli: -1800,
-                },
-                LocalPoint {
-                    offset_tick: (span as f64 * 0.85).round() as i64,
-                    value_milli: -150,
-                },
+                LocalPoint::from_offset_milli((span as f64 * 0.08).round() as i64, -1800),
+                LocalPoint::from_offset_milli((span as f64 * 0.85).round() as i64, -150),
             ],
             _ => Vec::new(),
         };

@@ -12,6 +12,7 @@ pub mod phonology;
 pub mod pin;
 pub mod pin_lifecycle;
 pub mod pin_transfer;
+pub mod pitch;
 pub mod runtime_spec;
 pub mod score;
 pub mod windowing;

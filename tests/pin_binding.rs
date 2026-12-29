@@ -4,7 +4,9 @@ use std::str::FromStr;
 
 use common::{
     arguments, array, big_int, coord_json, coord_value, load_suite, object, replay_suite_with_id,
-    required, string, tag, tagged, tagged_arguments, version,
+    required, string,
+    svs::{pitch, pitch_json},
+    tag, tagged, tagged_arguments, version,
 };
 use num_bigint::BigInt;
 use parhelion::{
@@ -13,6 +15,7 @@ use parhelion::{
         Adapter, Binding, Decision, Evidence, Report, Review, ScopeReport, ScopeResult,
         check_scope, decide_binding, explain, inspect_binding, inspect_scope, review,
     },
+    pitch::Pitch,
     temporal::coord::Coord,
 };
 use serde_json::{Number, Value, json};
@@ -83,7 +86,7 @@ fn pin_note(value: &Value) -> Result<PinNote, String> {
         id: string(required(fields, "id")?)?,
         start_tick: nat(required(fields, "startTick")?)?,
         end_tick: nat(required(fields, "endTick")?)?,
-        pitch: big_int(required(fields, "pitch")?)?,
+        pitch: pitch(required(fields, "pitch")?)?,
         lyric: optional_string(required(fields, "lyric")?)?,
         explicit_phonemes,
         melisma_flag: bool_value(required(fields, "melismaFlag")?)?,
@@ -95,7 +98,7 @@ fn pin_note_json(note: &PinNote) -> Value {
         "id": note.id,
         "startTick": note.start_tick,
         "endTick": note.end_tick,
-        "pitch": integer_json(&note.pitch),
+        "pitch": pitch_json(&note.pitch),
         "lyric": note.lyric,
         "explicitPhonemes": note.explicit_phonemes,
         "melismaFlag": bool_json(note.melisma_flag),
@@ -104,15 +107,15 @@ fn pin_note_json(note: &PinNote) -> Value {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum PinPayload {
-    ScorePitchV2(Vec<(BigInt, Coord)>),
+    ScorePitchV2(Vec<(BigInt, Pitch)>),
 }
 
-fn pitch_points(value: &Value) -> Result<Vec<(BigInt, Coord)>, String> {
+fn pitch_points(value: &Value) -> Result<Vec<(BigInt, Pitch)>, String> {
     array(value)?
         .iter()
         .map(|entry| {
             let [offset, value] = arguments(entry)?;
-            Ok((big_int(offset)?, coord_value(value)?))
+            Ok((big_int(offset)?, pitch(value)?))
         })
         .collect()
 }
@@ -135,7 +138,7 @@ fn pin_payload_json(payload: &PinPayload) -> Value {
             vec![Value::Array(
                 points
                     .iter()
-                    .map(|(offset, value)| json!([integer_json(offset), coord_json(value)]))
+                    .map(|(offset, value)| json!([integer_json(offset), pitch_json(value)]))
                     .collect(),
             )],
         ),
@@ -163,7 +166,7 @@ enum ScoreError {
     },
 }
 
-fn validate_score(note: &PinNote, points: &[(BigInt, Coord)]) -> Result<(), ScoreError> {
+fn validate_score(note: &PinNote, points: &[(BigInt, Pitch)]) -> Result<(), ScoreError> {
     let offsets = points.iter().map(|(offset, _)| offset).collect::<Vec<_>>();
     if offsets.is_empty() || !offsets.windows(2).all(|pair| pair[0] < pair[1]) {
         return Err(ScoreError::InvalidPoints);

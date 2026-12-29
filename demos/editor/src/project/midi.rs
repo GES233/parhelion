@@ -241,7 +241,9 @@ pub fn export_midi(snapshot: &SessionSnapshot) -> Result<Vec<u8>, String> {
         let mut timed: Vec<(u64, u8, Ev<'_>)> = Vec::new();
         timed.push((0, 0, Ev::TrackName(&track_names[ti])));
         for (ni, note) in track.notes.iter().enumerate() {
-            let key = note.content.pitch.clamp(0, 127) as u8;
+            // MIDI is a lossy exchange projection; ratio/non-integer pitches are
+            // rounded to the nearest key in the demo's plain SMF export.
+            let key = crate::pitch_support::midi_key(&note.content.pitch).clamp(0, 127) as u8;
             timed.push((note.start_tick, 1, Ev::Lyric(&lyric_bufs[ti][ni])));
             timed.push((note.start_tick, 2, Ev::NoteOn(key)));
             timed.push((note.end_tick, 0, Ev::NoteOff(key)));
@@ -339,10 +341,10 @@ mod tests {
         let tracks = preview.selected_tracks().unwrap();
         assert_eq!(tracks.len(), 2);
         assert_eq!(tracks[0].id, "lead");
-        assert_eq!(tracks[0].notes[0].content.pitch, 60);
+        assert_eq!(tracks[0].notes[0].content.pitch, 60.into());
         assert_eq!(tracks[0].notes[0].start_tick, 240);
         assert_eq!(tracks[1].id, "harmony");
-        assert_eq!(tracks[1].notes[0].content.pitch, 72);
+        assert_eq!(tracks[1].notes[0].content.pitch, 72.into());
         for track in &mut preview.tracks {
             track.selected = false;
         }
@@ -382,7 +384,7 @@ mod tests {
         assert!((imported.tempo_milli_bpm as i64 - 108_000).abs() <= 500);
         assert_eq!(imported.tracks.len(), 1);
         assert_eq!(imported.tracks[0].notes.len(), 2);
-        assert_eq!(imported.tracks[0].notes[0].content.pitch, 64);
+        assert_eq!(imported.tracks[0].notes[0].content.pitch, 64.into());
         assert_eq!(
             imported.tracks[0].notes[0].content.lyric.as_deref(),
             Some("风")

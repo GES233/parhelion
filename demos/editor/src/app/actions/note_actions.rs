@@ -313,7 +313,11 @@ impl Editor {
                     id,
                     new_start,
                     new_start + span,
-                    (note.content.pitch + dpitch).clamp(LOW_PITCH, HIGH_PITCH),
+                    crate::pitch_support::clamp_semitones(
+                        &crate::pitch_support::transpose_semitones(&note.content.pitch, dpitch),
+                        LOW_PITCH,
+                        HIGH_PITCH,
+                    ),
                 ));
             }
         }

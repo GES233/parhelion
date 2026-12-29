@@ -72,7 +72,12 @@ pub fn note_rect(
 ) -> Rect {
     let x0 = geom.tick_to_x(note.start_tick as f64).round();
     let x1 = geom.tick_to_x(note.end_tick as f64).round().max(x0 + 7.0);
-    let row_top = pitch_to_y_f(note.content.pitch as f32, roll_top, top_pitch, row_h) - row_h * 0.5;
+    let row_top = pitch_to_y_f(
+        crate::pitch_support::semitone_f32(&note.content.pitch),
+        roll_top,
+        top_pitch,
+        row_h,
+    ) - row_h * 0.5;
     let y0 = row_top.round() + 2.0;
     Rect::from_min_max(
         Pos2::new(x0, y0),
@@ -124,16 +129,19 @@ pub fn simplify_points(
         if pts.len() <= 2 {
             return pts.to_vec();
         }
-        let first = pts[0];
-        let last = pts[pts.len() - 1];
+        let first = pts[0].clone();
+        let last = pts[pts.len() - 1].clone();
         let dx = (last.offset_tick - first.offset_tick) as f32;
-        let dy = (last.value_milli - first.value_milli) as f32;
+        let dy = (crate::pitch_support::local_milli(&last)
+            - crate::pitch_support::local_milli(&first)) as f32;
         let denom = (dx * dx + dy * dy).sqrt().max(1e-4);
         let mut best_d = -1.0f32;
         let mut best_idx = 0usize;
         for (i, p) in pts.iter().enumerate().take(pts.len() - 1).skip(1) {
             let d = ((p.offset_tick - first.offset_tick) as f32 * dy
-                - (p.value_milli - first.value_milli) as f32 * dx)
+                - (crate::pitch_support::local_milli(p) - crate::pitch_support::local_milli(&first))
+                    as f32
+                    * dx)
                 .abs()
                 / denom;
             if d > best_d {
@@ -166,7 +174,7 @@ pub fn simplify_points(
         let mut sampled = Vec::with_capacity(max_points);
         for i in 0..max_points {
             let idx = (i * (len - 1) / (max_points - 1)).min(len - 1);
-            sampled.push(simplified[idx]);
+            sampled.push(simplified[idx].clone());
         }
         sampled.sort_by_key(|p| p.offset_tick);
         sampled.dedup_by_key(|p| p.offset_tick);
@@ -188,8 +196,8 @@ pub fn merge_stroke_into_points(
     let max_o = stroke_clean[stroke_clean.len() - 1].offset_tick;
     let mut merged: Vec<LocalPoint> = existing
         .iter()
-        .copied()
         .filter(|p| p.offset_tick < min_o || p.offset_tick > max_o)
+        .cloned()
         .collect();
     for point in stroke_clean {
         if point.offset_tick >= 0 && point.offset_tick < span_tick {
@@ -300,8 +308,16 @@ impl Editor {
             if !notes.is_empty() {
                 let min_tick = notes.iter().map(|n| n.start_tick).min().unwrap_or(0);
                 let max_tick = notes.iter().map(|n| n.end_tick).max().unwrap_or(1920);
-                let min_p = notes.iter().map(|n| n.content.pitch).min().unwrap_or(60);
-                let max_p = notes.iter().map(|n| n.content.pitch).max().unwrap_or(67);
+                let min_p = notes
+                    .iter()
+                    .map(|n| crate::pitch_support::midi_key(&n.content.pitch))
+                    .min()
+                    .unwrap_or(60);
+                let max_p = notes
+                    .iter()
+                    .map(|n| crate::pitch_support::midi_key(&n.content.pitch))
+                    .max()
+                    .unwrap_or(67);
                 self.view.view_start_tick = (min_tick as f64 - 96.0).max(0.0);
                 let span_ticks =
                     ((max_tick as f64 + 720.0) - self.view.view_start_tick).max(1920.0);
@@ -596,26 +612,11 @@ mod tests {
     #[test]
     fn stroke_simplify_and_merge_keep_strict_offsets_and_endpoints() {
         let stroke = vec![
-            LocalPoint {
-                offset_tick: 0,
-                value_milli: 0,
-            },
-            LocalPoint {
-                offset_tick: 20,
-                value_milli: 60,
-            },
-            LocalPoint {
-                offset_tick: 40,
-                value_milli: 100,
-            },
-            LocalPoint {
-                offset_tick: 60,
-                value_milli: 900,
-            },
-            LocalPoint {
-                offset_tick: 120,
-                value_milli: 1200,
-            },
+            LocalPoint::from_offset_milli(0, 0),
+            LocalPoint::from_offset_milli(20, 60),
+            LocalPoint::from_offset_milli(40, 100),
+            LocalPoint::from_offset_milli(60, 900),
+            LocalPoint::from_offset_milli(120, 1200),
         ];
         let simplified = simplify_points(&stroke, 80.0, 8);
         assert_eq!(simplified.first().unwrap().offset_tick, 0);
@@ -627,18 +628,9 @@ mod tests {
         );
 
         let existing = vec![
-            LocalPoint {
-                offset_tick: 10,
-                value_milli: -500,
-            },
-            LocalPoint {
-                offset_tick: 60,
-                value_milli: 100,
-            },
-            LocalPoint {
-                offset_tick: 200,
-                value_milli: 300,
-            },
+            LocalPoint::from_offset_milli(10, -500),
+            LocalPoint::from_offset_milli(60, 100),
+            LocalPoint::from_offset_milli(200, 300),
         ];
         let merged = merge_stroke_into_points(&existing, &stroke, 240);
         assert!(
@@ -654,7 +646,7 @@ mod tests {
         assert!(
             merged
                 .iter()
-                .any(|p| p.offset_tick == 200 && p.value_milli == 300)
+                .any(|p| p.offset_tick == 200 && p.value_milli() == Some(300))
         );
     }
 
@@ -665,7 +657,7 @@ mod tests {
             start_tick: 0,
             end_tick: 480,
             content: NoteContent {
-                pitch: 60,
+                pitch: 60.into(),
                 lyric: lyric.map(str::to_owned),
                 explicit_phonemes: None,
                 melisma_flag,

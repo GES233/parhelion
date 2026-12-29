@@ -18,10 +18,52 @@ use crate::{
     pin::PinNote,
     pin_binding::Decision,
     pin_lifecycle::*,
+    pitch::Pitch,
     temporal::{anchor::Anchor, coord::Coord},
 };
 
-pub type Points = Vec<(BigInt, Coord)>;
+/// 音高 pin 的点列；绝对音高与相对偏移已在 [`PitchValue`] 中分开量纲。
+pub type Points = Vec<(BigInt, PitchValue)>;
+
+impl PitchValue {
+    /// 在值自身坐标域内的数值：MIDI 为半音、ratio 为频率比、offset 为偏移量。
+    /// 该值用于同域内的排序与容差比较，不把不同量纲混在一起。
+    pub fn measure(&self) -> Coord {
+        match self {
+            Self::Absolute(Pitch::Midi(semitones)) | Self::Absolute(Pitch::Ratio(semitones)) => {
+                semitones.clone()
+            }
+            Self::Offset(offset) => offset.clone(),
+        }
+    }
+
+    /// 只有同一量纲（MIDI 半音、频率比或偏移）才可比较。
+    pub fn same_domain(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (
+                Self::Absolute(Pitch::Midi(_)),
+                Self::Absolute(Pitch::Midi(_))
+            ) | (
+                Self::Absolute(Pitch::Ratio(_)),
+                Self::Absolute(Pitch::Ratio(_))
+            ) | (Self::Offset(_), Self::Offset(_))
+        )
+    }
+
+    /// 在值自身的坐标域内比较容差；跨量纲直接判否。
+    pub fn accepts(tolerance: &Coord, reference: &Self, observed: &Self) -> bool {
+        reference.same_domain(observed)
+            && accepts(tolerance, &reference.measure(), &observed.measure())
+    }
+
+    /// 两个同域值之差；跨量纲返回 `None`。
+    pub fn delta(before: &Self, after: &Self) -> Option<Coord> {
+        before
+            .same_domain(after)
+            .then(|| after.measure() - before.measure())
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PointKind {
@@ -37,10 +79,24 @@ impl PointKind {
         }
     }
 
-    pub fn encode(self, points: Points) -> PinPayload {
+    pub fn encode(self, points: Points) -> Result<PinPayload, TransferError> {
         match self {
-            Self::AbsolutePitch => PinPayload::ScorePitchV2(points),
-            Self::PitchOffset => PinPayload::PitchOffsetV2(points),
+            Self::AbsolutePitch => points
+                .into_iter()
+                .map(|(offset, value)| match value {
+                    PitchValue::Absolute(pitch) => Ok((offset, pitch)),
+                    PitchValue::Offset(_) => Err(TransferError::InvalidPoints),
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(PinPayload::ScorePitchV2),
+            Self::PitchOffset => points
+                .into_iter()
+                .map(|(offset, value)| match value {
+                    PitchValue::Offset(offset_value) => Ok((offset, offset_value)),
+                    PitchValue::Absolute(_) => Err(TransferError::InvalidPoints),
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(PinPayload::PitchOffsetV2),
         }
     }
 }
@@ -516,7 +572,7 @@ impl Fragment {
     }
 }
 
-pub fn validate(note: &PinNote, points: &Points) -> Result<(), TransferError> {
+pub fn validate<Value>(note: &PinNote, points: &[(BigInt, Value)]) -> Result<(), TransferError> {
     let offsets = points
         .iter()
         .map(|(offset, _)| offset.clone())
@@ -536,11 +592,17 @@ pub fn extract(
     let segment = match &patch.payload {
         PinPayload::ScorePitchV2(points) => Slice {
             kind: PointKind::AbsolutePitch,
-            points: points.clone(),
+            points: points
+                .iter()
+                .map(|(offset, value)| (offset.clone(), PitchValue::Absolute(value.clone())))
+                .collect(),
         },
         PinPayload::PitchOffsetV2(points) => Slice {
             kind: PointKind::PitchOffset,
-            points: points.clone(),
+            points: points
+                .iter()
+                .map(|(offset, value)| (offset.clone(), PitchValue::Offset(value.clone())))
+                .collect(),
         },
         _ => return Err(TransferError::Unsupported(patch.pid())),
     };
@@ -619,7 +681,7 @@ pub fn matches_feature(
             .points
             .iter()
             .zip(&observed.points)
-            .all(|((_, before), (_, after))| accepts(&tolerance, before, after)))
+            .all(|((_, before), (_, after))| PitchValue::accepts(&tolerance, before, after)))
 }
 
 pub fn compose<Value: Clone>(
@@ -628,6 +690,7 @@ pub fn compose<Value: Clone>(
     target: &[Value],
     key: impl Fn(&Value) -> BigInt,
     measure: impl Fn(&Value) -> Coord,
+    compatible: impl Fn(&Value, &Value) -> bool,
 ) -> Result<Vec<Value>, TransferError> {
     match mode {
         Mode::Replace => Ok(source.to_vec()),
@@ -641,7 +704,8 @@ pub fn compose<Value: Clone>(
             };
             for value in source {
                 if let Some(old) = existing(value)
-                    && !accepts(tolerance, &measure(value), &measure(old))
+                    && (!compatible(value, old)
+                        || !accepts(tolerance, &measure(value), &measure(old)))
                 {
                     return Err(TransferError::Conflict(key(value)));
                 }
@@ -831,6 +895,7 @@ fn duration_plan(
         &prior,
         |value| BigInt::from(value.segment.index),
         |value| Coord::from_integer(value.duration_tick.clone()),
+        |_, _| true,
     )?;
     if matches!(request.mode, Mode::Replace) {
         let mut combined = combined;
@@ -916,18 +981,13 @@ pub fn prepare(
         &segment.points,
         &prior,
         |(offset, _)| offset.clone(),
-        |(_, value)| value.clone(),
+        |(_, value)| value.measure(),
+        |(_, left), (_, right)| left.same_domain(right),
     )?;
     validate(note, &merged)?;
+    let payload = segment.kind.encode(merged)?;
     prepare_replacement(
-        digest,
-        &tag,
-        request,
-        track,
-        previous,
-        None,
-        channel,
-        segment.kind.encode(merged),
+        digest, &tag, request, track, previous, None, channel, payload,
     )
 }
 
@@ -997,7 +1057,7 @@ pub fn compare_observations(
     left: &FragmentRef,
     right: &FragmentRef,
     observe: impl Fn(&FragmentRef, &SvsWorkspace) -> Option<Slice>,
-) -> Result<Points, TransferError> {
+) -> Result<Vec<(BigInt, Coord)>, TransferError> {
     let first = resolve_fragment(session, left)?;
     let second = resolve_fragment(session, right)?;
     let before = observe(left, &first).ok_or(TransferError::MissingObservation(left.node))?;
@@ -1019,12 +1079,16 @@ pub fn compare_observations(
     {
         return Err(TransferError::Incomparable);
     }
-    Ok(before
+    before
         .points
         .iter()
         .zip(&after.points)
-        .map(|((offset, old), (_, new))| (offset.clone(), new - old))
-        .collect())
+        .map(|((offset, old), (_, new))| {
+            PitchValue::delta(old, new)
+                .map(|delta| (offset.clone(), delta))
+                .ok_or(TransferError::Incomparable)
+        })
+        .collect()
 }
 
 pub fn cite_fragment(
@@ -1161,7 +1225,7 @@ mod tests {
             id: id.to_owned(),
             start_tick: start,
             end_tick: stop,
-            pitch: BigInt::from(60),
+            pitch: Pitch::Midi(coord(60)),
             lyric: None,
             explicit_phonemes: None,
             melisma_flag: false,
@@ -1241,7 +1305,7 @@ mod tests {
             PinPayload::ScorePitchV2(
                 values
                     .iter()
-                    .map(|(offset, value)| (BigInt::from(*offset), coord(*value)))
+                    .map(|(offset, value)| (BigInt::from(*offset), Pitch::Midi(coord(*value))))
                     .collect(),
             ),
             version,
@@ -1309,10 +1373,13 @@ mod tests {
         assert!(!accepts(&coord(0), &coord(3), &coord(4)));
         let reference = Slice {
             kind: PointKind::AbsolutePitch,
-            points: vec![(BigInt::from(0), coord(60))],
+            points: vec![(
+                BigInt::from(0),
+                PitchValue::Absolute(Pitch::Midi(coord(60))),
+            )],
         };
         let mut observed = reference.clone();
-        observed.points[0].1 = coord(61);
+        observed.points[0].1 = PitchValue::Absolute(Pitch::Midi(coord(61)));
         assert_eq!(
             matches_feature(&Acceptance::Exact, &reference, &observed),
             Ok(false)
@@ -1349,6 +1416,7 @@ mod tests {
                 &target,
                 |point| point.0.clone(),
                 |point| point.1.clone(),
+                |_, _| true,
             ),
             Ok(vec![
                 (BigInt::from(0), coord(60)),
@@ -1363,6 +1431,7 @@ mod tests {
                 &target,
                 |point| point.0.clone(),
                 |point| point.1.clone(),
+                |_, _| true,
             ),
             Err(TransferError::Conflict(BigInt::from(10)))
         );
@@ -1469,5 +1538,53 @@ mod tests {
         );
         assert_eq!(saved.tags[0].annotation, "text");
         assert_eq!(saved.tags[0].source, address);
+    }
+
+    #[test]
+    fn pitch_value_domains_stay_separate_for_measure_tolerance_and_delta() {
+        let midi = PitchValue::Absolute(Pitch::Midi(coord(60)));
+        let ratio = PitchValue::Absolute(Pitch::Ratio(crate::temporal::coord::div_int(
+            BigInt::from(3),
+            BigInt::from(2),
+        )));
+        let offset = PitchValue::Offset(coord(-2));
+        assert!(midi.same_domain(&midi));
+        assert!(ratio.same_domain(&ratio));
+        assert!(offset.same_domain(&offset));
+        assert!(!midi.same_domain(&ratio));
+        assert!(!midi.same_domain(&offset));
+        assert!(!ratio.same_domain(&offset));
+        assert_eq!(PitchValue::delta(&midi, &ratio), None);
+        assert_eq!(
+            PitchValue::delta(&midi, &PitchValue::Absolute(Pitch::Midi(coord(62)))),
+            Some(coord(2))
+        );
+
+        let source = [(BigInt::from(0), ratio.clone())];
+        let target = [(BigInt::from(0), midi.clone())];
+        assert_eq!(
+            compose(
+                &Mode::Merge(coord(1000)),
+                &source,
+                &target,
+                |point| point.0.clone(),
+                |point| point.1.measure(),
+                |left, right| left.1.same_domain(&right.1),
+            ),
+            Err(TransferError::Conflict(BigInt::from(0)))
+        );
+
+        let reference = Slice {
+            kind: PointKind::AbsolutePitch,
+            points: vec![(BigInt::from(0), midi)],
+        };
+        let observed = Slice {
+            kind: PointKind::AbsolutePitch,
+            points: vec![(BigInt::from(0), ratio)],
+        };
+        assert_eq!(
+            matches_feature(&Acceptance::Within(coord(1000)), &reference, &observed),
+            Ok(false)
+        );
     }
 }

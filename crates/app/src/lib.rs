@@ -28,7 +28,6 @@ pub use score_edit::{
 };
 
 use num_bigint::BigInt;
-use num_traits::ToPrimitive;
 use parhelion::{
     editing::{
         command::execute_replay_default,
@@ -39,6 +38,7 @@ use parhelion::{
     history::{DEFAULT_CHECKPOINT_INTERVAL, DEFAULT_MAX_EDGES, HistoryError},
     pin::PinNote,
     pin_lifecycle::{LifecycleError, SvsCommand, SvsExtras, SvsHistory, SvsTrack, SvsWorkspace},
+    pitch::Pitch,
     temporal::{coord::Coord, op::Op},
 };
 
@@ -65,19 +65,19 @@ impl fmt::Display for HistoryPin {
     }
 }
 
-/// 音符的应用层内容。`pitch` 采用界面易于使用的有符号整数表示。
+/// 音符的应用层内容。`pitch` 保存精确抽象音高，界面只在画布/音频边界投影。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NoteContent {
-    pub pitch: i64,
+    pub pitch: Pitch,
     pub lyric: Option<String>,
     pub explicit_phonemes: Option<Vec<(String, String)>>,
     pub melisma_flag: bool,
 }
 
 impl NoteContent {
-    pub fn new(pitch: i64) -> Self {
+    pub fn new(pitch: impl Into<Pitch>) -> Self {
         Self {
-            pitch,
+            pitch: pitch.into(),
             lyric: None,
             explicit_phonemes: None,
             melisma_flag: false,
@@ -97,7 +97,12 @@ pub struct NewNote {
 }
 
 impl NewNote {
-    pub fn new(id: impl Into<String>, start_tick: u64, end_tick: u64, pitch: i64) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        start_tick: u64,
+        end_tick: u64,
+        pitch: impl Into<Pitch>,
+    ) -> Self {
         Self {
             id: id.into(),
             start_tick,
@@ -304,7 +309,7 @@ impl SvsSession {
             id: note.id,
             start_tick: note.start_tick,
             end_tick: note.end_tick,
-            pitch: BigInt::from(note.content.pitch),
+            pitch: note.content.pitch,
             lyric: note.content.lyric,
             explicit_phonemes: note.content.explicit_phonemes,
             melisma_flag: note.content.melisma_flag,
@@ -397,7 +402,7 @@ impl SvsSession {
                     note_id: edit.note_id.clone(),
                 })?;
             let next = PinNote {
-                pitch: BigInt::from(edit.content.pitch),
+                pitch: edit.content.pitch.clone(),
                 lyric: edit.content.lyric.clone(),
                 explicit_phonemes: edit.content.explicit_phonemes.clone(),
                 melisma_flag: edit.content.melisma_flag,
@@ -598,16 +603,12 @@ fn note_by_id<'a>(track: &'a SvsTrack, note_id: &str) -> Option<&'a PinNote> {
 }
 
 fn note_view(note: &PinNote) -> NoteView {
-    let pitch = note
-        .pitch
-        .to_i64()
-        .expect("the application only admits pitches representable as i64");
     NoteView {
         id: note.id.clone(),
         start_tick: note.start_tick,
         end_tick: note.end_tick,
         content: NoteContent {
-            pitch,
+            pitch: note.pitch.clone(),
             lyric: note.lyric.clone(),
             explicit_phonemes: note.explicit_phonemes.clone(),
             melisma_flag: note.melisma_flag,
@@ -638,7 +639,7 @@ mod tests {
 
     fn content(pitch: i64, lyric: &str, melisma_flag: bool) -> NoteContent {
         NoteContent {
-            pitch,
+            pitch: Pitch::from(pitch),
             lyric: Some(lyric.to_owned()),
             explicit_phonemes: None,
             melisma_flag,
@@ -796,7 +797,7 @@ mod tests {
         let initial = session.history_pin();
         let mut note = NewNote::new("n1", 0, 480, 60);
         note.content = NoteContent {
-            pitch: 60,
+            pitch: Pitch::from(60_i64),
             lyric: Some("la".to_owned()),
             explicit_phonemes: Some(vec![("zh".to_owned(), "l".to_owned())]),
             melisma_flag: false,
@@ -809,7 +810,10 @@ mod tests {
         assert_eq!(after_insert.history_pin, inserted.history_pin);
         assert_eq!(after_insert.tracks[0].notes.len(), 1);
         assert_eq!(after_insert.tracks[0].notes[0].id, "n1");
-        assert_eq!(after_insert.tracks[0].notes[0].content.pitch, 60);
+        assert_eq!(
+            after_insert.tracks[0].notes[0].content.pitch,
+            Pitch::from(60_i64)
+        );
         assert_eq!(
             after_insert.tracks[0].notes[0].content.explicit_phonemes,
             Some(vec![("zh".to_owned(), "l".to_owned())])
@@ -833,7 +837,10 @@ mod tests {
         let undone = session.undo(edited.history_pin).unwrap();
         assert!(undone.changed);
         let after_undo = session.snapshot();
-        assert_eq!(after_undo.tracks[0].notes[0].content.pitch, 60);
+        assert_eq!(
+            after_undo.tracks[0].notes[0].content.pitch,
+            Pitch::from(60_i64)
+        );
         assert_eq!(
             after_undo.tracks[0].notes[0].content.lyric.as_deref(),
             Some("la")

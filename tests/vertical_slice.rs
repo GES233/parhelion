@@ -15,6 +15,7 @@ use parhelion::{
         SvsExtras, SvsHistory, SvsTrack, SvsWorkspace, checked_probe_track, derive_base,
         mk_svs_patch, run_repatch, track_notes,
     },
+    pitch::Pitch,
     temporal::{anchor::Anchor, coord::Coord, op::Op},
 };
 
@@ -38,7 +39,7 @@ fn note(
         id: id.to_owned(),
         start_tick,
         end_tick,
-        pitch: BigInt::from(pitch),
+        pitch: Pitch::Midi(coord(pitch)),
         lyric: Some(lyric.to_owned()),
         explicit_phonemes: None,
         melisma_flag,
@@ -55,8 +56,8 @@ fn segment(member: u64) -> SegmentRef {
 
 fn score_pitch_payload() -> PinPayload {
     PinPayload::ScorePitchV2(vec![
-        (BigInt::from(60), coord(65)),
-        (BigInt::from(180), coord(67)),
+        (BigInt::from(60), Pitch::Midi(coord(65))),
+        (BigInt::from(180), Pitch::Midi(coord(67))),
     ])
 }
 
@@ -206,7 +207,7 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
 
     // 2. edit：改音高和歌词，保留 n1 的身份与 span。
     let edited_note = PinNote {
-        pitch: BigInt::from(62),
+        pitch: Pitch::Midi(coord(62)),
         lyric: Some("li".to_owned()),
         ..original
     };
@@ -390,8 +391,8 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
         vec![(
             "n1b".to_owned(),
             LoweredPayload::PitchPoints(vec![
-                (BigInt::from(300), coord(65)),
-                (BigInt::from(420), coord(67)),
+                (BigInt::from(300), Pitch::Midi(coord(65))),
+                (BigInt::from(420), Pitch::Midi(coord(67))),
             ]),
         )]
     );
@@ -620,8 +621,8 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
         vec![(
             "n1".to_owned(),
             LoweredPayload::PitchPoints(vec![
-                (BigInt::from(60), coord(65)),
-                (BigInt::from(180), coord(67)),
+                (BigInt::from(60), Pitch::Midi(coord(65))),
+                (BigInt::from(180), Pitch::Midi(coord(67))),
             ]),
         )]
     );
@@ -734,7 +735,7 @@ fn degraded_repatch_reports_the_reason_and_commits_no_edge() {
     .unwrap();
     let base_digest = stable_digest(&base);
     // 在 480 tick 的 n1 上合法；缩短后的左半只有 240 tick，300 将越界。
-    let payload = PinPayload::ScorePitchV2(vec![(BigInt::from(300), coord(64))]);
+    let payload = PinPayload::ScorePitchV2(vec![(BigInt::from(300), Pitch::Midi(coord(64)))]);
     let patch = mk_svs_patch(
         "too_far",
         TRACK_ID,

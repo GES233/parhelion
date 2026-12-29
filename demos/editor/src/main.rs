@@ -4,6 +4,7 @@ mod adapter;
 mod app;
 mod audio;
 mod media;
+mod pitch_support;
 mod project;
 mod ui;
 
@@ -135,8 +136,8 @@ pub struct NoteDraft {
     pub opened_pin: HistoryPin,
     pub lyric: String,
     pub initial_lyric: String,
-    pub pitch: i64,
-    pub initial_pitch: i64,
+    pub pitch: parhelion::pitch::Pitch,
+    pub initial_pitch: parhelion::pitch::Pitch,
     pub melisma: bool,
     pub initial_melisma: bool,
     pub explicit_text: String,
@@ -160,7 +161,7 @@ impl NoteDraft {
 
     pub fn content(&self) -> NoteContent {
         NoteContent {
-            pitch: self.pitch,
+            pitch: self.pitch.clone(),
             lyric: if self.lyric.trim().is_empty() {
                 None
             } else {
@@ -208,11 +209,11 @@ pub struct NoteDragState {
     pub origin_mouse: Pos2,
     pub origin_start: u64,
     pub origin_end: u64,
-    pub origin_pitch: i64,
+    pub origin_pitch: parhelion::pitch::Pitch,
     pub expected: HistoryPin,
     pub preview_start: u64,
     pub preview_end: u64,
-    pub preview_pitch: i64,
+    pub preview_pitch: parhelion::pitch::Pitch,
 }
 
 pub struct ParamPointDrag {

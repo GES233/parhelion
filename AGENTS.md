@@ -23,17 +23,17 @@ rustup run 1.91.0 cargo clippy --workspace --all-targets --all-features --offlin
 rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取后的常规验证；首次
 构建仍需要可用的 crates.io registry。
 
-当前基线：**681/681**，即 `CoordWarp` **46/46**（43 op + 3 trace）、`Temporal`
+当前基线：**695/695**，即 `CoordWarp` **46/46**（43 op + 3 trace）、`Temporal`
 **95/95**（83 op + 12 trace）、`WarpProvider` **48/48**（14 op + 34 trace）、
 `History` **47/47**（14 op + 33 trace）、`Workspace` **52/52**（18 op + 34 trace）、
 `Resolve` **22/22**（6 op + 16 trace）、`Syllable` **10/10**（10 op）、
-`PhonologyRef` **13/13**（9 op + 4 trace）、`Windowing` **20/20**
+`PhonologyRef` **13/13**（9 op + 4 trace）、`Pitch` **14/14**（14 op）、`Windowing` **20/20**
 （14 op + 6 trace）、`Pin` **18/18**（8 op + 10 trace）、`PinBinding` **17/17**
 （17 trace）、`PinLifecycle` **33/33**（2 op + 31 trace）、`PinTransfer` **71/71**
 （71 trace）、`Output` **36/36**（36 trace）、`RuntimeSpec` **22/22**
 （15 op + 7 trace）、`Gestures` **15/15**（15 trace）、`Generic` **61/61**
 （61 trace）、`Anchor` **25/25**（25 trace）与 `GridAnchor` **24/24**
-（24 trace）、`GenerationGraph` **6/6**（6 trace），另有 141 项 Rust 单元测试（内核 122、宿主 8、应用 11）与 13 项应用层集成测试。NeumeCore 681 条向量已全部通过；
+（24 trace）、`GenerationGraph` **6/6**（6 trace），另有 145 项 Rust 单元测试（内核 126、宿主 8、应用 11）与 15 项应用层集成测试。NeumeCore 695 条向量已全部通过；
 `tests/vertical_slice.rs` 的 2 条跨层产品场景也已通过（保留重签、机械重定向、
 全降级零边、checkpoint 重放与失败隔离）。这些场景不能替代逐层向量。
 
@@ -47,7 +47,7 @@ crates/generic/       parhelion-generic：Generic 协议（Anchor、Artifact、C
                       Intervention、Protocol、Repatch、StageGraph）与 pin_binding
 crates/editing/       parhelion-editing：WarpProvider、OperationArchive、Track、Workspace、
                       Command、Resolve 与 Annotation；依赖 temporal、history
-crates/svs/           parhelion-svs：pin、pin_lifecycle、pin_transfer、output、runtime_spec、
+crates/svs/           parhelion-svs：pitch、pin、pin_lifecycle、pin_transfer、output、runtime_spec、
                       gestures、windowing、phonology、instances，以及 edit、intervention、score 边界
 crates/app/           parhelion-app：面向编辑器的工程级 SvsSession、音符/时值/拆并用例、手调与重适配、历史投影
 crates/host/          parhelion-host：生产宿主的纯参考适配（当前为稳定 digest 与 scope minter）
@@ -62,6 +62,7 @@ tests/workspace.rs    Workspace dispatcher、fixture 与套件验收
 tests/resolve.rs      Resolve dispatcher、fixture 与套件验收
 tests/syllable.rs     Syllable dispatcher 与套件验收
 tests/phonology_ref.rs PhonologyRef dispatcher、fixture 与套件验收
+tests/pitch.rs        Pitch dispatcher 与套件验收
 tests/windowing.rs    Windowing dispatcher、fixture 与套件验收
 tests/pin.rs          Pin dispatcher、fixture 与套件验收
 tests/pin_binding.rs  PinBinding dispatcher、fixture 与套件验收
@@ -76,7 +77,7 @@ tests/grid_anchor.rs  GridAnchor dispatcher、fixture 历史与套件验收
 tests/generation_graph.rs  GenerationGraph 历史引用与分支恢复验收
 tests/vertical_slice.rs 跨层产品场景：编辑、手势、undo/redo、pin 冲突与 repatch
 
-conformance/vectors/neumecore.json  签入的完整 681 条参考向量
+conformance/vectors/neumecore.json  签入的完整 695 条参考向量
 ```
 
 依赖方向由 workspace 强制：temporal、history、generic 无内核依赖；editing 依赖
@@ -116,7 +117,7 @@ temporal + history；svs 依赖前四者；根 parhelion 只做门面重导出�
 - 返回录制的 `expect` / `result` 代替真实内核调用；
 - 让常规测试读取相邻 checkout、调用 Lean/Python/Elixir 或访问网络。
 
-向量快照来自 NeumeCore 提交 `0ee9542`（Lean 4.36.0）。只有有意升级语义基线时，
+向量快照来自 NeumeCore 提交 `bc0bd7d`（Lean 4.36.0）。只有有意升级语义基线时，
 才在 NeumeCore checkout 重新生成，并同步更新来源提交与全部受影响实现：
 
 ```powershell
@@ -124,12 +125,16 @@ lake build
 lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/neumecore.json
 ```
 
-导出前参考侧必须 681/681 通过。不要为了让当前套件变绿而局部重导或裁剪文件。
+导出前参考侧必须 695/695 通过。不要为了让当前套件变绿而局部重导或裁剪文件。
 
 ## 5. 当前下一步
 
-M7 已完整通过：`Generic` 61 条、`Anchor` 25 条与 `GridAnchor` 24 条，当前为
-681/681；首个跨层纵向验收也已由 `tests/vertical_slice.rs` 2/2 通过。宿主 crate
+M7 已完整通过：`Generic` 61 条、`Anchor` 25 条与 `GridAnchor` 24 条；精确音高
+基线已升级到 `Pitch` 14 条，当前为 695/695（`NoteContent.pitch`、
+`PinNote.pitch` 与绝对音高曲线保存精确 `Pitch`，偏移通道保存精确 `Coord`，
+应用层点视图携带 `PitchValue` 并由宿主在显示/音频/MIDI 边界显式投影）；
+首个跨层纵向验收也已由
+`tests/vertical_slice.rs` 2/2 通过。宿主 crate
 已落地 HC-02（workspace scoped patch ID minter）与 HC-03（稳定 digest）。
 
 当前产品应用层 crate `parhelion-app` 已暴露工程级 `SvsSession`：多轨与显式轨道地址
@@ -144,7 +149,8 @@ G5.4 已完成：应用层 `archive` / `from_archive` 提供纯宿主持久化�
 及 checkpoint。编辑器 JSON v6 保存完整历史窗口与所有分支图引用，无原声库也能恢复
 编辑状态和原签名手调；既有窗口压缩规则不变。G5.6 已支持显式选择生成事实归档与离线
 查看/播放，归档独立于缓存，尚不自动归档手调底料。G5.5 已接入目标局部依赖核验、过期结果隔离与显式依赖/模板更换。
-G5.7 已通过改词/换预测器/手调/分支/缺依赖重开/迟到结果的组合验收，编辑器 57 项测试。
+G5.7 已通过改词/换预测器/手调/分支/缺依赖重开/迟到结果的组合验收；当前编辑器 65 项
+测试全部通过，`clippy --all-targets -- -D warnings` 与 `--no-default-features` 检查通过。
 下一步见 `demos/editor/graph-plan.md` 的 G6 / G7；GUI 与声卡人工验证仍待做。未发布的旧 JSON 格式不做迁移。
 
 桌面交互原型在独立 workspace `demos/editor`（直接调用 `parhelion-app` 与显式宿主端口，

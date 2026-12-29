@@ -4,8 +4,8 @@ use std::str::FromStr;
 
 use common::{
     arguments, array, big_int, coord_json, coord_value, id_list, load_suite, object,
-    phonology::membership, replay_suite_with_id, required, string, tag, tagged, tagged_arguments,
-    version,
+    phonology::membership, replay_suite_with_id, required, string, svs::pitch, tag, tagged,
+    tagged_arguments, version,
 };
 use num_bigint::BigInt;
 use parhelion::{
@@ -71,7 +71,7 @@ fn pin_note(value: &Value) -> Result<PinNote, String> {
         id: string(required(fields, "id")?)?,
         start_tick: version(required(fields, "startTick")?)?,
         end_tick: version(required(fields, "endTick")?)?,
-        pitch: big_int(required(fields, "pitch")?)?,
+        pitch: pitch(required(fields, "pitch")?)?,
         lyric: optional_string(required(fields, "lyric")?)?,
         explicit_phonemes,
         melisma_flag: bool_value(required(fields, "melismaFlag")?)?,

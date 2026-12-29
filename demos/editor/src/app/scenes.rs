@@ -245,39 +245,18 @@ fn base_tracks() -> Vec<InitialTrack> {
 /// 切片②右半手调的 3 点平滑弯音曲线（局部偏移均在右半 240 tick 内，PCHIP 平滑穿过各点）。
 pub fn demo_right_pitch_points() -> Vec<LocalPoint> {
     vec![
-        LocalPoint {
-            offset_tick: 24,
-            value_milli: -150,
-        },
-        LocalPoint {
-            offset_tick: 104,
-            value_milli: 650,
-        },
-        LocalPoint {
-            offset_tick: 188,
-            value_milli: 1250,
-        },
+        LocalPoint::from_offset_milli(24, -150),
+        LocalPoint::from_offset_milli(104, 650),
+        LocalPoint::from_offset_milli(188, 1250),
     ]
 }
 
 fn demo_yun_bend_points() -> Vec<LocalPoint> {
     vec![
-        LocalPoint {
-            offset_tick: 48,
-            value_milli: -250,
-        },
-        LocalPoint {
-            offset_tick: 240,
-            value_milli: 150,
-        },
-        LocalPoint {
-            offset_tick: 560,
-            value_milli: 450,
-        },
-        LocalPoint {
-            offset_tick: 840,
-            value_milli: 1050,
-        },
+        LocalPoint::from_offset_milli(48, -250),
+        LocalPoint::from_offset_milli(240, 150),
+        LocalPoint::from_offset_milli(560, 450),
+        LocalPoint::from_offset_milli(840, 1050),
     ]
 }
 
@@ -303,18 +282,9 @@ fn scene_initial_pins(scene: DemoScene) -> Vec<PinUpsert> {
                 "lead",
                 "n_yun",
                 PinDraft::PitchOffset(vec![
-                    LocalPoint {
-                        offset_tick: 48,
-                        value_milli: -350,
-                    },
-                    LocalPoint {
-                        offset_tick: 320,
-                        value_milli: 450,
-                    },
-                    LocalPoint {
-                        offset_tick: 760,
-                        value_milli: 1250,
-                    },
+                    LocalPoint::from_offset_milli(48, -350),
+                    LocalPoint::from_offset_milli(320, 450),
+                    LocalPoint::from_offset_milli(760, 1250),
                 ]),
             ),
             PinUpsert::new(
@@ -332,18 +302,9 @@ fn scene_initial_pins(scene: DemoScene) -> Vec<PinUpsert> {
                 "lead",
                 "n_chuang",
                 PinDraft::PitchOffset(vec![
-                    LocalPoint {
-                        offset_tick: 40,
-                        value_milli: -500,
-                    },
-                    LocalPoint {
-                        offset_tick: 180,
-                        value_milli: 300,
-                    },
-                    LocalPoint {
-                        offset_tick: 300,
-                        value_milli: 1100,
-                    },
+                    LocalPoint::from_offset_milli(40, -500),
+                    LocalPoint::from_offset_milli(180, 300),
+                    LocalPoint::from_offset_milli(300, 1100),
                 ]),
             ),
             PinUpsert::new(

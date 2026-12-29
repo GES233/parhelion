@@ -6,7 +6,7 @@ use std::{cell::RefCell, collections::BTreeSet};
 
 use common::{
     arguments, array, big_int, coord_json, coord_value, load_suite, output::*,
-    replay_suite_with_id, string, svs::*, tag, transfer::points,
+    replay_suite_with_id, string, svs::*, tag, transfer::coord_points,
 };
 use num_bigint::BigInt;
 use parhelion::{
@@ -216,7 +216,7 @@ fn call(op: &str, value: &Value) -> Result<Value, String> {
         "NeumeCore.Output.interpolate" => {
             let [points_value, frame] = arguments(value)?;
             Ok(coord_json(&interpolate(
-                &points(points_value)?,
+                &coord_points(points_value)?,
                 &big_int(frame)?,
             )))
         }

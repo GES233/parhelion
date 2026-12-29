@@ -1,5 +1,6 @@
 //! PinTransfer 向量的 Session、来源、注解与 Generation 编解码。
 
+use num_bigint::BigInt;
 use parhelion::{
     editing::{
         annotation::{Annotation, SourceStatus},
@@ -8,6 +9,7 @@ use parhelion::{
     history::{NodeId, TreeNode},
     pin_lifecycle::{PinBase, ResolvedPin, SvsCommand, SvsWorkspace},
     pin_transfer::*,
+    temporal::coord::Coord,
 };
 use serde_json::{Value, json};
 
@@ -57,12 +59,31 @@ pub fn points(value: &Value) -> Result<Points, String> {
         .iter()
         .map(|point| {
             let [offset, value] = arguments(point)?;
-            Ok((super::big_int(offset)?, coord_value(value)?))
+            Ok((super::big_int(offset)?, pitch_value(value)?))
         })
         .collect()
 }
 
 pub fn points_json(points: &Points) -> Value {
+    Value::Array(
+        points
+            .iter()
+            .map(|(offset, value)| json!([integer_json(offset), pitch_value_json(value)]))
+            .collect(),
+    )
+}
+
+pub fn coord_points(value: &Value) -> Result<Vec<(BigInt, Coord)>, String> {
+    array(value)?
+        .iter()
+        .map(|entry| {
+            let [offset, value] = arguments(entry)?;
+            Ok((super::big_int(offset)?, coord_value(value)?))
+        })
+        .collect()
+}
+
+pub fn coord_points_json(points: &[(BigInt, Coord)]) -> Value {
     Value::Array(
         points
             .iter()

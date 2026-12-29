@@ -24,6 +24,7 @@ use crate::{
         lower_pitch_v2,
     },
     pin_binding::{Evidence, check_or_redirect, inspect_aligned},
+    pitch::Pitch,
     temporal::{
         anchor::{Anchor, Ordinal},
         coord::Coord,
@@ -111,7 +112,7 @@ pub struct OutputPin {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CurvePointV2 {
     pub offset_tick: BigInt,
-    pub value: Coord,
+    pub value: Pitch,
     pub handle_left: Option<(BigInt, Coord)>,
     pub handle_right: Option<(BigInt, Coord)>,
 }
@@ -124,7 +125,7 @@ pub struct SegmentDuration {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PinPayload {
-    ScorePitchV2(Vec<(BigInt, Coord)>),
+    ScorePitchV2(Vec<(BigInt, Pitch)>),
     PitchOffsetV2(Vec<(BigInt, Coord)>),
     PitchCurveV2(Vec<CurvePointV2>),
     PhonemeDurationV2(Vec<SegmentDuration>),
@@ -506,7 +507,17 @@ pub fn expressible<Ph>(
     payload: &PinPayload,
 ) -> Result<(), LifecycleError> {
     match payload {
-        PinPayload::ScorePitchV2(values) | PinPayload::PitchOffsetV2(values) => {
+        PinPayload::ScorePitchV2(values) => {
+            let note = find_note(notes, note_id)
+                .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))?;
+            let span = BigInt::from(note.end_tick) - BigInt::from(note.start_tick);
+            check_pitch_offsets(
+                note_id,
+                &span,
+                values.iter().map(|(offset, _)| offset.clone()),
+            )
+        }
+        PinPayload::PitchOffsetV2(values) => {
             let note = find_note(notes, note_id)
                 .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))?;
             let span = BigInt::from(note.end_tick) - BigInt::from(note.start_tick);
@@ -578,12 +589,19 @@ pub fn expressible_or_redirect<Ph>(
     )
 }
 
+/// 音高 pin 的标量域：绝对音高保持抽象 `Pitch`，相对修正保持精确 `Coord`。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PitchValue {
+    Absolute(Pitch),
+    Offset(Coord),
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FrameIntent {
     Point {
         channel: PinChannel,
         frame: Coord,
-        value: Coord,
+        value: PitchValue,
     },
     Duration {
         segment: SegmentRef,
@@ -615,25 +633,35 @@ pub fn project_intent<Ph>(
         warp.eval_at(&tick)
             .ok_or(ProjectionFailure::Uncovered(tick))
     };
-    let schema = effective.schema();
     match effective {
-        PinPayload::ScorePitchV2(points) | PinPayload::PitchOffsetV2(points) => {
+        PinPayload::ScorePitchV2(points) => {
             let note = find_note(notes, note_id)
                 .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))
                 .map_err(ProjectionFailure::Invalid)?;
-            let channel = if schema == PayloadSchema::ScorePitchV2 {
-                PinChannel::Pitch
-            } else {
-                PinChannel::PitchOffset
-            };
             points
                 .into_iter()
                 .map(|(offset, value)| {
                     let tick = Coord::from_integer(BigInt::from(note.start_tick) + offset);
                     Ok(FrameIntent::Point {
-                        channel,
+                        channel: PinChannel::Pitch,
                         frame: frame_at(tick)?,
-                        value,
+                        value: PitchValue::Absolute(value),
+                    })
+                })
+                .collect()
+        }
+        PinPayload::PitchOffsetV2(points) => {
+            let note = find_note(notes, note_id)
+                .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))
+                .map_err(ProjectionFailure::Invalid)?;
+            points
+                .into_iter()
+                .map(|(offset, value)| {
+                    let tick = Coord::from_integer(BigInt::from(note.start_tick) + offset);
+                    Ok(FrameIntent::Point {
+                        channel: PinChannel::PitchOffset,
+                        frame: frame_at(tick)?,
+                        value: PitchValue::Offset(value),
                     })
                 })
                 .collect()
@@ -674,14 +702,14 @@ pub struct ResolvedPin {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LoweredCurvePoint {
     pub tick: BigInt,
-    pub value: Coord,
+    pub value: Pitch,
     pub handle_left: Option<(BigInt, Coord)>,
     pub handle_right: Option<(BigInt, Coord)>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LoweredPayload {
-    PitchPoints(Vec<(BigInt, Coord)>),
+    PitchPoints(Vec<(BigInt, Pitch)>),
     PitchOffsets(Vec<(BigInt, Coord)>),
     PitchCurve(Vec<LoweredCurvePoint>),
     PhonemeDuration(Vec<(BigInt, BigInt)>),
@@ -1476,7 +1504,7 @@ mod tests {
             id: id.to_owned(),
             start_tick,
             end_tick,
-            pitch: BigInt::from(60),
+            pitch: Pitch::Midi(coord(60)),
             lyric: Some("la".to_owned()),
             explicit_phonemes: None,
             melisma_flag: melisma,
@@ -1484,7 +1512,7 @@ mod tests {
     }
 
     fn score(offset: i64) -> PinPayload {
-        PinPayload::ScorePitchV2(vec![(BigInt::from(offset), coord(60))])
+        PinPayload::ScorePitchV2(vec![(BigInt::from(offset), Pitch::Midi(coord(60)))])
     }
 
     fn patch(id: &str, channel: PinChannel, payload: PinPayload) -> SvsPatch {

@@ -274,7 +274,7 @@ mod tests {
             start_tick: 0,
             end_tick: 480,
             content: NoteContent {
-                pitch: 64,
+                pitch: 64.into(),
                 lyric: Some("风".into()),
                 explicit_phonemes: None,
                 melisma_flag: false,

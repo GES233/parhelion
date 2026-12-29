@@ -1,3 +1,5 @@
+use num_bigint::BigInt;
+use parhelion::pitch::Pitch;
 use parhelion_app::{AppError, NewNote, NoteContent, NoteEdit, SvsSession};
 
 fn two_tracks() -> SvsSession {
@@ -11,6 +13,27 @@ fn two_tracks() -> SvsSession {
             .unwrap();
     }
     session
+}
+
+#[test]
+fn note_content_round_trips_an_exact_frequency_ratio() {
+    let mut session = SvsSession::new("ratio", "lead", 480).unwrap();
+    let ratio = Pitch::of_ratio(parhelion::temporal::coord::div_int(
+        BigInt::from(3),
+        BigInt::from(2),
+    ))
+    .unwrap();
+    session
+        .insert_note(
+            session.history_pin(),
+            "lead",
+            NewNote::new("n1", 0, 480, ratio.clone()),
+        )
+        .unwrap();
+    assert_eq!(
+        session.snapshot().note("lead", "n1").unwrap().content.pitch,
+        ratio
+    );
 }
 
 fn edit(track: &str, note: &str, pitch: i64) -> NoteEdit {
@@ -29,8 +52,14 @@ fn track_addresses_isolate_notes_and_share_history() {
         .update_note(before.history_pin, "harmony", "n1", NoteContent::new(67))
         .unwrap();
     let after = session.snapshot();
-    assert_eq!(after.note("lead", "n1").unwrap().content.pitch, 60);
-    assert_eq!(after.note("harmony", "n1").unwrap().content.pitch, 67);
+    assert_eq!(
+        after.note("lead", "n1").unwrap().content.pitch,
+        Pitch::from(60_i64)
+    );
+    assert_eq!(
+        after.note("harmony", "n1").unwrap().content.pitch,
+        Pitch::from(67_i64)
+    );
     assert_eq!(after.timeline, before.timeline);
     assert!(matches!(
         session.update_note(before.history_pin, "lead", "n1", NoteContent::new(62)),
@@ -65,9 +94,18 @@ fn a_cross_track_edit_is_one_atomic_undo_step() {
         .unwrap();
     assert_eq!(result.history_pin.value(), before.history_pin.value() + 1);
     let after = session.snapshot();
-    assert_eq!(after.note("lead", "n1").unwrap().content.pitch, 61);
-    assert_eq!(after.note("lead", "n2").unwrap().content.pitch, 64);
-    assert_eq!(after.note("harmony", "n1").unwrap().content.pitch, 68);
+    assert_eq!(
+        after.note("lead", "n1").unwrap().content.pitch,
+        Pitch::from(61_i64)
+    );
+    assert_eq!(
+        after.note("lead", "n2").unwrap().content.pitch,
+        Pitch::from(64_i64)
+    );
+    assert_eq!(
+        after.note("harmony", "n1").unwrap().content.pitch,
+        Pitch::from(68_i64)
+    );
     assert_eq!(after.note("lead", "n2").unwrap().start_tick, 480);
     session.undo(result.history_pin).unwrap();
     assert_eq!(session.snapshot().tracks, before.tracks);

@@ -900,7 +900,12 @@ impl HeroDirector {
                 // 弯音曲线 pen 轨迹：沿 demo_right_pitch_points 的 PCHIP 插值采样 24 点。
                 let local_pts: Vec<(f64, f32)> = crate::demo_right_pitch_points()
                     .iter()
-                    .map(|p| (p.offset_tick as f64, p.value_milli as f32 / 1000.0))
+                    .map(|p| {
+                        (
+                            p.offset_tick as f64,
+                            crate::pitch_support::local_semitone_f32(p),
+                        )
+                    })
                     .collect();
                 let screen = ctx.screen_rect();
                 let (geom, roll_top, row_h, _) =
@@ -1342,7 +1347,7 @@ impl HeroDirector {
                         n.id,
                         n.start_tick,
                         n.end_tick,
-                        n.content.pitch,
+                        crate::pitch_support::midi_key(&n.content.pitch),
                         n.content.melisma_flag,
                         n.content.lyric
                     );

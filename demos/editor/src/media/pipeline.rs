@@ -583,7 +583,7 @@ fn prepare_score(job: &RenderJob) -> Result<PreparedScore, String> {
                 + ((n.start_tick - job.start_tick) as f64 / job.tpqn as f64) * beat_sec,
             end_sec: LEAD_IN_SEC
                 + ((n.end_tick - job.start_tick) as f64 / job.tpqn as f64) * beat_sec,
-            midi: n.content.pitch as f64,
+            midi: crate::pitch_support::semitone_f64(&n.content.pitch),
         })
         .collect();
     Ok(PreparedScore {
@@ -611,7 +611,7 @@ mod tests {
                 start_tick: i as u64 * 480,
                 end_tick: (i as u64 + 1) * 480,
                 content: NoteContent {
-                    pitch: 60 + (i as i64 % 5),
+                    pitch: (60 + (i as i64 % 5)).into(),
                     lyric: Some(lyric.into()),
                     explicit_phonemes: None,
                     melisma_flag: false,
@@ -729,11 +729,11 @@ mod tests {
             vec![
                 CurvePoint {
                     tick: 1480,
-                    value_milli: -1200,
+                    value: crate::pitch_support::offset_value_milli(-1200),
                 },
                 CurvePoint {
                     tick: 1620,
-                    value_milli: 1500,
+                    value: crate::pitch_support::offset_value_milli(1500),
                 },
             ],
         )];
@@ -758,7 +758,7 @@ mod tests {
                 start_tick: s,
                 end_tick: e,
                 content: NoteContent {
-                    pitch,
+                    pitch: pitch.into(),
                     lyric: Some(lyric.to_owned()),
                     explicit_phonemes: None,
                     melisma_flag: mel,
@@ -831,19 +831,19 @@ mod tests {
             vec![
                 CurvePoint {
                     tick: 2880 + 48,
-                    value_milli: -250,
+                    value: crate::pitch_support::offset_value_milli(-250),
                 },
                 CurvePoint {
                     tick: 2880 + 240,
-                    value_milli: 150,
+                    value: crate::pitch_support::offset_value_milli(150),
                 },
                 CurvePoint {
                     tick: 2880 + 560,
-                    value_milli: 450,
+                    value: crate::pitch_support::offset_value_milli(450),
                 },
                 CurvePoint {
                     tick: 2880 + 840,
-                    value_milli: 1050,
+                    value: crate::pitch_support::offset_value_milli(1050),
                 },
             ],
         )];
@@ -995,7 +995,7 @@ mod tests {
         let mk_syl = |lyric: &str, pitch: i64| {
             let mut c = crate::phonetics::syllable_for_note(&crate::NoteContent {
                 lyric: Some(lyric.to_owned()),
-                pitch,
+                pitch: pitch.into(),
                 explicit_phonemes: None,
                 melisma_flag: false,
             });

@@ -148,10 +148,7 @@ fn pin(editor: &mut Editor, value: i64) {
             editor.controller.session.history_pin(),
             "lead",
             "n",
-            PinDraft::PitchOffset(vec![LocalPoint {
-                offset_tick: 0,
-                value_milli: value,
-            }]),
+            PinDraft::PitchOffset(vec![LocalPoint::from_offset_milli(0, value)]),
             &host,
         )
         .unwrap();
@@ -182,12 +179,12 @@ fn render(editor: &Editor, registry: &Registry<Value>) -> MultiRenderOut {
     let graph = job.graph.as_ref().unwrap().spec();
     let score = Value(
         PortType::Score,
-        job.notes[0].content.pitch
+        crate::pitch_support::midi_key(&job.notes[0].content.pitch)
             + job
                 .pitch_offsets
                 .iter()
                 .flat_map(|(_, points)| points)
-                .map(|p| p.value_milli)
+                .map(crate::pitch_support::curve_milli)
                 .sum::<i64>(),
     );
     let result = graph
@@ -298,7 +295,7 @@ fn g5_7_branches_missing_voice_archives_and_late_results_stay_isolated() {
             editor
                 .files
                 .generated
-                .retain(&[left_candidate.clone()])
+                .retain(std::slice::from_ref(&left_candidate))
                 .unwrap();
             let (old_tx, old_cancel) = pending(&mut editor.playback.player);
             let mut late = Some(if failure {

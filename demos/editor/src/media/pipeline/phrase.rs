@@ -8,7 +8,7 @@ fn duration_edits_reuse_untouched_prediction() {
         start_tick: 0,
         end_tick: 480,
         content: parhelion_app::NoteContent {
-            pitch: 60,
+            pitch: 60.into(),
             lyric: Some("风".into()),
             explicit_phonemes: None,
             melisma_flag: false,
@@ -157,7 +157,7 @@ fn predict_phrase(
         .map(|(n, s)| {
             let beats = (n.end_tick - n.start_tick) as f64 / tpqn as f64;
             SungNote {
-                midi: n.content.pitch as f64,
+                midi: crate::pitch_support::semitone_f64(&n.content.pitch),
                 beats,
                 syl: s.clone(),
             }
@@ -555,7 +555,7 @@ pub(super) fn plan_articulation_parts(
     project(
         &raw,
         &intervene(&raw, overrides),
-        sorted[0].content.pitch as f64,
+        crate::pitch_support::semitone_f64(&sorted[0].content.pitch),
         start_tick,
     )
 }

@@ -18,7 +18,7 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 
 ## 编辑器代码导航
 
-生成图已支持无界面编辑、变更重放、按目标执行、端口覆盖、缓存与两阶段检查。顶部基底唱法只改当前轨，支持撤销、重做和历史试听；未绑定的轨道沿用工程默认唱法。Chimera 试听、导出与录制共用八节点图。工程保存当前绑定轨道的模板、资源身份和图版本分支；重开时恢复当前绑定，不恢复工程撤销历史。后续验收见[双 DAG 施工计划](graph-plan.md)。
+生成图已支持无界面编辑、变更重放、按目标执行、端口覆盖、缓存与两阶段检查。顶部基底唱法只改当前轨，支持撤销、重做和历史试听；未绑定的轨道沿用工程默认唱法。Chimera 试听、导出与录制共用八节点图。工程 JSON v6 保存完整历史窗口与图版本分支，重开恢复保留窗口内的撤销/分支历史与图绑定。后续验收见[双 DAG 施工计划](graph-plan.md)。
 
 - `src/main.rs` 负责启动与帧编排。`src/app/` 放编辑器状态、会话控制和操作：`state.rs` 组织选区、拖拽、视口、播放、缓存等状态；`controller.rs` 的 `SessionController` 持有会话和适配器注册表，桌面端与无头端共用这一实现；`actions/` 下的 `note_actions.rs`、`pin_actions.rs`、`history_actions.rs` 和 `generated_actions.rs` 负责写入与反馈。
 - `src/app/files.rs` 的 `install_project` 统一处理打开 JSON 和确认导入 MIDI 后的状态切换。仅预览时不切换会话。
@@ -96,7 +96,7 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   --hero-timeline <hero_timeline.json> --out-dir <已预建目录>
 # 加 --sim-audio 可额外把整片立体声底轨 soundtrack.wav 与 manifest.json 写出
 
-# 原生后台交互事件注入（不移动系统鼠标），由 tools/interactive_play_test.py 驱动
+# 原生后台交互事件注入（不移动系统鼠标，且隔离真实 OS 指针/键盘事件），由 tools/interactive_play_test.py 驱动
 ./target/release/parhelion-studio.exe --play-ctl <已预建控制目录>
 ```
 
@@ -144,5 +144,5 @@ cd demos/editor
 rustup run 1.91.0 cargo fmt --all --check
 rustup run 1.91.0 cargo test --release --offline --bin parhelion-studio
 rustup run 1.91.0 cargo clippy --offline --all-targets -- -D warnings
-python -X utf8 tools/interactive_play_test.py   # 需先 release build，且独占桌面运行约 1 分钟
+python -X utf8 tools/interactive_play_test.py   # 需先 release build；后台事件注入约 1 分钟，磁盘模型断言走 v6 生产解码
 ```

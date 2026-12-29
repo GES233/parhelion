@@ -446,7 +446,7 @@ mod tests {
     use super::*;
     use crate::phonetics::note_tokens;
     use crate::pipeline::PitchEngineKind;
-    use parhelion_app::{CurvePoint, NoteContent};
+    use parhelion_app::NoteContent;
 
     fn mk_note(id: &str, lyric: &str, s: u64, e: u64, pitch: i64, mel: bool) -> NoteView {
         NoteView {
@@ -454,7 +454,7 @@ mod tests {
             start_tick: s,
             end_tick: e,
             content: NoteContent {
-                pitch,
+                pitch: pitch.into(),
                 lyric: Some(lyric.to_owned()),
                 explicit_phonemes: None,
                 melisma_flag: mel,
@@ -506,21 +506,21 @@ mod tests {
                 pitch_offsets: vec![(
                     "n_yun".to_owned(),
                     vec![
-                        CurvePoint {
+                        parhelion_app::CurvePoint {
                             tick: 2880 + 48,
-                            value_milli: -250,
+                            value: crate::pitch_support::offset_value_milli(-250),
                         },
-                        CurvePoint {
+                        parhelion_app::CurvePoint {
                             tick: 2880 + 240,
-                            value_milli: 150,
+                            value: crate::pitch_support::offset_value_milli(150),
                         },
-                        CurvePoint {
+                        parhelion_app::CurvePoint {
                             tick: 2880 + 560,
-                            value_milli: 450,
+                            value: crate::pitch_support::offset_value_milli(450),
                         },
-                        CurvePoint {
+                        parhelion_app::CurvePoint {
                             tick: 2880 + 840,
-                            value_milli: 1050,
+                            value: crate::pitch_support::offset_value_milli(1050),
                         },
                     ],
                 )],

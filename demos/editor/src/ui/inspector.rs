@@ -90,8 +90,16 @@ fn draw_mini_curve(painter: &egui::Painter, rect: Rect, points: &[LocalPoint], c
     }
     let min_x = points.iter().map(|p| p.offset_tick).min().unwrap_or(0) as f32;
     let max_x = points.iter().map(|p| p.offset_tick).max().unwrap_or(1) as f32;
-    let min_v = points.iter().map(|p| p.value_milli).min().unwrap_or(-500) as f32;
-    let max_v = points.iter().map(|p| p.value_milli).max().unwrap_or(500) as f32;
+    let min_v = points
+        .iter()
+        .map(crate::pitch_support::local_milli)
+        .min()
+        .unwrap_or(-500) as f32;
+    let max_v = points
+        .iter()
+        .map(crate::pitch_support::local_milli)
+        .max()
+        .unwrap_or(500) as f32;
     let dx = (max_x - min_x).max(1.0);
     let dv = (max_v - min_v).max(800.0);
     let zero_y = rect.bottom() - 7.0 - ((-min_v) / dv) * (rect.height() - 14.0);
@@ -107,8 +115,10 @@ fn draw_mini_curve(painter: &egui::Painter, rect: Rect, points: &[LocalPoint], c
         .iter()
         .map(|p| {
             let x = rect.left() + 6.0 + (p.offset_tick as f32 - min_x) / dx * (rect.width() - 12.0);
-            let y =
-                rect.bottom() - 7.0 - (p.value_milli as f32 - min_v) / dv * (rect.height() - 14.0);
+            let y = rect.bottom()
+                - 7.0
+                - (crate::pitch_support::local_milli(p) as f32 - min_v) / dv
+                    * (rect.height() - 14.0);
             Pos2::new(x, y)
         })
         .collect();
@@ -342,7 +352,11 @@ impl Editor {
                         });
                         let beats = (n.end_tick - n.start_tick) as f64 / tpqn;
                         ui.label(rich_mono(
-                            format!("{:<4} {:>4.1} 拍", note_name(n.content.pitch), beats),
+                            format!(
+                                "{:<4} {:>4.1} 拍",
+                                note_name(crate::pitch_support::midi_key(&n.content.pitch)),
+                                beats
+                            ),
                             11.0,
                             TEXT_SECONDARY,
                         ));
@@ -534,7 +548,12 @@ fn points_summary_lines(points: &[LocalPoint]) -> (String, String) {
     let mut vals: Vec<String> = points
         .iter()
         .take(take)
-        .map(|p| format!("{:+.2}", p.value_milli as f64 / 1000.0))
+        .map(|p| {
+            format!(
+                "{:+.2}",
+                crate::pitch_support::local_milli(p) as f64 / 1000.0
+            )
+        })
         .collect();
     if points.len() > take {
         offsets.push(format!("…共{}点", points.len()));

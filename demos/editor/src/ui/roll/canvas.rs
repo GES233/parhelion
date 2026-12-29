@@ -145,7 +145,7 @@ impl CanvasFrame<'_> {
             track_notes
                 .iter()
                 .find(|n| t >= n.start_tick as f64 && t < n.end_tick as f64)
-                .map(|n| n.content.pitch)
+                .map(|n| crate::pitch_support::midi_key(&n.content.pitch))
         });
 
         // 键盘侧栏（固定 sticky，不随横向滚动移动）
@@ -355,7 +355,7 @@ impl CanvasFrame<'_> {
                 start_tick: drag.preview_start,
                 end_tick: drag.preview_end,
                 content: NoteContent {
-                    pitch: drag.preview_pitch,
+                    pitch: drag.preview_pitch.clone(),
                     ..orig.content()
                 },
             };
@@ -386,7 +386,7 @@ impl CanvasFrame<'_> {
             } else {
                 format!(
                     "{} · {}–{} tick",
-                    note_name(drag.preview_pitch),
+                    note_name(crate::pitch_support::midi_key(&drag.preview_pitch)),
                     drag.preview_start,
                     drag.preview_end
                 )
@@ -417,8 +417,10 @@ impl CanvasFrame<'_> {
                 .iter()
                 .map(|p| {
                     let tick = note.start_tick as f64 + p.offset_tick as f64;
-                    let m = curves.base_at(tick).unwrap_or(note.content.pitch as f32)
-                        + p.value_milli as f32 / 1000.0;
+                    let m = curves
+                        .base_at(tick)
+                        .unwrap_or(crate::pitch_support::semitone_f32(&note.content.pitch))
+                        + crate::pitch_support::local_semitone_f32(p);
                     Pos2::new(
                         geom.tick_to_x(tick),
                         pitch_to_y_f(m, roll_top, top_pitch, row_h),

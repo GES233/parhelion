@@ -368,10 +368,7 @@ mod tests {
                 session.history_pin(),
                 "lead",
                 "n",
-                PinDraft::PitchOffset(vec![LocalPoint {
-                    offset_tick: 30,
-                    value_milli: 900,
-                }]),
+                PinDraft::PitchOffset(vec![LocalPoint::from_offset_milli(30, 900)]),
                 &host,
             )
             .unwrap();
@@ -564,7 +561,7 @@ mod tests {
 
         let mut n1 = NewNote::new("n1", 0, 480, 62);
         n1.content = NoteContent {
-            pitch: 62,
+            pitch: 62.into(),
             lyric: Some("li".into()),
             explicit_phonemes: Some(vec![("zh".into(), "l".into()), ("zh".into(), "i".into())]),
             melisma_flag: false,
@@ -572,10 +569,7 @@ mod tests {
         let pins = vec![PinUpsert::new(
             "lead",
             "n1",
-            PinDraft::PitchOffset(vec![LocalPoint {
-                offset_tick: 30,
-                value_milli: 900,
-            }]),
+            PinDraft::PitchOffset(vec![LocalPoint::from_offset_milli(30, 900)]),
         )];
         let session = SvsSession::from_score(
             "proj-test",

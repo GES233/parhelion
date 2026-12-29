@@ -439,12 +439,12 @@ impl Editor {
                         );
 
                         // 控制点真实比例绘制：曲线路径在上方，界内金点、界外空心珊瑚圈
-                        let min_v = item.points.iter().map(|p| p.value_milli).min().unwrap_or(0) as f32;
-                        let max_v = item.points.iter().map(|p| p.value_milli).max().unwrap_or(1000) as f32;
+                        let min_v = item.points.iter().map(crate::pitch_support::local_milli).min().unwrap_or(0) as f32;
+                        let max_v = item.points.iter().map(crate::pitch_support::local_milli).max().unwrap_or(1000) as f32;
                         let dv = (max_v - min_v).max(600.0);
                         let curve_pts: Vec<Pos2> = item.points.iter().map(|p| {
                             let px = bar_left + (p.offset_tick.max(0) as f32) * scale;
-                            let py = rect.top() + 46.0 - ((p.value_milli as f32 - min_v) / dv) * 22.0;
+                            let py = rect.top() + 46.0 - ((crate::pitch_support::local_milli(p) as f32 - min_v) / dv) * 22.0;
                             Pos2::new(px, py)
                         }).collect();
                         if curve_pts.len() >= 2 {

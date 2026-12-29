@@ -1,3 +1,6 @@
+use num_bigint::BigInt;
+use parhelion::pin_lifecycle::PitchValue;
+use parhelion::pitch::Pitch;
 use parhelion_app::{
     InitialTrack, LocalPoint, NewNote, NoteAddress, NoteContent, NoteRetime, PinDraft, PinHost,
     PinIssueReason, PinStatus, PinUpsert, RepatchAction, SvsSession,
@@ -62,19 +65,36 @@ fn score_session(pins: Vec<PinUpsert>) -> (SvsSession, WorkspaceScopedMinter) {
 }
 
 #[test]
+fn score_pitch_pin_preserves_an_exact_frequency_ratio() {
+    let ratio = Pitch::of_ratio(parhelion::temporal::coord::div_int(
+        BigInt::from(3),
+        BigInt::from(2),
+    ))
+    .unwrap();
+    let seed = vec![PinUpsert::new(
+        "lead",
+        "n1",
+        PinDraft::ScorePitch(vec![LocalPoint {
+            offset_tick: 40,
+            value: PitchValue::Absolute(ratio.clone()),
+        }]),
+    )];
+    let (session, minter) = score_session(seed);
+    let mint = |seq: u64, idx: u64| minter.mint(seq, idx);
+    let host = host(&minter, &mint, &phonemes_for);
+    let check = session.inspect_pins("lead", &host).unwrap();
+    assert_eq!(check.pins[0].points[0].value, PitchValue::Absolute(ratio));
+    assert_eq!(check.pins[0].points[0].value_milli(), None);
+}
+
+#[test]
 fn initial_score_is_a_clean_root_with_working_pins_and_tempo() {
     let seed_pins = vec![PinUpsert::new(
         "lead",
         "n1",
         PinDraft::PitchOffset(vec![
-            LocalPoint {
-                offset_tick: 40,
-                value_milli: 500,
-            },
-            LocalPoint {
-                offset_tick: 320,
-                value_milli: 1000,
-            },
+            LocalPoint::from_offset_milli(40, 500),
+            LocalPoint::from_offset_milli(320, 1000),
         ]),
     )];
     let (session, _minter) = score_session(seed_pins);
@@ -93,7 +113,10 @@ fn initial_score_is_a_clean_root_with_working_pins_and_tempo() {
     assert_eq!(check.effective_count(), 1);
     assert_eq!(check.lowered_pitch_offsets.len(), 1);
     assert_eq!(check.lowered_pitch_offsets[0].1[1].tick, 320);
-    assert_eq!(check.lowered_pitch_offsets[0].1[1].value_milli, 1000);
+    assert_eq!(
+        check.lowered_pitch_offsets[0].1[1].value_milli(),
+        Some(1000)
+    );
 }
 
 #[test]
@@ -125,14 +148,8 @@ fn split_mount_merge_conflict_repatch_undo_redo_matches_kernel_semantics() {
                     "lead",
                     "n1b",
                     PinDraft::PitchOffset(vec![
-                        LocalPoint {
-                            offset_tick: 60,
-                            value_milli: 750,
-                        },
-                        LocalPoint {
-                            offset_tick: 180,
-                            value_milli: 1250,
-                        },
+                        LocalPoint::from_offset_milli(60, 750),
+                        LocalPoint::from_offset_milli(180, 1250),
                     ]),
                 ),
                 PinUpsert::new(
@@ -216,7 +233,7 @@ fn split_mount_merge_conflict_repatch_undo_redo_matches_kernel_semantics() {
         .unwrap();
     assert_eq!(pitch_item.action, RepatchAction::Keep);
     assert_eq!(pitch_item.points[0].offset_tick, 60);
-    assert_eq!(pitch_item.points[1].value_milli, 1250);
+    assert_eq!(pitch_item.points[1].value_milli(), Some(1250));
 
     let duration_item = plan
         .items
@@ -293,14 +310,8 @@ fn out_of_range_pin_degrades_with_zero_edge_and_explicit_rescale_is_undoable() {
         "lead",
         "n1",
         PinDraft::PitchOffset(vec![
-            LocalPoint {
-                offset_tick: 60,
-                value_milli: 500,
-            },
-            LocalPoint {
-                offset_tick: 300,
-                value_milli: 1000,
-            },
+            LocalPoint::from_offset_milli(60, 500),
+            LocalPoint::from_offset_milli(300, 1000),
         ]),
     )];
     let (mut session, minter) = score_session(seed);
@@ -394,14 +405,8 @@ fn batch_rescale_is_one_atomic_edge_and_all_or_nothing() {
     let host = host(&minter, &mint, &phonemes_for);
     let curve = || {
         vec![
-            LocalPoint {
-                offset_tick: 40,
-                value_milli: -200,
-            },
-            LocalPoint {
-                offset_tick: 300,
-                value_milli: 900,
-            },
+            LocalPoint::from_offset_milli(40, -200),
+            LocalPoint::from_offset_milli(300, 900),
         ]
     };
     let seed = vec![
@@ -482,10 +487,7 @@ fn retime_move_shorten_overlap_stale_and_delete_follow_identity_rules() {
     let seed = vec![PinUpsert::new(
         "lead",
         "b",
-        PinDraft::PitchOffset(vec![LocalPoint {
-            offset_tick: 20,
-            value_milli: 750,
-        }]),
+        PinDraft::PitchOffset(vec![LocalPoint::from_offset_milli(20, 750)]),
     )];
     let mut session = SvsSession::from_score(
         "retime-ws",
@@ -506,14 +508,17 @@ fn retime_move_shorten_overlap_stale_and_delete_follow_identity_rules() {
         .expect("move b horizontally");
     let snap = session.snapshot();
     let b = snap.note("lead", "b").unwrap();
-    assert_eq!((b.start_tick, b.end_tick, b.content.pitch), (480, 720, 64));
+    assert_eq!(
+        (b.start_tick, b.end_tick, b.content.pitch.clone()),
+        (480, 720, Pitch::from(64_i64))
+    );
     let check = session.inspect_pins("lead", &host).unwrap();
     assert!(
         check.track_passed,
         "score region ignores pitch and absolute drag"
     );
     assert_eq!(check.lowered_pitch_offsets[0].1[0].tick, 500);
-    assert_eq!(check.lowered_pitch_offsets[0].1[0].value_milli, 750);
+    assert_eq!(check.lowered_pitch_offsets[0].1[0].value_milli(), Some(750));
 
     session.undo(session.history_pin()).unwrap();
     assert_eq!(
@@ -683,10 +688,7 @@ fn persisted_conflict_restores_original_digest_and_check_failures_without_resign
                 PinUpsert::new(
                     "lead",
                     "n1b",
-                    PinDraft::PitchOffset(vec![LocalPoint {
-                        offset_tick: 60,
-                        value_milli: 800,
-                    }]),
+                    PinDraft::PitchOffset(vec![LocalPoint::from_offset_milli(60, 800)]),
                 ),
                 PinUpsert::new(
                     "lead",
@@ -733,7 +735,7 @@ fn persisted_conflict_restores_original_digest_and_check_failures_without_resign
     let mut notes = Vec::new();
     let mut prev: Option<String> = None;
     for n in &snap.track("lead").unwrap().notes {
-        let mut new_note = NewNote::new(&n.id, n.start_tick, n.end_tick, n.content.pitch);
+        let mut new_note = NewNote::new(&n.id, n.start_tick, n.end_tick, n.content.pitch.clone());
         new_note.content = n.content();
         new_note.after_id = prev.clone();
         prev = Some(n.id.clone());
@@ -771,10 +773,7 @@ fn persisted_conflict_restores_original_digest_and_check_failures_without_resign
             PinUpsert::new(
                 "lead",
                 "n1",
-                PinDraft::PitchOffset(vec![LocalPoint {
-                    offset_tick: 10,
-                    value_milli: 500,
-                }]),
+                PinDraft::PitchOffset(vec![LocalPoint::from_offset_milli(10, 500)]),
             )
             .with_base_digest("forged"),
         ],
@@ -843,10 +842,7 @@ fn per_pin_admission_keeps_healthy_pitch_sounding_when_duration_on_other_note_co
         PinUpsert::new(
             "lead",
             "a",
-            PinDraft::PitchOffset(vec![LocalPoint {
-                offset_tick: 60,
-                value_milli: 1000,
-            }]),
+            PinDraft::PitchOffset(vec![LocalPoint::from_offset_milli(60, 1000)]),
         ),
         PinUpsert::new(
             "lead",

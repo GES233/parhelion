@@ -68,7 +68,7 @@ pub fn build_offset_tracks(
             .map(|p| {
                 (
                     point_sec(p.tick, tpqn, bpm, start_tick),
-                    p.value_milli as f32 / 1000.0,
+                    crate::pitch_support::curve_semitone_f32(p),
                 )
             })
             .collect();
@@ -102,7 +102,7 @@ pub fn build_score_tracks(
             .map(|p| {
                 (
                     point_sec(p.tick, tpqn, bpm, start_tick),
-                    p.value_milli as f32 / 1000.0,
+                    crate::pitch_support::curve_semitone_f32(p),
                 )
             })
             .collect();
@@ -138,7 +138,7 @@ pub fn ghost_offset_track(
         .map(|p| {
             (
                 start_sec + (p.offset_tick as f64 / tpqn as f64) * (60.0 / bpm),
-                p.value_milli as f32 / 1000.0,
+                crate::pitch_support::local_semitone_f32(p),
             )
         })
         .collect();
@@ -372,7 +372,7 @@ pub fn sample_display_curves(
         .map(|n| TimelineNote {
             start_sec: LEAD_IN_SEC + (n.start_tick as f64 / tpqn as f64) * beat_sec,
             end_sec: LEAD_IN_SEC + (n.end_tick as f64 / tpqn as f64) * beat_sec,
-            midi: n.content.pitch as f64,
+            midi: crate::pitch_support::semitone_f64(&n.content.pitch),
         })
         .collect();
     let offsets = build_offset_tracks(&sorted, &check.lowered_pitch_offsets, tpqn, bpm, start_tick);
@@ -414,13 +414,13 @@ pub fn sample_display_curves(
             .map(|n| {
                 let s = n.start_tick as f64;
                 let e = n.end_tick as f64;
-                let mut pts = vec![(s, n.content.pitch as f32)];
+                let mut pts = vec![(s, crate::pitch_support::semitone_f32(&n.content.pitch))];
                 let mut t = s + 12.0;
                 while t < e {
-                    pts.push((t, n.content.pitch as f32));
+                    pts.push((t, crate::pitch_support::semitone_f32(&n.content.pitch)));
                     t += 12.0;
                 }
-                pts.push((e, n.content.pitch as f32));
+                pts.push((e, crate::pitch_support::semitone_f32(&n.content.pitch)));
                 pts
             })
             .collect(),
@@ -492,25 +492,16 @@ mod tests {
             start_tick: 1200,
             end_tick: 1440,
             content: parhelion_app::NoteContent {
-                pitch: 69,
+                pitch: 69.into(),
                 lyric: Some("窗".to_owned()),
                 explicit_phonemes: None,
                 melisma_flag: false,
             },
         };
         let pts = vec![
-            LocalPoint {
-                offset_tick: 30,
-                value_milli: -200,
-            },
-            LocalPoint {
-                offset_tick: 180,
-                value_milli: 500,
-            },
-            LocalPoint {
-                offset_tick: 300,
-                value_milli: 900,
-            },
+            LocalPoint::from_offset_milli(30, -200),
+            LocalPoint::from_offset_milli(180, 500),
+            LocalPoint::from_offset_milli(300, 900),
         ];
         let tr = ghost_offset_track(&note, &pts, 480, 112.0);
         for p in &pts {
@@ -521,9 +512,9 @@ mod tests {
             );
             let v = offset_value_at(&tr, t_sec);
             assert!(
-                (v - p.value_milli as f32 / 1000.0).abs() < 1e-4,
+                (v - crate::pitch_support::local_semitone_f32(p)).abs() < 1e-4,
                 "out-of-range point flattened: v={v} expected {}",
-                p.value_milli as f32 / 1000.0
+                crate::pitch_support::local_semitone_f32(p)
             );
         }
         // 原音符右边界处左右极限连续（不再从保持值瞬间跳 0）。
@@ -540,32 +531,23 @@ mod tests {
             start_tick: 1200,
             end_tick: 1680,
             content: parhelion_app::NoteContent {
-                pitch: 69,
+                pitch: 69.into(),
                 lyric: Some("窗".to_owned()),
                 explicit_phonemes: None,
                 melisma_flag: false,
             },
         };
         let pts = vec![
-            LocalPoint {
-                offset_tick: 24,
-                value_milli: -150,
-            },
-            LocalPoint {
-                offset_tick: 104,
-                value_milli: 650,
-            },
-            LocalPoint {
-                offset_tick: 188,
-                value_milli: 1250,
-            },
+            LocalPoint::from_offset_milli(24, -150),
+            LocalPoint::from_offset_milli(104, 650),
+            LocalPoint::from_offset_milli(188, 1250),
         ];
         let tr = ghost_offset_track(&note, &pts, 480, 112.0);
         for p in &pts {
             let t_sec = tr.start_sec + (p.offset_tick as f64 / 480.0) * (60.0 / 112.0);
             let v = offset_value_at(&tr, t_sec);
             assert!(
-                (v - p.value_milli as f32 / 1000.0).abs() < 1e-4,
+                (v - crate::pitch_support::local_semitone_f32(p)).abs() < 1e-4,
                 "point off curve: {v}"
             );
         }

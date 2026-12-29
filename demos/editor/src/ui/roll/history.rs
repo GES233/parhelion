@@ -132,7 +132,7 @@ impl Editor {
                             strip_notes.push(StripNote::new(
                                 n.start_tick,
                                 n.end_tick,
-                                n.content.pitch,
+                                crate::pitch_support::midi_key(&n.content.pitch),
                                 color,
                             ));
                         }

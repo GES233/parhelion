@@ -46,7 +46,7 @@ impl Recorder {
 
     pub(crate) fn after_ui(editor: &mut Editor, ctx: &egui::Context) {
         if let Some(mut play) = editor.recorder.play.take() {
-            play.process_update(ctx, editor.debug_ui_state(ctx));
+            play.process_update(ctx, editor);
             editor.recorder.play = Some(play);
         }
         if let Some(capture) = &mut editor.recorder.capture {

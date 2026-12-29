@@ -9,10 +9,11 @@ use parhelion::{
     history::{HistoryError, NodeId},
     pin::{PayloadSchema, describe},
     pin_lifecycle::{
-        LifecycleError, PinChannel, PinPayload, SegmentDuration, SvsHistory, SvsPatch, SvsTrack,
-        SvsWorkspace, derive_base, mk_svs_patch, track_notes,
+        LifecycleError, PinChannel, PinPayload, PitchValue, SegmentDuration, SvsHistory, SvsPatch,
+        SvsTrack, SvsWorkspace, derive_base, mk_svs_patch, track_notes,
     },
     pin_transfer::*,
+    pitch::Pitch,
     temporal::coord::Coord,
 };
 use serde_json::{Value, json};
@@ -71,10 +72,22 @@ fn coord(value: i64) -> Coord {
     Coord::from_integer(BigInt::from(value))
 }
 
+fn pitch_values(values: &[(i64, i64)]) -> Vec<(BigInt, Pitch)> {
+    values
+        .iter()
+        .map(|(offset, value)| (BigInt::from(*offset), Pitch::Midi(coord(*value))))
+        .collect()
+}
+
 fn points(values: &[(i64, i64)]) -> Points {
     values
         .iter()
-        .map(|(offset, value)| (BigInt::from(*offset), coord(*value)))
+        .map(|(offset, value)| {
+            (
+                BigInt::from(*offset),
+                PitchValue::Absolute(Pitch::Midi(coord(*value))),
+            )
+        })
         .collect()
 }
 
@@ -85,12 +98,12 @@ fn pitch(id: &str, note: &str, values: &[(i64, i64)], at_version: u64) -> SvsPat
         note,
         PinChannel::Pitch,
         &format!("lead/{note}"),
-        PinPayload::ScorePitchV2(points(values)),
+        PinPayload::ScorePitchV2(pitch_values(values)),
         at_version,
     )
 }
 
-fn offset(id: &str, note: &str, values: Points, at_version: u64) -> SvsPatch {
+fn offset(id: &str, note: &str, values: Vec<(BigInt, Coord)>, at_version: u64) -> SvsPatch {
     mk_svs_patch(
         id,
         "lead",
@@ -361,8 +374,8 @@ pub fn evaluate(vector: &Value, steps: &[Value]) -> Result<bool, String> {
                 ),
             ];
             let pitch_values = vec![
-                (BigInt::from(485), coord(63)),
-                (BigInt::from(490), coord(63)),
+                (BigInt::from(485), Pitch::Midi(coord(63))),
+                (BigInt::from(490), Pitch::Midi(coord(63))),
             ];
             let offset_entry = array(required(fields, "pitchOffset")?)?
                 .iter()
@@ -625,7 +638,7 @@ pub fn evaluate(vector: &Value, steps: &[Value]) -> Result<bool, String> {
         }
         "PT63" => {
             let half = parhelion::temporal::coord::div_int(BigInt::from(1), BigInt::from(2));
-            let actual = crate::common::transfer::points(ok(&steps[0])?)?;
+            let actual = crate::common::transfer::coord_points(ok(&steps[0])?)?;
             Ok(actual
                 == vec![
                     (BigInt::from(0), half.clone()),

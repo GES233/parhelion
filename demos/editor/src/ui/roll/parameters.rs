@@ -386,7 +386,7 @@ impl Editor {
                     let abs_tick = note.start_tick as f64 + p.offset_tick as f64;
                     let pos = Pos2::new(
                         geom.tick_to_x(abs_tick),
-                        val_to_y(p.value_milli as f32 / 1000.0),
+                        val_to_y(crate::pitch_support::local_semitone_f32(p)),
                     );
                     let hovered = ui
                         .input(|i| i.pointer.hover_pos())
@@ -448,7 +448,7 @@ impl Editor {
                     let tick = note.start_tick as f64 + p.offset_tick as f64;
                     let pos = Pos2::new(
                         geom.tick_to_x(tick),
-                        val_to_y(p.value_milli as f32 / 1000.0),
+                        val_to_y(crate::pitch_support::local_semitone_f32(p)),
                     );
                     bp.circle_filled(pos, 4.2, WELL_BG);
                     bp.circle_stroke(pos, 3.5, Stroke::new(1.4, color));
@@ -467,7 +467,7 @@ impl Editor {
                 .map(|p| {
                     Pos2::new(
                         geom.tick_to_x(note.start_tick as f64 + p.offset_tick as f64),
-                        val_to_y(p.value_milli as f32 / 1000.0),
+                        val_to_y(crate::pitch_support::local_semitone_f32(p)),
                     )
                 })
                 .collect();
@@ -483,7 +483,7 @@ impl Editor {
                 .map(|p| {
                     Pos2::new(
                         geom.tick_to_x(note.start_tick as f64 + p.offset_tick as f64),
-                        val_to_y(p.value_milli as f32 / 1000.0),
+                        val_to_y(crate::pitch_support::local_semitone_f32(p)),
                     )
                 })
                 .collect();
@@ -567,10 +567,7 @@ impl Editor {
                 let val_milli = (y_to_val(pos.y) * 1000.0 / 50.0).round() as i64;
                 let mut pts = self.existing_pitch_points_for(&note.id, check);
                 pts.retain(|p| (p.offset_tick - off).abs() > 3);
-                pts.push(LocalPoint {
-                    offset_tick: off,
-                    value_milli: val_milli,
-                });
+                pts.push(LocalPoint::from_offset_milli(off, val_milli));
                 pts.sort_by_key(|p| p.offset_tick);
                 let res = self.controller.session.upsert_pin(
                     self.displayed_pin,
@@ -614,10 +611,7 @@ impl Editor {
                     self.drags.curve_stroke = Some(CurveStroke {
                         track_id: self.editing.track.clone(),
                         note_id: note.id.clone(),
-                        points: vec![LocalPoint {
-                            offset_tick: off,
-                            value_milli: val_milli,
-                        }],
+                        points: vec![LocalPoint::from_offset_milli(off, val_milli)],
                         expected: self.displayed_pin,
                         from_lane: true,
                     });
@@ -648,7 +642,7 @@ impl Editor {
                         .clamp(-3500.0, 3500.0) as i64;
                     if let Some(p) = drag.points.get_mut(drag.point_index) {
                         p.offset_tick = off;
-                        p.value_milli = val_milli;
+                        p.value = crate::pitch_support::offset_value_milli(val_milli);
                     }
                 }
                 self.drags.param_drag = Some(drag);
@@ -681,12 +675,11 @@ impl Editor {
                             .last()
                             .is_none_or(|last| (last.offset_tick - off).abs() >= 6)
                         {
-                            stroke.points.push(LocalPoint {
-                                offset_tick: off,
-                                value_milli: val_milli,
-                            });
+                            stroke
+                                .points
+                                .push(LocalPoint::from_offset_milli(off, val_milli));
                         } else if let Some(last) = stroke.points.last_mut() {
-                            last.value_milli = val_milli;
+                            last.value = crate::pitch_support::offset_value_milli(val_milli);
                         }
                     }
                     self.drags.curve_stroke = Some(stroke);

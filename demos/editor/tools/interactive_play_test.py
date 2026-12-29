@@ -172,13 +172,19 @@ def save_model(d: AppDriver, tag, via="key"):
         if SAVE_JSON.exists() and SAVE_JSON.stat().st_size > 50:
             try:
                 doc = json.loads(SAVE_JSON.read_text(encoding="utf-8"))
-                if isinstance(doc, dict) and "tracks" in doc:
-                    (BASE / f"{tag}.model.json").write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
-                    return doc
+                if isinstance(doc, dict) and doc.get("version") == 6 and "history" in doc:
+                    # 工程 JSON v6 存完整历史窗口而非顶层 tracks；测试桥在同一次 ack 里用生产
+                    # load_project 从当前工程文件路径解码磁盘内容并投出 tracks/pins 模型视图。
+                    ack = d.cmd([wait(1)])
+                    view = ack["ui"].get("saved_model")
+                    if isinstance(view, dict) and "tracks" in view:
+                        (BASE / f"{tag}.model.json").write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+                        (BASE / f"{tag}.view.json").write_text(json.dumps(view, ensure_ascii=False, indent=2), encoding="utf-8")
+                        return view
             except Exception:
                 pass
         time.sleep(0.05)
-    raise RuntimeError(f"save_model timed out at {tag}, status={d.u.get('status')}, modal={d.u.get('modal_open')}, inline={d.u.get('inline_open')}, pending={d.u.get('pending_gesture')}")
+    raise RuntimeError(f"save_model timed out at {tag}, status={d.u.get('status')}, modal={d.u.get('modal_open')}, inline={d.u.get('inline_open')}, pending={d.u.get('pending_gesture')}, saved_model_error={d.u.get('saved_model_error')}")
 
 
 def gold_centers(d: AppDriver, region_l, min_w_l=35, min_h_l=16):

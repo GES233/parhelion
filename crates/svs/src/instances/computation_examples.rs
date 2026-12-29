@@ -5,6 +5,8 @@ use num_bigint::BigInt;
 use crate::{
     generic::{computation_view::ComputationView, dependency_graph::DependencyGraph},
     instances::{body_model::ExplicitState, score_adapter::State as ScoreState},
+    pitch::Pitch,
+    temporal::coord::Coord,
 };
 
 /// 0 → 1，加一个独立节点 2。
@@ -31,19 +33,23 @@ pub fn body_view() -> ComputationView<'static, ExplicitState, u64, u64> {
 }
 
 /// 身份检查不钉音高；此计算读取音高，歌词长度只是独立计算的示例。
-pub fn score_view() -> ComputationView<'static, ScoreState, BigInt, BigInt> {
+pub fn score_view() -> ComputationView<'static, ScoreState, Coord, Coord> {
     ComputationView::new(
         graph(),
         |state: &ScoreState, node| {
             if node == 0 {
-                state.note.pitch.clone()
+                match &state.note.pitch {
+                    Pitch::Midi(semitones) | Pitch::Ratio(semitones) => semitones.clone(),
+                }
             } else if node == 2 {
-                BigInt::from(state.note.lyric.as_deref().unwrap_or("").chars().count())
+                Coord::from_integer(BigInt::from(
+                    state.note.lyric.as_deref().unwrap_or("").chars().count(),
+                ))
             } else {
-                BigInt::from(0)
+                Coord::from_integer(BigInt::from(0))
             }
         },
-        |_node, fact: &BigInt, parents: &[BigInt]| {
+        |_node, fact: &Coord, parents: &[Coord]| {
             parents.iter().fold(fact.clone(), |sum, value| sum + value)
         },
     )

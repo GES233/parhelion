@@ -1315,7 +1315,8 @@ fn cubic_ease(t: f32) -> f32 {
 // 后台交互回放驱动（`--play-ctl <dir>`）：经 `raw_input_hook` 在 `egui_ctx.run` 之前
 // 注入原生 egui 事件，走完整 `begin_pass` 指针/键盘/IME/焦点管线与真实 `update`、
 // 真实快捷键处理、真实音频线程。截图走 OpenGL 帧缓冲回读，窗口被遮挡也不受影响，
-// 不移动系统鼠标、不抢占前台焦点、不读写系统剪贴板。
+// 不移动系统鼠标、不抢占前台焦点、不读写系统剪贴板；回放期间丢弃同帧真实 OS 指针与键盘
+// 事件，避免用户真实鼠标移动或按键在 `wait` 帧混入并改写拖拽预览或按下原点。
 // ============================================================================
 
 const PLAY_SHOT_TAG: u32 = u32::MAX - 77;
@@ -1359,6 +1360,24 @@ impl PlayDriver {
     }
 
     pub fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        raw_input.events.retain(|event| {
+            !matches!(
+                event,
+                egui::Event::PointerMoved(_)
+                    | egui::Event::PointerButton { .. }
+                    | egui::Event::PointerGone
+                    | egui::Event::MouseMoved(_)
+                    | egui::Event::MouseWheel { .. }
+                    | egui::Event::Touch { .. }
+                    | egui::Event::Zoom(_)
+                    | egui::Event::Key { .. }
+                    | egui::Event::Text(_)
+                    | egui::Event::Copy
+                    | egui::Event::Cut
+                    | egui::Event::Paste(_)
+                    | egui::Event::Ime(_)
+            )
+        });
         // 固定 60Hz 逻辑时钟：双击窗口、点击时长与动画不受后台遮挡节流影响。
         self.sim_time += 1.0 / 60.0;
         raw_input.time = Some(self.sim_time);
@@ -1446,13 +1465,14 @@ impl PlayDriver {
         }
     }
 
-    pub fn process_update(&mut self, ctx: &egui::Context, ui_state: Value) {
+    pub fn process_update(&mut self, ctx: &egui::Context, editor: &Editor) {
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
         let Some(active) = self.active.as_mut() else {
             return;
         };
         if !active.shot_requested {
             if active.finished {
+                let ui_state = editor.debug_ui_state(ctx);
                 let ack = json!({ "seq": active.seq, "ok": true, "ui": ui_state });
                 write_json_file(&self.dir.join(format!("ack_{:04}.json", active.seq)), &ack);
                 self.active = None;
@@ -1513,6 +1533,7 @@ impl PlayDriver {
                 self.active = None;
                 return;
             }
+            let ui_state = editor.debug_ui_state(ctx);
             let ack = json!({
                 "seq": active.seq,
                 "ok": true,

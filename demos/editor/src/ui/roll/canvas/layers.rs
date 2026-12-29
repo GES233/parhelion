@@ -272,7 +272,7 @@ impl Editor {
                 curves
                     .base_at(tk)
                     .or_else(|| curves.base_at(note.end_tick as f64 - 1.0))
-                    .unwrap_or(note.content.pitch as f32)
+                    .unwrap_or(crate::pitch_support::semitone_f32(&note.content.pitch))
             };
             let mut sample_ticks: Vec<f64> = Vec::new();
             let mut tick = note.start_tick as f64;
@@ -323,12 +323,15 @@ impl Editor {
                 .points
                 .iter()
                 .filter(|p| p.offset_tick > span)
-                .copied()
+                .cloned()
                 .collect();
             if !overflow_pts.is_empty() {
-                let note_top_y =
-                    pitch_to_y_f(note.content.pitch as f32, roll_top, top_pitch, row_h)
-                        - row_h * 0.5;
+                let note_top_y = pitch_to_y_f(
+                    crate::pitch_support::semitone_f32(&note.content.pitch),
+                    roll_top,
+                    top_pitch,
+                    row_h,
+                ) - row_h * 0.5;
                 tp.line_segment(
                     [
                         Pos2::new(note_right_x, note_top_y - 4.0),

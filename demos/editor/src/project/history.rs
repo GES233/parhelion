@@ -1,4 +1,4 @@
-//! Editor-owned v4 codec for resolved history facts. No provider is consulted.
+//! Editor-owned codec for resolved history facts inside project JSON v6. No provider is consulted.
 use num_bigint::BigInt;
 use parhelion::{
     editing::{command::Command, track::*, warp_provider::*, workspace::Workspace},
@@ -6,6 +6,7 @@ use parhelion::{
     phonology::phonology_ref::SegmentRef,
     pin::PinNote,
     pin_lifecycle::*,
+    pitch::Pitch,
     temporal::{
         anchor::*,
         coord::{self, Coord},
@@ -77,6 +78,31 @@ impl Json for Coord {
     fn decode(value: Value) -> Result<Self, String> {
         let (num, den) = <(BigInt, BigInt)>::decode(value)?;
         coord::of_fraction(num, den).map_err(|error| format!("invalid coordinate: {error:?}"))
+    }
+}
+impl Json for Pitch {
+    fn encode(&self) -> Value {
+        let (tag, value) = match self {
+            Pitch::Midi(value) => ("Midi", value),
+            Pitch::Ratio(value) => ("Ratio", value),
+        };
+        Value::Object(Map::from_iter([
+            ("tag".into(), Value::String(tag.into())),
+            ("value".into(), value.encode()),
+        ]))
+    }
+    fn decode(value: Value) -> Result<Self, String> {
+        let mut fields = object(value)?;
+        let tag: String = field(&mut fields, "tag")?;
+        let value: Coord = field(&mut fields, "value")?;
+        finish(fields)?;
+        match tag.as_str() {
+            "Midi" => Ok(Pitch::Midi(value)),
+            "Ratio" => {
+                Pitch::of_ratio(value).map_err(|error| format!("invalid pitch ratio: {error:?}"))
+            }
+            _ => Err(format!("unknown pitch tag {tag}")),
+        }
     }
 }
 impl<T: Json> Json for Vec<T> {
@@ -246,7 +272,7 @@ mod tests {
         let values = vec![
             PinPayload::PitchCurveV2(vec![CurvePointV2 {
                 offset_tick: BigInt::from(-20),
-                value: coord.clone(),
+                value: Pitch::Midi(coord.clone()),
                 handle_left: Some((BigInt::from(-30), coord.clone())),
                 handle_right: Some((BigInt::from(40), coord.clone())),
             }]),
@@ -285,5 +311,39 @@ mod tests {
             },
         ];
         assert_eq!(Vec::<PinPayload>::decode(values.encode()).unwrap(), values);
+    }
+
+    #[test]
+    fn codec_preserves_exact_pitch_variants_and_rejects_invalid_ratios() {
+        let fraction = coord::of_fraction(BigInt::from(61), BigInt::from(2)).unwrap();
+        let ratio = coord::of_fraction(BigInt::from(3), BigInt::from(2)).unwrap();
+        let payloads = vec![
+            PinPayload::ScorePitchV2(vec![
+                (BigInt::from(0), Pitch::Midi(fraction.clone())),
+                (BigInt::from(120), Pitch::Ratio(ratio)),
+            ]),
+            PinPayload::PitchCurveV2(vec![CurvePointV2 {
+                offset_tick: BigInt::from(10),
+                value: Pitch::Ratio(coord::of_fraction(BigInt::from(5), BigInt::from(4)).unwrap()),
+                handle_left: None,
+                handle_right: None,
+            }]),
+        ];
+        let encoded = serde_json::to_string(&Vec::<PinPayload>::encode(&payloads)).unwrap();
+        let decoded_value: Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(Vec::<PinPayload>::decode(decoded_value).unwrap(), payloads);
+
+        for bad in [
+            serde_json::json!({"tag": "Ratio", "value": ["0", "1"]}),
+            serde_json::json!({"tag": "Ratio", "value": ["-3", "2"]}),
+            serde_json::json!({"tag": "Other", "value": ["1", "1"]}),
+            serde_json::json!({"tag": "Midi", "value": ["60", "0"]}),
+            serde_json::json!({"tag": "Midi", "value": ["60", "1"], "extra": 1}),
+        ] {
+            assert!(
+                Pitch::decode(bad.clone()).is_err(),
+                "expected rejection for {bad}"
+            );
+        }
     }
 }

@@ -1,5 +1,71 @@
 use crate::*;
 
+fn pin_model_json(pin: &parhelion_app::PinView) -> Option<serde_json::Value> {
+    let (kind, duration) = match pin.kind {
+        parhelion_app::PinKind::PitchOffset => ("pitch_offset", serde_json::Value::Null),
+        parhelion_app::PinKind::ScorePitch => ("score_pitch", serde_json::Value::Null),
+        parhelion_app::PinKind::Duration => {
+            let seg = pin.durations.first()?;
+            (
+                "duration",
+                serde_json::json!([seg.index, seg.duration_tick]),
+            )
+        }
+        parhelion_app::PinKind::PitchCurve | parhelion_app::PinKind::ModelOutput => return None,
+    };
+    Some(serde_json::json!({
+        "note_id": pin.note_id,
+        "kind": kind,
+        "points": pin
+            .points
+            .iter()
+            .map(|p| serde_json::json!([p.offset_tick, crate::pitch_support::local_milli(p)]))
+            .collect::<Vec<_>>(),
+        "duration": duration,
+        "segment_unit": pin.durations.first().map(|s| s.unit.clone()),
+        "segment_member": pin.durations.first().map(|s| s.member),
+        "base_digest": pin.base_digest,
+    }))
+}
+
+fn session_model_json(
+    session: &parhelion_app::SvsSession,
+    host: &parhelion_app::PinHost<'_>,
+) -> serde_json::Value {
+    let snapshot = session.snapshot();
+    let tracks: Vec<serde_json::Value> = snapshot
+        .tracks
+        .iter()
+        .map(|track| {
+            let notes: Vec<serde_json::Value> = track
+                .notes
+                .iter()
+                .map(|n| {
+                    serde_json::json!({
+                        "id": n.id,
+                        "start_tick": n.start_tick,
+                        "end_tick": n.end_tick,
+                        "pitch": crate::pitch_support::midi_key(&n.content.pitch),
+                        "lyric": n.content.lyric,
+                        "explicit_phonemes": n.content.explicit_phonemes,
+                        "melisma_flag": n.content.melisma_flag,
+                    })
+                })
+                .collect();
+            let pins: Vec<serde_json::Value> = session
+                .inspect_pins(&track.id, host)
+                .map(|report| report.pins.iter().filter_map(pin_model_json).collect())
+                .unwrap_or_default();
+            serde_json::json!({
+                "id": track.id,
+                "notes": notes,
+                "pins": pins,
+            })
+        })
+        .collect();
+    serde_json::json!({ "tracks": tracks })
+}
+
 impl Editor {
     /// 供后台交互回放 ack 使用的只读 UI 几何与状态投影（不进入生产语义路径）。
     pub fn debug_ui_state(&self, ctx: &egui::Context) -> serde_json::Value {
@@ -40,7 +106,7 @@ impl Editor {
                             "rect": [r.min.x, r.min.y, r.max.x, r.max.y],
                             "start_tick": n.start_tick,
                             "end_tick": n.end_tick,
-                            "pitch": n.content.pitch,
+                            "pitch": crate::pitch_support::midi_key(&n.content.pitch),
                             "lyric": n.content.lyric,
                             "melisma": n.content.melisma_flag,
                         })
@@ -50,7 +116,21 @@ impl Editor {
             .unwrap_or_default();
 
         let check = self.cache.check_cache.clone().unwrap_or_default();
+        let host = self.pin_host();
+        // JSON v6 存完整历史图而非平铺 tracks；测试桥用生产 load_project 从磁盘文件
+        // 解码后投影成模型视图，供交互回放断言已落盘内容而非内存快照。
+        let (saved_model, saved_model_error) = match crate::project::load_project(
+            std::path::Path::new(&self.files.project_path),
+            &host,
+        ) {
+            Ok(loaded) => (Some(session_model_json(&loaded.session, &host)), None),
+            Err(error) => (None, Some(error)),
+        };
         serde_json::json!({
+            "project_path": self.files.project_path,
+            "model": session_model_json(&self.controller.session, &host),
+            "saved_model": saved_model,
+            "saved_model_error": saved_model_error,
             "pointer_pos": ctx.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos())).map(|p| [p.x, p.y]),
             "pointer_down": ctx.input(|i| i.pointer.primary_down()),
             "logical_w": screen.width(),
