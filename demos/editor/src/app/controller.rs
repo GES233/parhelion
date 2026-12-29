@@ -58,15 +58,15 @@ impl ControllerState {
     }
 }
 
-pub(super) struct SessionController {
-    pub(super) track_graphs: crate::project::TrackGraphs,
-    pub(super) session: SvsSession,
-    pub(super) registry: AdapterRegistry,
+pub(crate) struct SessionController {
+    pub(crate) track_graphs: crate::project::TrackGraphs,
+    pub(crate) session: SvsSession,
+    pub(crate) registry: AdapterRegistry,
     default_adapter_id: &'static str,
 }
 
 impl SessionController {
-    pub(super) fn new(session: SvsSession) -> Result<Self, AppError> {
+    pub(crate) fn new(session: SvsSession) -> Result<Self, AppError> {
         let mut registry = AdapterRegistry::new();
         let chimera = Arc::new(ChimeraAdapter::new());
         let default_adapter_id = chimera.id();

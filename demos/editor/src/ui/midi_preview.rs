@@ -1,7 +1,7 @@
-use super::*;
+use crate::*;
 
 impl Editor {
-    pub(super) fn draw_midi_preview(&mut self, ctx: &egui::Context) {
+    pub(crate) fn draw_midi_preview(&mut self, ctx: &egui::Context) {
         let Some(preview) = &mut self.files.midi_preview else {
             return;
         };

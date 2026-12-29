@@ -1,7 +1,7 @@
-use super::*;
+use crate::*;
 
 impl Editor {
-    pub(super) fn install_project(
+    pub(crate) fn install_project(
         &mut self,
         session: SvsSession,
         track: String,
@@ -45,7 +45,7 @@ impl Editor {
         self.save_to(ctx, self.files.project_path.clone());
     }
 
-    pub(super) fn save_to(&mut self, ctx: &egui::Context, target: String) {
+    pub(crate) fn save_to(&mut self, ctx: &egui::Context, target: String) {
         let path = PathBuf::from(target.trim());
         if target.trim().is_empty() {
             self.flash("请填写工程文件路径", StatusKind::Warn, ctx);
@@ -155,7 +155,7 @@ impl Editor {
         }
     }
 
-    pub(super) fn select_first_note_or_clear(&mut self) {
+    pub(crate) fn select_first_note_or_clear(&mut self) {
         let snap = self.controller.session.snapshot();
         let first_note = snap.track(&self.editing.track).and_then(|t| {
             t.notes
@@ -170,7 +170,7 @@ impl Editor {
         }
     }
 
-    pub(super) fn draw_modals(&mut self, ctx: &egui::Context) {
+    pub(crate) fn draw_modals(&mut self, ctx: &egui::Context) {
         if self.files.midi_preview.is_some() {
             self.draw_midi_preview(ctx);
             return;

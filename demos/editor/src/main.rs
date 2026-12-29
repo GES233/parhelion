@@ -1,44 +1,25 @@
 #![forbid(unsafe_code)]
 
 mod adapter;
-mod chrome;
-mod diagnostics;
-mod files;
-mod history_actions;
-mod note_actions;
-mod pin_actions;
-mod playback;
-mod projections;
-mod scenes;
-mod selection;
-mod shortcuts;
-mod sidebar;
-use chrome::pill_label;
-#[cfg(feature = "demo-harness")]
-use scenes::demo_right_pitch_points;
-use scenes::scene_session;
+mod app;
 mod audio;
-mod controller;
-mod curve;
 mod media;
+mod project;
+mod ui;
+
+use app::controller;
+use app::state::*;
+use audio::{curve, phonetics, synth};
+use media::pipeline;
+use project::midi;
+use ui::chrome::pill_label;
+use ui::{icons, note_strip, roll, theme};
+
+#[cfg(feature = "demo-harness")]
+use app::scenes::demo_right_pitch_points;
+use app::scenes::scene_session;
 #[cfg(feature = "demo-harness")]
 use media::Recorder;
-mod icons;
-mod inspector;
-mod midi;
-mod midi_preview;
-mod note_strip;
-mod phonetics;
-use media::pipeline;
-mod generated_actions;
-mod project;
-#[cfg(test)]
-mod project_switch_tests;
-mod roll;
-mod state;
-mod synth;
-use state::*;
-mod theme;
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;

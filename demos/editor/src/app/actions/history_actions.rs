@@ -1,4 +1,4 @@
-use super::*;
+use crate::*;
 
 impl Editor {
     pub fn report_edit(

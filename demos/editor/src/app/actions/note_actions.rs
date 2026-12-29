@@ -1,4 +1,4 @@
-use super::*;
+use crate::*;
 
 impl Editor {
     pub fn apply_note_draft(&mut self, use_latest_pin: bool, ctx: &egui::Context) {

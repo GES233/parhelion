@@ -1,4 +1,4 @@
-use super::*;
+use crate::*;
 
 impl Editor {
     pub fn load_scene(&mut self, scene: DemoScene, ctx: &egui::Context) {
@@ -183,7 +183,7 @@ impl Editor {
         }
     }
 
-    pub(super) fn find_right_chuang_id(&self) -> String {
+    pub(crate) fn find_right_chuang_id(&self) -> String {
         let snap = self.controller.session.snapshot();
         snap.track("lead")
             .and_then(|t| {
@@ -355,7 +355,7 @@ fn scene_initial_pins(scene: DemoScene) -> Vec<PinUpsert> {
     }
 }
 
-pub(super) fn scene_session(scene: DemoScene, host: &PinHost<'_>) -> SvsSession {
+pub(crate) fn scene_session(scene: DemoScene, host: &PinHost<'_>) -> SvsSession {
     SvsSession::from_score(
         "parhelion-studio-demo",
         base_tracks(),

@@ -1,4 +1,4 @@
-use super::*;
+use crate::*;
 
 #[test]
 fn imported_project_drops_previous_interactions_and_needs_save_as() {

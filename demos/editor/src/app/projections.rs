@@ -1,4 +1,4 @@
-use super::*;
+use crate::*;
 
 impl Editor {
     pub fn project_bpm_milli(&self) -> u64 {

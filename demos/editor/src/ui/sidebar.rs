@@ -1,8 +1,8 @@
-use super::*;
 use crate::note_strip::{NoteStrip, StripNote, TickSpan};
+use crate::*;
 
 impl Editor {
-    pub(super) fn draw_left_panel(
+    pub(crate) fn draw_left_panel(
         &mut self,
         parent: &mut egui::Ui,
         rect: Rect,
@@ -358,7 +358,7 @@ impl Editor {
         }
     }
 
-    pub(super) fn draw_scene_actions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    pub(crate) fn draw_scene_actions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
             ui.add_space(12.0);
             ui.label(rich_semi("分步演示", 12.0, TEXT_SECONDARY));
@@ -548,7 +548,7 @@ impl Editor {
         }
     }
 
-    pub(super) fn action_row(
+    pub(crate) fn action_row(
         &mut self,
         ui: &mut egui::Ui,
         label: &str,
@@ -601,7 +601,7 @@ impl Editor {
         ui.add_space(4.0);
     }
 
-    pub(super) fn step_action_row(
+    pub(crate) fn step_action_row(
         &mut self,
         ui: &mut egui::Ui,
         label: &str,

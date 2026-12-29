@@ -77,27 +77,35 @@ pub fn configure(ctx: &egui::Context) {
 
     fonts.font_data.insert(
         "inter".to_owned(),
-        egui::FontData::from_static(include_bytes!("../assets/fonts/ParhelionSans-Regular.ttf"))
-            .into(),
+        egui::FontData::from_static(include_bytes!(
+            "../../assets/fonts/ParhelionSans-Regular.ttf"
+        ))
+        .into(),
     );
     fonts.font_data.insert(
         "inter-sb".to_owned(),
-        egui::FontData::from_static(include_bytes!("../assets/fonts/ParhelionSans-SemiBold.ttf"))
-            .into(),
+        egui::FontData::from_static(include_bytes!(
+            "../../assets/fonts/ParhelionSans-SemiBold.ttf"
+        ))
+        .into(),
     );
     fonts.font_data.insert(
         "mono".to_owned(),
-        egui::FontData::from_static(include_bytes!("../assets/fonts/ParhelionMono-Regular.ttf"))
-            .into(),
+        egui::FontData::from_static(include_bytes!(
+            "../../assets/fonts/ParhelionMono-Regular.ttf"
+        ))
+        .into(),
     );
     fonts.font_data.insert(
         "cjk".to_owned(),
-        egui::FontData::from_static(include_bytes!("../assets/fonts/ParhelionCJK-Regular.ttf"))
-            .into(),
+        egui::FontData::from_static(include_bytes!(
+            "../../assets/fonts/ParhelionCJK-Regular.ttf"
+        ))
+        .into(),
     );
     fonts.font_data.insert(
         "cjk-med".to_owned(),
-        egui::FontData::from_static(include_bytes!("../assets/fonts/ParhelionCJK-Medium.ttf"))
+        egui::FontData::from_static(include_bytes!("../../assets/fonts/ParhelionCJK-Medium.ttf"))
             .into(),
     );
 

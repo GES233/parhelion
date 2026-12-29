@@ -1,6 +1,6 @@
-use super::*;
+use crate::*;
 
-pub(super) struct EditingState {
+pub(crate) struct EditingState {
     pub track: String,
     pub selected: Vec<String>,
     pub draft: Option<NoteDraft>,
@@ -11,7 +11,7 @@ pub(super) struct EditingState {
 }
 
 impl EditingState {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             track: "lead".to_owned(),
             selected: Vec::new(),
@@ -24,7 +24,7 @@ impl EditingState {
     }
 }
 
-pub(super) struct Viewport {
+pub(crate) struct Viewport {
     pub snap: u64,
     pub view_start_tick: f64,
     pub px_per_beat: f32,
@@ -40,7 +40,7 @@ pub(super) struct Viewport {
 }
 
 impl Viewport {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             snap: 120,
             view_start_tick: 0.0,
@@ -57,7 +57,7 @@ impl Viewport {
     }
 }
 
-pub(super) struct DragState {
+pub(crate) struct DragState {
     pub last_roll_click: Option<(Pos2, f64, Option<String>)>,
     pub last_lane_click: Option<(Pos2, f64)>,
     pub note_drag: Option<NoteDragState>,
@@ -68,7 +68,7 @@ pub(super) struct DragState {
 }
 
 impl DragState {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             last_roll_click: None,
             last_lane_click: None,
@@ -81,7 +81,7 @@ impl DragState {
     }
 }
 
-pub(super) struct ProjectFiles {
+pub(crate) struct ProjectFiles {
     pub generated: project::generated::GeneratedArchive,
     pub generated_dirty: bool,
     pub saved_history_pin: Option<HistoryPin>,
@@ -94,7 +94,7 @@ pub(super) struct ProjectFiles {
 }
 
 impl ProjectFiles {
-    pub(super) fn new(initial_pin: HistoryPin) -> Self {
+    pub(crate) fn new(initial_pin: HistoryPin) -> Self {
         Self {
             generated: project::generated::GeneratedArchive::default(),
             generated_dirty: false,
@@ -109,7 +109,7 @@ impl ProjectFiles {
     }
 }
 
-pub(super) struct Playback {
+pub(crate) struct Playback {
     pub player: AudioPlayer,
     pub voice_body: VoiceBody,
     pub pitch_engine: PitchEngineKind,
@@ -119,7 +119,7 @@ pub(super) struct Playback {
 }
 
 impl Playback {
-    pub(super) fn new(offline: bool) -> Self {
+    pub(crate) fn new(offline: bool) -> Self {
         Self {
             player: if offline {
                 AudioPlayer::offline_only()
@@ -135,7 +135,7 @@ impl Playback {
     }
 }
 
-pub(super) struct ProjectionCache {
+pub(crate) struct ProjectionCache {
     pub score_cache_key: Option<(HistoryPin, String)>,
     pub check_cache: Option<parhelion_app::PinCheckReport>,
     pub phoneme_cache: HashMap<String, Vec<PhonemeToken>>,
@@ -148,7 +148,7 @@ pub(super) struct ProjectionCache {
 }
 
 impl ProjectionCache {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             score_cache_key: None,
             check_cache: None,
@@ -163,14 +163,14 @@ impl ProjectionCache {
     }
 }
 
-pub(super) struct Feedback {
+pub(crate) struct Feedback {
     pub status: String,
     pub status_kind: StatusKind,
     pub toast: Option<(String, StatusKind, f64)>,
 }
 
 impl Feedback {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             status: "示例乐句「风吹过窗边的云」已载入 · 点空格试听，或画一道暖金手调".to_owned(),
             status_kind: StatusKind::Info,
@@ -179,7 +179,7 @@ impl Feedback {
     }
 }
 
-pub(super) struct GuideState {
+pub(crate) struct GuideState {
     pub card_spotlight: Vec<(usize, f64)>,
     pub guide_panel_visible: bool,
     pub hud: OverlayHud,
@@ -190,7 +190,7 @@ pub(super) struct GuideState {
 }
 
 impl GuideState {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             card_spotlight: Vec::new(),
             guide_panel_visible: true,
@@ -203,7 +203,7 @@ impl GuideState {
     }
 }
 
-pub(super) struct ReceiptState {
+pub(crate) struct ReceiptState {
     pub receipt_unchecked: BTreeSet<String>,
     pub last_repatch_done: Option<LastRepatchSummary>,
     pub last_degraded_run: Option<LastDegradedRun>,
@@ -214,7 +214,7 @@ pub(super) struct ReceiptState {
 }
 
 impl ReceiptState {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             receipt_unchecked: BTreeSet::new(),
             last_repatch_done: None,
@@ -227,7 +227,7 @@ impl ReceiptState {
     }
 }
 
-pub(super) struct PanelState {
+pub(crate) struct PanelState {
     pub tool: ToolMode,
     pub bottom_lane: BottomLane,
     pub inspector_tab: InspectorTab,
@@ -238,7 +238,7 @@ pub(super) struct PanelState {
 }
 
 impl PanelState {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             tool: ToolMode::Select,
             bottom_lane: BottomLane::PitchOffset,

@@ -1,8 +1,8 @@
-use super::*;
+use crate::*;
 use project::generated::Fact;
 
 impl Editor {
-    pub(super) fn execution_dependencies_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    pub(crate) fn execution_dependencies_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         use crate::adapter::{AcousticAdapter, chimera::ChimeraAdapter, dependencies, graph::Edit};
         let snapshot = self
             .preview_node
@@ -83,7 +83,7 @@ impl Editor {
         }
     }
 
-    pub(super) fn generated_archive_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    pub(crate) fn generated_archive_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         self.synchronize_render_context();
         ui.set_min_width(330.0);
         ui.label("选择保留最近一次成功渲染的产物，随工程保存。");

@@ -4,6 +4,7 @@
 
 pub mod generated;
 mod history;
+pub(crate) mod midi;
 
 use crate::adapter::graph::archive::{GraphArchive, SavedGraph};
 use std::collections::{BTreeMap, BTreeSet};

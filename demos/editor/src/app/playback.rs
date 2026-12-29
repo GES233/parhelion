@@ -1,7 +1,7 @@
-use super::*;
+use crate::*;
 
 impl Editor {
-    pub(super) fn synchronize_render_context(&mut self) {
+    pub(crate) fn synchronize_render_context(&mut self) {
         let current = self.controller.session.snapshot();
         let preview = self
             .preview_node

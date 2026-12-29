@@ -1,0 +1,17 @@
+//! 编辑器状态、会话控制与操作编排。
+//!
+//! 界面层通过 `impl Editor` 使用这里的状态与操作结果；绘制细节留在 `ui`。
+
+pub(crate) mod actions;
+pub(crate) mod controller;
+pub(crate) mod diagnostics;
+pub(crate) mod files;
+pub(crate) mod playback;
+pub(crate) mod projections;
+pub(crate) mod scenes;
+pub(crate) mod selection;
+pub(crate) mod shortcuts;
+pub(crate) mod state;
+
+#[cfg(test)]
+mod project_switch_tests;

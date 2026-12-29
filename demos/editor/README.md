@@ -20,13 +20,13 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 
 生成图已支持无界面编辑、变更重放、按目标执行、端口覆盖、缓存与两阶段检查。顶部基底唱法只改当前轨，支持撤销、重做和历史试听；未绑定的轨道沿用工程默认唱法。Chimera 试听、导出与录制共用八节点图。工程保存当前绑定轨道的模板、资源身份和图版本分支；重开时恢复当前绑定，不恢复工程撤销历史。后续验收见[双 DAG 施工计划](graph-plan.md)。
 
+- `src/main.rs` 负责启动与帧编排。`src/app/` 放编辑器状态、会话控制和操作：`state.rs` 组织选区、拖拽、视口、播放、缓存等状态；`controller.rs` 的 `SessionController` 持有会话和适配器注册表，桌面端与无头端共用这一实现；`actions/` 下的 `note_actions.rs`、`pin_actions.rs`、`history_actions.rs` 和 `generated_actions.rs` 负责写入与反馈。
+- `src/app/files.rs` 的 `install_project` 统一处理打开 JSON 和确认导入 MIDI 后的状态切换。仅预览时不切换会话。
+- `src/ui/` 放界面层：`theme.rs`、`icons.rs` 提供视觉 token 与图标，`chrome.rs`、`sidebar.rs` 是顶栏与侧栏，`roll/` 是钢琴卷帘（`roll/canvas.rs` 组织图层，`canvas/layers.rs` 只读绘制，`canvas/pointer.rs` 处理输入），`inspector/` 分开属性、对账列表、单项和页脚，`note_strip.rs` 是历史卡片与音轨概览共用的音符条带预览组件。
+- `src/audio/` 放声乐与音频：`mix.rs` 离线混音，`synth.rs` 合成与播放，`curve.rs` 音高曲线求值，`phonetics.rs` 歌词与音素桥接。
 - `src/media/` 包含试听与导出共享的 `pipeline`，以及仅随 `demo-harness` 编译的 `Recorder`。录制器内部的 `automation` 管理截图和事件回放，`hero` 编排导览分镜。
-
-- `src/main.rs` 负责启动与帧编排。`src/state.rs` 按职责组织选区、拖拽、视口、播放、缓存等状态。
-- `src/controller.rs` 的 `SessionController` 持有会话和适配器注册表。桌面端与无头端共用这一实现，桌面端保留按时间排序的选区与历史预览快照。
-- `src/roll/canvas.rs` 组织卷帘图层，`canvas/layers.rs` 只读绘制，`canvas/pointer.rs` 处理输入。音高、时长与历史条位于 `src/roll/` 的独立模块。
-- `src/inspector/` 分开属性、对账列表、单项和页脚。编辑操作见 `note_actions.rs`、`pin_actions.rs` 和 `history_actions.rs`。
-- `src/files.rs` 的 `install_project` 统一处理打开 JSON 和确认导入 MIDI 后的状态切换。仅预览时不切换会话。
+- `src/project/` 放工程与 MIDI：`mod.rs` 保存 JSON v6，`midi.rs` 负责 SMF 导入导出，`generated.rs` 与 `history.rs` 负责生成产物归档和历史载荷编码。
+- `src/adapter/` 放生成图适配、依赖核验与执行；`src/app/diagnostics.rs` 向交互回放提供只读 UI 状态投影。
 
 ## 当前可用能力
 

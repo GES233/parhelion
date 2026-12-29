@@ -1,7 +1,7 @@
-use super::*;
+use crate::*;
 
 impl Editor {
-    pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+    pub(crate) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         if self.files.file_modal.is_some() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.files.file_modal = None;

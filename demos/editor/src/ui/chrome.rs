@@ -1,7 +1,7 @@
-use super::*;
+use crate::*;
 
 impl Editor {
-    pub(super) fn draw_top_bar(
+    pub(crate) fn draw_top_bar(
         &mut self,
         parent: &mut egui::Ui,
         rect: Rect,
@@ -274,7 +274,7 @@ impl Editor {
         }
     }
 
-    pub(super) fn draw_status_bar(
+    pub(crate) fn draw_status_bar(
         &mut self,
         parent: &mut egui::Ui,
         rect: Rect,
@@ -364,7 +364,7 @@ impl Editor {
         });
     }
 
-    pub(super) fn draw_toast(&self, ctx: &egui::Context) {
+    pub(crate) fn draw_toast(&self, ctx: &egui::Context) {
         let Some((msg, kind, born)) = &self.feedback.toast else {
             return;
         };
@@ -416,7 +416,7 @@ impl Editor {
             });
     }
 }
-pub(super) fn pill_label(ui: &mut egui::Ui, text: &str, color: Color32, solid: bool) {
+pub(crate) fn pill_label(ui: &mut egui::Ui, text: &str, color: Color32, solid: bool) {
     let (rect, _) = ui.allocate_exact_size(
         Vec2::new(text.chars().count() as f32 * 11.0 + 18.0, 20.0),
         egui::Sense::hover(),
