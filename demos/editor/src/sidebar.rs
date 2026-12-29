@@ -1,4 +1,5 @@
 use super::*;
+use crate::note_strip::{NoteStrip, StripNote, TickSpan};
 
 impl Editor {
     pub(super) fn draw_left_panel(
@@ -114,39 +115,28 @@ impl Editor {
                     sans_font(11.0),
                     TEXT_MUTED,
                 );
-                // 轨道迷你音高轮廓 sparkline（真实音高数据）
-                if !track.notes.is_empty() {
-                    let min_p = track
-                        .notes
-                        .iter()
-                        .map(|n| n.content.pitch)
-                        .min()
-                        .unwrap_or(60) as f32;
-                    let max_p = track
-                        .notes
-                        .iter()
-                        .map(|n| n.content.pitch)
-                        .max()
-                        .unwrap_or(67) as f32;
-                    let min_t = track.notes.iter().map(|n| n.start_tick).min().unwrap_or(0) as f32;
-                    let max_t = track.notes.iter().map(|n| n.end_tick).max().unwrap_or(480) as f32;
-                    let mut pts = Vec::new();
-                    for n in &track.notes {
-                        let x = rect.right() - 66.0
-                            + (n.start_tick as f32 - min_t) / (max_t - min_t).max(1.0) * 54.0;
-                        let y = rect.top() + 29.0
-                            - ((n.content.pitch as f32 - min_p) / (max_p - min_p).max(1.0)) * 14.0;
-                        pts.push(Pos2::new(x, y));
-                    }
-                    if pts.len() > 1 {
-                        draw_glow_polyline(
-                            ui.painter(),
-                            &pts,
+                // 轨道片段预览：与历史卡片共用音符条带组件，不再用折线跨休止连点。
+                let strip_notes: Vec<StripNote> = track
+                    .notes
+                    .iter()
+                    .map(|n| {
+                        StripNote::new(
+                            n.start_tick,
+                            n.end_tick,
+                            n.content.pitch,
                             color.gamma_multiply(if is_active { 1.0 } else { 0.55 }),
-                            1.5,
-                            if is_active { 56 } else { 22 },
-                        );
-                    }
+                        )
+                    })
+                    .collect();
+                if let Some(span) = TickSpan::covering(&strip_notes) {
+                    let preview = Rect::from_min_max(
+                        Pos2::new(rect.right() - 72.0, rect.top() + 12.0),
+                        Pos2::new(rect.right() - 10.0, rect.top() + 40.0),
+                    );
+                    ui.painter()
+                        .rect_filled(preview, CornerRadius::same(3), WELL_BG);
+                    NoteStrip::new(&strip_notes, span)
+                        .paint(ui.painter(), preview.shrink2(Vec2::new(3.0, 2.0)));
                 }
                 if resp.clicked() && self.preview_node.is_none() {
                     self.editing.track = track.id.clone();

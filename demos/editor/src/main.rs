@@ -27,6 +27,7 @@ mod icons;
 mod inspector;
 mod midi;
 mod midi_preview;
+mod note_strip;
 mod phonetics;
 use media::pipeline;
 mod generated_actions;

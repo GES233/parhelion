@@ -1,4 +1,5 @@
 use super::*;
+use crate::note_strip::{NoteStrip, StripNote, TickSpan};
 
 impl Editor {
     pub(super) fn draw_history_strip(
@@ -105,7 +106,7 @@ impl Editor {
                 text_center(&painter, tr, tag, sans_font(9.0), col);
             }
 
-            // 迷你卷帘缩略图：用该版本快照的真实音符画小色条（拆开/合回一眼可辨）。
+            // 迷你卷帘缩略图：用该版本快照的真实音符走与侧栏相同的条带预览。
             if cards_h >= 64.0 {
                 let thumb = Rect::from_min_max(
                     Pos2::new(card.left() + 6.0, card.top() + 17.0),
@@ -116,61 +117,31 @@ impl Editor {
                 );
                 painter.rect_filled(thumb, cr(3.0), WELL_BG);
                 if let Ok(snap) = self.controller.session.snapshot_at(node.pin) {
-                    let all_notes: Vec<&NoteView> =
-                        snap.tracks.iter().flat_map(|t| t.notes.iter()).collect();
-                    if !all_notes.is_empty() {
-                        let min_t =
-                            all_notes.iter().map(|n| n.start_tick).min().unwrap_or(0) as f64;
-                        let max_t = all_notes
-                            .iter()
-                            .map(|n| n.end_tick)
-                            .max()
-                            .unwrap_or(1)
-                            .max(1) as f64;
-                        let min_p = all_notes
-                            .iter()
-                            .map(|n| n.content.pitch)
-                            .min()
-                            .unwrap_or(55)
-                            - 1;
-                        let max_p = all_notes
-                            .iter()
-                            .map(|n| n.content.pitch)
-                            .max()
-                            .unwrap_or(72)
-                            + 1;
-                        let lead_count = snap.track("lead").map_or(0, |t| t.notes.len());
-                        let tp = painter.with_clip_rect(thumb.shrink(2.0));
-                        for n in &all_notes {
-                            let fx0 = (n.start_tick as f64 - min_t) / (max_t - min_t).max(1.0);
-                            let fx1 = (n.end_tick as f64 - min_t) / (max_t - min_t).max(1.0);
-                            let py = if max_p > min_p {
-                                (max_p - n.content.pitch) as f32 / (max_p - min_p) as f32
-                            } else {
-                                0.5
-                            };
-                            let bx0 = thumb.left() + 2.0 + fx0 as f32 * (thumb.width() - 4.0);
-                            let bx1 = thumb.left() + 2.0 + fx1 as f32 * (thumb.width() - 4.0);
-                            let by = thumb.top() + 2.0 + py * (thumb.height() - 6.0);
-                            let is_lead =
-                                snap.track("lead").is_some_and(|t| t.note(&n.id).is_some());
-                            let col = if !is_lead {
-                                SKY.gamma_multiply(0.4)
+                    let mut strip_notes: Vec<StripNote> = Vec::new();
+                    for track in &snap.tracks {
+                        let accent = track_accent_for(&snap, &track.id);
+                        let is_lead = track.id == "lead";
+                        for n in &track.notes {
+                            let color = if !is_lead {
+                                accent.gamma_multiply(0.55)
                             } else if n.content.melisma_flag {
                                 Color32::from_rgb(122, 198, 212)
                             } else {
                                 NOTE_BORDER
                             };
-                            let bx1_gap = (bx1 - 1.2).max(bx0 + 1.6);
-                            tp.rect_filled(
-                                Rect::from_min_max(
-                                    Pos2::new(bx0, by - 2.3),
-                                    Pos2::new(bx1_gap.min(bx1.max(bx0 + 1.6)), by + 2.3),
-                                ),
-                                cr(1.0),
-                                col,
-                            );
+                            strip_notes.push(StripNote::new(
+                                n.start_tick,
+                                n.end_tick,
+                                n.content.pitch,
+                                color,
+                            ));
                         }
+                    }
+                    if !strip_notes.is_empty() {
+                        if let Some(span) = TickSpan::covering(&strip_notes) {
+                            NoteStrip::new(&strip_notes, span).paint(&painter, thumb.shrink(2.0));
+                        }
+                        let lead_count = snap.track("lead").map_or(0, |t| t.notes.len());
                         let cnt_txt = format!("{lead_count}音");
                         let cf = sans_font(9.0);
                         let cw = painter
