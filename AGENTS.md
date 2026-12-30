@@ -153,6 +153,7 @@ G5.4 已完成：应用层 `archive` / `from_archive` 提供纯宿主持久化�
 G5.7 已通过改词/换预测器/手调/分支/缺依赖重开/迟到结果的组合验收；当前编辑器 72 项及独立画布布局 2 项
 测试全部通过，`clippy --all-targets -- -D warnings` 与 `--no-default-features` 检查通过。
 下一步见 `demos/editor/graph-plan.md` 的 G6 / G7；GUI 与声卡人工验证仍待做。未发布的旧 JSON 格式不做迁移。
+曲线通道与手调 UI 泛化（P3）的施工方案已落盘在 `docs/p3-curve-channel-ui.md`（在 `refactor/curve-channel-registry` 分支上继续施工，含命名空间约定、`find_for_payload` 冲突规避、各阶段任务与验收口径），新会话可直接按该文档接手。
 
 桌面交互原型在独立 workspace `demos/editor`（直接调用 `parhelion-app` 与显式宿主端口，
 用 Chimera 物理建模做主唱+和声多轨立体声即时试听与 48kHz 双声道 WAV 导出，支持工程 JSON
