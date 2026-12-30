@@ -225,7 +225,6 @@ record!(OutputBase; channel, start_frame, end_frame, frame_rate, segments, value
 record!(SegmentShape; language, phoneme, start_offset, end_offset);
 variants!(TrackKind; [Vocal, Tempo, Audio]; []; []);
 variants!(CoordDomain; [Tick, Frame]; []; []);
-variants!(OutputChannel; [Duration, Pitch]; []; []);
 variants!(OutputPayload; []; [Duration, Pitch]; []);
 variants!(PacketValues; []; [Duration, Pitch]; []);
 variants!(PinPayload; []; [ScorePitchV2, PitchOffsetV2, PitchCurveV2, PhonemeDurationV2]; [ModelOutputV1 { channel, payload, feature }]);
@@ -285,11 +284,11 @@ mod tests {
                 duration_tick: BigInt::from(120),
             }]),
             PinPayload::ModelOutputV1 {
-                channel: OutputChannel::Pitch,
+                channel: output_channel::PITCH.to_owned(),
                 payload: OutputPayload::Pitch(vec![(BigInt::from(1), coord.clone())]),
                 feature: Some(Box::new((
                     OutputBase {
-                        channel: OutputChannel::Pitch,
+                        channel: output_channel::PITCH.to_owned(),
                         start_frame: BigInt::from(0),
                         end_frame: BigInt::from(1),
                         frame_rate: Coord::from_integer(BigInt::from(100)),
@@ -305,12 +304,15 @@ mod tests {
                 ))),
             },
             PinPayload::ModelOutputV1 {
-                channel: OutputChannel::Duration,
+                channel: output_channel::DURATION.to_owned(),
                 payload: OutputPayload::Duration(vec![BigInt::from(12)]),
                 feature: None,
             },
         ];
-        assert_eq!(Vec::<PinPayload>::decode(values.encode()).unwrap(), values);
+        let encoded = values.encode();
+        assert_eq!(encoded[2]["channel"], Value::String("pitch".into()));
+        assert_eq!(encoded[3]["channel"], Value::String("duration".into()));
+        assert_eq!(Vec::<PinPayload>::decode(encoded).unwrap(), values);
     }
 
     #[test]
