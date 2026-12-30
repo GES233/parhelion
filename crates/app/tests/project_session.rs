@@ -16,6 +16,37 @@ fn two_tracks() -> SvsSession {
 }
 
 #[test]
+fn track_names_and_removal_follow_project_history() {
+    let mut session = two_tracks();
+    let before = session.history_pin();
+    let name = Some("副歌".to_owned());
+    let renamed = session
+        .rename_vocal_track(before, "lead", name.clone())
+        .unwrap();
+    let pin = renamed.history_pin;
+    assert!(renamed.changed);
+    assert!(
+        !session
+            .rename_vocal_track(pin, "lead", name.clone())
+            .unwrap()
+            .changed
+    );
+    assert!(session.remove_vocal_track(before, "lead").is_err());
+    assert!(session.remove_vocal_track(pin, "missing").is_err());
+    assert_eq!(session.history_pin(), pin);
+    let snapshot = session.snapshot();
+    assert_eq!(snapshot.track("lead").unwrap().name, name);
+    session.remove_vocal_track(pin, "lead").unwrap();
+    let removed = session.snapshot();
+    assert!(removed.track("lead").is_none());
+    assert_eq!(removed.track("harmony"), snapshot.track("harmony"));
+    session.undo(removed.history_pin).unwrap();
+    assert_eq!(session.snapshot().tracks, snapshot.tracks);
+    session.redo(pin).unwrap();
+    assert_eq!(session.snapshot(), removed);
+}
+
+#[test]
 fn note_content_round_trips_an_exact_frequency_ratio() {
     let mut session = SvsSession::new("ratio", "lead", 480).unwrap();
     let ratio = Pitch::of_ratio(parhelion::temporal::coord::div_int(

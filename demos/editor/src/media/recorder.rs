@@ -25,6 +25,10 @@ impl Recorder {
         self.capture.is_some()
     }
 
+    pub(crate) fn is_active(&self) -> bool {
+        self.is_capturing() || self.play.is_some()
+    }
+
     pub(crate) fn is_sequence(&self) -> bool {
         self.capture
             .as_ref()

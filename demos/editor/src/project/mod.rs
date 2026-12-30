@@ -525,12 +525,19 @@ mod tests {
         let mut session = SvsSession::new("archive-track", "lead", 480).unwrap();
         let root = session.history_pin();
         session.add_vocal_track(root, "harmony").unwrap();
+        session
+            .rename_vocal_track(session.history_pin(), "harmony", Some("副歌".into()))
+            .unwrap();
         let graph = crate::adapter::graph::archive::test_archive();
         session
             .set_generation_graph(session.history_pin(), "harmony", Some(graph.reference()))
             .unwrap();
         let tip = session.history_pin();
-        session.jump_to(tip, root).unwrap();
+        let removed = session
+            .remove_vocal_track(tip, "harmony")
+            .unwrap()
+            .history_pin;
+        session.jump_to(removed, root).unwrap();
         let graphs = TrackGraphs::from([("harmony".into(), graph)]);
         let text = encode_project(
             &session,
@@ -551,6 +558,18 @@ mod tests {
             .generation_graph
             .unwrap();
         assert!(loaded.graphs["harmony"].resolve(reference).is_ok());
+        assert_eq!(
+            loaded
+                .session
+                .snapshot()
+                .track("harmony")
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("副歌")
+        );
+        loaded.session.redo(tip).unwrap();
+        assert!(loaded.session.snapshot().track("harmony").is_none());
     }
 
     #[test]

@@ -66,7 +66,12 @@ impl Editor {
         if snapshot.track(&self.editing.track).is_none()
             && let Some(first) = snapshot.tracks.first()
         {
-            self.editing.track = first.id.clone();
+            self.editing = EditingState {
+                track: first.id.clone(),
+                ..EditingState::new()
+            };
+            self.drags = DragState::new();
+            self.receipt = ReceiptState::new();
         }
         let track_id = self.editing.track.clone();
         self.editing

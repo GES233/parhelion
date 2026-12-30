@@ -329,7 +329,7 @@ impl Editor {
             ui.label(rich(
                 format!(
                     "{} · 当时有 {} 个音符",
-                    track_display_name(&self.editing.track),
+                    track_display_name(&snap, &self.editing.track),
                     tr.notes.len()
                 ),
                 12.5,

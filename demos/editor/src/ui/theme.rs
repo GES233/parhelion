@@ -556,6 +556,8 @@ pub fn history_label_zh(raw: Option<&str>) -> &'static str {
         Some("replace_pin") => "替换手调",
         Some("set_tempo") => "工程速度",
         Some("add_vocal_track") => "添加声乐轨",
+        Some("rename_vocal_track") => "重命名声乐轨",
+        Some("remove_vocal_track") => "删除声乐轨",
         Some("update_notes") => "编辑歌词 / 音高",
         _ => "工程编辑",
     }

@@ -211,7 +211,7 @@ pub fn export_midi(snapshot: &SessionSnapshot) -> Result<Vec<u8>, String> {
     let track_names: Vec<Vec<u8>> = snapshot
         .tracks
         .iter()
-        .map(|t| t.id.as_bytes().to_vec())
+        .map(|track| track.name.as_ref().unwrap_or(&track.id).as_bytes().to_vec())
         .collect();
     let lyric_bufs: Vec<Vec<Vec<u8>>> = snapshot
         .tracks

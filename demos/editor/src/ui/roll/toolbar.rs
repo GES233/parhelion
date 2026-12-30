@@ -419,7 +419,7 @@ impl Editor {
         gp.text(
             Pos2::new(gutter.left() + 13.0, rect.top() + 11.0),
             Align2::LEFT_CENTER,
-            track_display_name(&self.editing.track),
+            track_display_name(snap, &self.editing.track),
             semi_font(9.5),
             TEXT_PRIMARY,
         );

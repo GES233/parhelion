@@ -58,6 +58,7 @@ fn session_model_json(
                 .unwrap_or_default();
             serde_json::json!({
                 "id": track.id,
+                "name": track.name,
                 "notes": notes,
                 "pins": pins,
             })

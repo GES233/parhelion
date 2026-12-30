@@ -69,6 +69,7 @@ workspace 含五个纯内核 crate、独立的宿主 crate 与产品应用层 cr
 
 `parhelion-app` 提供工程级声乐编辑入口，所有轨道共享同一份 History：
 
+- `rename_vocal_track` 只更新显示名称，轨道 ID 不变；`remove_vocal_track` 可随历史撤销和重做。
 - `add_vocal_track`、`insert_note`、`update_notes` 显式指定轨道；跨轨内容修改只落一条
   历史边，重复地址或无效目标使整批失败；
 - `retime_notes`（横移/时值/音高原子批量）、`delete_notes`、`split_note`、`merge_notes`、
@@ -85,7 +86,7 @@ workspace 含五个纯内核 crate、独立的宿主 crate 与产品应用层 cr
   各分支已解析命令、checkpoint 一致性及工作区有效性；不调用声库、摘要或 ID 分配端口。
   编解码和工程格式留在宿主，既有 History 窗口压缩规则不变；
 - 每次写入检查 `HistoryPin`；失败不改状态，无变化不新增历史边；
-- 11 项应用单元测试和 15 项公开 API 集成测试覆盖上述用例、原子性、pin 冲突/降级/恢复、
+- 11 项应用单元测试和 16 项公开 API 集成测试覆盖上述用例、原子性、pin 冲突/降级/恢复、
   批量重排、速度投影与历史纪律。工程 JSON 读写、音频合成与 UI 属于 `demos/editor`
   宿主侧实验，不进入纯应用层。
 

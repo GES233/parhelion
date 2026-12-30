@@ -26,7 +26,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use parhelion_app::{
     AppError, EditOutcome, HistoryPin, InitialTrack, LocalPoint, NewNote, NoteContent, NoteRetime,
     PinDraft, PinHost, PinStatus, PinUpsert, RepatchPreview, SessionSnapshot, SvsSession,
@@ -572,7 +572,10 @@ impl Editor {
     }
 }
 
-pub fn track_display_name(id: &str) -> String {
+pub fn track_display_name(snapshot: &SessionSnapshot, id: &str) -> String {
+    if let Some(name) = snapshot.track(id).and_then(|track| track.name.as_ref()) {
+        return name.clone();
+    }
     match id {
         "lead" => "主旋律".to_owned(),
         "harmony" => "和声伴唱".to_owned(),
@@ -755,6 +758,7 @@ impl eframe::App for Editor {
             });
 
         self.draw_modals(ctx);
+        self.draw_track_dialog(ctx);
         self.synchronize_render_context();
         self.draw_toast(ctx);
         self.draw_screen_overlays(ctx);

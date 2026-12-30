@@ -33,7 +33,7 @@ rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取�
 （71 trace）、`Output` **36/36**（36 trace）、`RuntimeSpec` **22/22**
 （15 op + 7 trace）、`Gestures` **15/15**（15 trace）、`Generic` **61/61**
 （61 trace）、`Anchor` **25/25**（25 trace）与 `GridAnchor` **24/24**
-（24 trace）、`GenerationGraph` **6/6**（6 trace），另有 145 项 Rust 单元测试（内核 126、宿主 8、应用 11）与 15 项应用层集成测试。NeumeCore 695 条向量已全部通过；
+（24 trace）、`GenerationGraph` **6/6**（6 trace），另有 145 项 Rust 单元测试（内核 126、宿主 8、应用 11）与 16 项应用层集成测试。NeumeCore 695 条向量已全部通过；
 `tests/vertical_slice.rs` 的 2 条跨层产品场景也已通过（保留重签、机械重定向、
 全降级零边、checkpoint 重放与失败隔离）。这些场景不能替代逐层向量。
 
@@ -149,7 +149,7 @@ G5.4 已完成：应用层 `archive` / `from_archive` 提供纯宿主持久化�
 及 checkpoint。编辑器 JSON v6 保存完整历史窗口与所有分支图引用，无原声库也能恢复
 编辑状态和原签名手调；既有窗口压缩规则不变。G5.6 已支持显式选择生成事实归档与离线
 查看/播放，归档独立于缓存，尚不自动归档手调底料。G5.5 已接入目标局部依赖核验、过期结果隔离与显式依赖/模板更换。
-G5.7 已通过改词/换预测器/手调/分支/缺依赖重开/迟到结果的组合验收；当前编辑器 65 项
+G5.7 已通过改词/换预测器/手调/分支/缺依赖重开/迟到结果的组合验收；当前编辑器 66 项
 测试全部通过，`clippy --all-targets -- -D warnings` 与 `--no-default-features` 检查通过。
 下一步见 `demos/editor/graph-plan.md` 的 G6 / G7；GUI 与声卡人工验证仍待做。未发布的旧 JSON 格式不做迁移。
 

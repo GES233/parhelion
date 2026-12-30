@@ -2,6 +2,9 @@ use crate::*;
 
 impl Editor {
     pub(crate) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if self.editing.track_dialog.is_some() {
+            return;
+        }
         if self.files.file_modal.is_some() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.files.file_modal = None;

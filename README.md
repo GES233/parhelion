@@ -56,12 +56,12 @@ Protocol、Repatch、StageGraph）、BodyModel、ScoreAdapter、GridAnchor 和 J
 全降级 repatch 的零历史边，以及 stale `history_pin`、死亡 patch ID 和提交期
 ID 冲突均不改状态。该场景不替代逐层 conformance 验收。
 
-`parhelion-app` 提供工程级 `SvsSession`：添加声乐轨、显式轨道地址的音符编辑、
+`parhelion-app` 提供工程级 `SvsSession`：添加、重命名和删除声乐轨、显式轨道地址的音符编辑、
 横移/时值/删除原子批量、拆合与跨轨拖动预检、全局速度写入、手调挂载/卸载/检查
 （`PinHost` 显式端口）、重适配预演与提交、越界手调显式比例重排（含多笔单条历史边批次）
 和历史时光机只读投影；UI 不接触底层命令、版本旁表或 History 重放入口。音符与绝对音高手调
 保留精确 `Pitch`（`Midi` 或 `Ratio`），偏移手调保留精确 `Coord`，点视图用 `PitchValue` 区分域。应用层另有
-15 项公开 API 集成验收，覆盖上述用例、轨道隔离、跨轨整体撤销、pin 冲突/降级/恢复、精确 ratio 音高往返与失败原子性。
+16 项公开 API 集成验收，覆盖上述用例、轨道隔离、跨轨整体撤销、pin 冲突/降级/恢复、精确 ratio 音高往返与失败原子性。
 `SvsSession::set_generation_graph` 按当前游标更新单条人声轨的版本引用；`TrackView::generation_graph` 随历史快照重访。图内容和资源由宿主管理。
 
 时间轴快照投影内核的全局速度事件（整数 milli-BPM）和 TPQN，音符保留乐谱 tick。

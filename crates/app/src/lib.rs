@@ -133,6 +133,7 @@ impl NoteView {
 pub struct TrackView {
     pub generation_graph: Option<GenerationGraphRef>,
     pub id: String,
+    pub name: Option<String>,
     pub notes: Vec<NoteView>,
 }
 
@@ -361,6 +362,42 @@ impl SvsSession {
         )
     }
 
+    pub fn rename_vocal_track(
+        &mut self,
+        expected: HistoryPin,
+        track_id: &str,
+        name: Option<String>,
+    ) -> Result<EditOutcome, AppError> {
+        self.ensure_current(expected)?;
+        self.vocal_track(track_id)?;
+        self.submit(
+            expected,
+            SvsCommand::RenameTrack {
+                track_id: track_id.to_owned(),
+                name,
+                label: "rename_vocal_track".to_owned(),
+            },
+            "rename_vocal_track",
+        )
+    }
+
+    pub fn remove_vocal_track(
+        &mut self,
+        expected: HistoryPin,
+        track_id: &str,
+    ) -> Result<EditOutcome, AppError> {
+        self.ensure_current(expected)?;
+        self.vocal_track(track_id)?;
+        self.submit(
+            expected,
+            SvsCommand::RemoveTrack {
+                track_id: track_id.to_owned(),
+                label: "remove_vocal_track".to_owned(),
+            },
+            "remove_vocal_track",
+        )
+    }
+
     /// 替换音符的声明内容，保持身份与乐谱时间跨度不变。
     pub fn update_note(
         &mut self,
@@ -563,6 +600,7 @@ fn project_snapshot(
         .map(|(id, track)| TrackView {
             generation_graph: track.extras.generation_graph,
             id: id.clone(),
+            name: track.name.clone(),
             notes: track
                 .space
                 .ids

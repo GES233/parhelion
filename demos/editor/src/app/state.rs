@@ -1,6 +1,7 @@
 use crate::*;
 
 pub(crate) struct EditingState {
+    pub track_dialog: Option<crate::ui::sidebar::TrackDialog>,
     pub track: String,
     pub selected: Vec<String>,
     pub draft: Option<NoteDraft>,
@@ -14,6 +15,7 @@ impl EditingState {
     pub(crate) fn new() -> Self {
         Self {
             track: "lead".to_owned(),
+            track_dialog: None,
             selected: Vec::new(),
             draft: None,
             draft_error: None,
@@ -181,6 +183,7 @@ impl Feedback {
 
 pub(crate) struct GuideState {
     pub card_spotlight: Vec<(usize, f64)>,
+    #[cfg(feature = "demo-harness")]
     pub guide_panel_visible: bool,
     pub hud: OverlayHud,
     pub sim_time_override: Option<f64>,
@@ -193,6 +196,7 @@ impl GuideState {
     pub(crate) fn new() -> Self {
         Self {
             card_spotlight: Vec::new(),
+            #[cfg(feature = "demo-harness")]
             guide_panel_visible: true,
             hud: OverlayHud::default(),
             sim_time_override: None,
