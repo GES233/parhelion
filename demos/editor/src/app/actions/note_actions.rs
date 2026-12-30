@@ -120,16 +120,19 @@ impl Editor {
         let host = self.pin_host();
         match self.controller.session.preview_gesture(&request, &host) {
             Ok(preview) => {
-                let has_pins = preview.pins_before > 0 || preview.moved_pin_count > 0;
                 let risky = preview.non_effective_pins_after > 0;
-                if has_pins || risky {
+                if risky {
                     self.editing.pending_gesture = Some(PendingGesture {
                         request,
                         preview,
                         expected: self.displayed_pin,
                         title,
                     });
-                    self.flash("已生成操作前预检（尚未改动工程）", StatusKind::Info, ctx);
+                    self.flash(
+                        "拆分/合并可能影响手调发声，请确认预检",
+                        StatusKind::Info,
+                        ctx,
+                    );
                 } else {
                     self.execute_gesture_request(&request, self.displayed_pin, &title, ctx);
                 }

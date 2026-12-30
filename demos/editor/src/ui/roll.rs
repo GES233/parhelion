@@ -13,10 +13,10 @@ use parhelion_app::{
 };
 
 use crate::{
-    BottomLane, BoundaryHit, CurveStroke, DurationBoundaryDrag, Editor, HIGH_PITCH, InlineLyric,
-    InspectorTab, KEY_GUTTER, LOW_PITCH, NoteDragKind, NoteDragState, PX_PER_BEAT_DEFAULT,
-    PX_PER_BEAT_MAX, PX_PER_BEAT_MIN, ParamPointDrag, RULER_H, StatusKind, TimelineGeom, ToolMode,
-    app_error_zh, curve, history_label_zh,
+    BottomLane, BoundaryHit, CurveStroke, DragNoteOrigin, DurationBoundaryDrag, Editor, HIGH_PITCH,
+    InlineLyric, InspectorTab, KEY_GUTTER, LOW_PITCH, NoteDragKind, NoteDragState,
+    PX_PER_BEAT_DEFAULT, PX_PER_BEAT_MAX, PX_PER_BEAT_MIN, ParamPointDrag, RULER_H, StatusKind,
+    TimelineGeom, ToolMode, app_error_zh, curve, history_label_zh,
     icons::{self, Icon},
     phonetics::{self, SegmentRole},
     pipeline::LEAD_IN_SEC,
@@ -87,6 +87,115 @@ pub fn note_rect(
 
 fn note_span_overlap(a_s: u64, a_e: u64, b_s: u64, b_e: u64) -> bool {
     a_s < b_e && b_s < a_e
+}
+
+pub(crate) const MIN_NOTE_DRAG_SPAN: u64 = 24;
+
+/// 纯函数：由鼠标位移计算音符移动/拉伸预览。拖动与拉伸都把结果钳制在相邻未拖动音符之间，
+/// 因此松手提交的就是画面上看到的合法位置，不再拖到重叠后松手报错。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_note_drag_preview(
+    kind: NoteDragKind,
+    origins: &[DragNoteOrigin],
+    track_notes: &[NoteView],
+    dx_px: f32,
+    dy_up_px: f32,
+    px_per_tick: f32,
+    row_h: f32,
+    snap: u64,
+) -> Vec<DragNoteOrigin> {
+    let snap_f = snap.max(1) as f64;
+    let dt = ((dx_px as f64 / px_per_tick.max(0.01) as f64) / snap_f).round() as i64
+        * snap.max(1) as i64;
+    match kind {
+        NoteDragKind::Move => {
+            if origins.is_empty() {
+                return Vec::new();
+            }
+            let moving: std::collections::BTreeSet<&str> =
+                origins.iter().map(|o| o.id.as_str()).collect();
+            let min_start = origins.iter().map(|o| o.start).min().unwrap_or(0);
+            let mut lo = -(min_start as i64);
+            let mut hi: i64 = 10_000_000;
+            for o in origins {
+                for other in track_notes {
+                    if moving.contains(other.id.as_str()) {
+                        continue;
+                    }
+                    if other.end_tick <= o.start {
+                        lo = lo.max(other.end_tick as i64 - o.start as i64);
+                    } else if other.start_tick >= o.end {
+                        hi = hi.min(other.start_tick as i64 - o.end as i64);
+                    }
+                }
+            }
+            let dt = dt.clamp(lo, hi.max(lo));
+            let dpitch = if row_h > 0.0 {
+                (dy_up_px / row_h).round() as i64
+            } else {
+                0
+            };
+            origins
+                .iter()
+                .map(|o| {
+                    let s = (o.start as i64 + dt).max(0) as u64;
+                    let e = s + (o.end - o.start);
+                    DragNoteOrigin {
+                        id: o.id.clone(),
+                        start: s,
+                        end: e,
+                        pitch: crate::pitch_support::clamp_semitones(
+                            &crate::pitch_support::transpose_semitones(&o.pitch, dpitch),
+                            LOW_PITCH,
+                            HIGH_PITCH,
+                        ),
+                    }
+                })
+                .collect()
+        }
+        NoteDragKind::ResizeLeft => {
+            let Some(a) = origins.first() else {
+                return Vec::new();
+            };
+            let max_s = a.end.saturating_sub(MIN_NOTE_DRAG_SPAN);
+            let min_s = track_notes
+                .iter()
+                .filter(|o| o.id != a.id && o.end_tick <= a.start)
+                .map(|o| o.end_tick)
+                .max()
+                .unwrap_or(0)
+                .min(max_s);
+            let s = (a.start as i64 + dt)
+                .clamp(min_s as i64, max_s as i64)
+                .max(0) as u64;
+            vec![DragNoteOrigin {
+                id: a.id.clone(),
+                start: s,
+                end: a.end,
+                pitch: a.pitch.clone(),
+            }]
+        }
+        NoteDragKind::ResizeRight => {
+            let Some(a) = origins.first() else {
+                return Vec::new();
+            };
+            let min_e = a.start + MIN_NOTE_DRAG_SPAN;
+            let max_e = track_notes
+                .iter()
+                .filter(|o| o.id != a.id && o.start_tick >= a.end)
+                .map(|o| o.start_tick)
+                .min()
+                .unwrap_or(10_000_000)
+                .max(min_e);
+            let e = (a.end as i64 + dt).clamp(min_e as i64, max_e as i64).max(0) as u64;
+            vec![DragNoteOrigin {
+                id: a.id.clone(),
+                start: a.start,
+                end: e,
+                pitch: a.pitch.clone(),
+            }]
+        }
+    }
 }
 
 fn segments_in_view(
@@ -638,6 +747,216 @@ mod tests {
                 .iter()
                 .any(|p| p.offset_tick == 200 && p.value_milli() == Some(300))
         );
+    }
+
+    fn test_note(id: &str, s: u64, e: u64, pitch: i64) -> NoteView {
+        NoteView {
+            id: id.to_owned(),
+            start_tick: s,
+            end_tick: e,
+            content: NoteContent {
+                pitch: pitch.into(),
+                lyric: None,
+                explicit_phonemes: None,
+                melisma_flag: false,
+            },
+        }
+    }
+
+    fn origin_of(n: &NoteView) -> DragNoteOrigin {
+        DragNoteOrigin {
+            id: n.id.clone(),
+            start: n.start_tick,
+            end: n.end_tick,
+            pitch: n.content.pitch.clone(),
+        }
+    }
+
+    #[test]
+    fn group_move_clamps_whole_group_without_internal_drift_or_neighbor_overlap() {
+        let notes = vec![
+            test_note("n0", 0, 240, 60),
+            test_note("n1", 480, 720, 62),
+            test_note("n2", 960, 1200, 64),
+            test_note("n3", 1440, 1680, 67),
+        ];
+        let origins = vec![origin_of(&notes[1]), origin_of(&notes[2])];
+        // 试图向右推 960 tick：组内右缘受 n3.start=1440 限制，最大 dt = 1440-1200 = 240。
+        let preview = compute_note_drag_preview(
+            NoteDragKind::Move,
+            &origins,
+            &notes,
+            960.0,
+            0.0,
+            1.0,
+            20.0,
+            120,
+        );
+        assert_eq!(preview[0].start, 720);
+        assert_eq!(preview[0].end, 960);
+        assert_eq!(preview[1].start, 1200);
+        assert_eq!(preview[1].end, 1440);
+        for p in &preview {
+            assert!(
+                notes
+                    .iter()
+                    .filter(|n| n.id == "n0" || n.id == "n3")
+                    .all(|other| {
+                        !note_span_overlap(other.start_tick, other.end_tick, p.start, p.end)
+                    })
+            );
+        }
+        // 向左猛拉也不能越过 0 与左侧非选中音符尾。
+        let left = compute_note_drag_preview(
+            NoteDragKind::Move,
+            &origins,
+            &notes,
+            -2000.0,
+            40.0,
+            1.0,
+            20.0,
+            120,
+        );
+        assert_eq!(left[0].start, 240);
+        assert_eq!(left[1].start, 720);
+        assert_eq!(
+            crate::pitch_support::midi_key(&left[0].pitch),
+            crate::pitch_support::midi_key(&notes[1].content.pitch) + 2
+        );
+    }
+
+    #[test]
+    fn resize_drag_clamps_to_neighbor_edges_and_minimum_span() {
+        let notes = vec![
+            test_note("n0", 0, 240, 60),
+            test_note("n1", 480, 720, 62),
+            test_note("n2", 960, 1200, 67),
+        ];
+        let origins = vec![origin_of(&notes[1])];
+        let right = compute_note_drag_preview(
+            NoteDragKind::ResizeRight,
+            &origins,
+            &notes,
+            5000.0,
+            0.0,
+            1.0,
+            20.0,
+            120,
+        );
+        assert_eq!((right[0].start, right[0].end), (480, 960));
+        let left = compute_note_drag_preview(
+            NoteDragKind::ResizeLeft,
+            &origins,
+            &notes,
+            -5000.0,
+            0.0,
+            1.0,
+            20.0,
+            120,
+        );
+        assert_eq!((left[0].start, left[0].end), (240, 720));
+    }
+
+    #[test]
+    fn non_risky_gesture_executes_immediately_and_conflict_never_steals_props_tab() {
+        let ctx = egui::Context::default();
+        crate::theme::configure(&ctx);
+        let mut editor = Editor::with_audio_mode(true);
+        // Studio 场景本身有两笔手调，但拆没有手调的「边」不影响任何手调 -> 直接执行。
+        editor.load_scene(crate::DemoScene::Studio, &ctx);
+        editor.panels.inspector_tab = InspectorTab::Props;
+        editor.select_single("n_bian");
+        editor.split_selected_midpoint(&ctx);
+        assert!(editor.editing.pending_gesture.is_none());
+        assert_eq!(
+            editor.display_snapshot().track("lead").unwrap().notes.len(),
+            8
+        );
+        assert_eq!(editor.panels.inspector_tab, InspectorTab::Props);
+
+        // OutOfRange 中点拆分超出手调绑定范围 -> 仍需预检；确认后不抢右栏 Tab。
+        editor.load_scene(crate::DemoScene::OutOfRange, &ctx);
+        editor.panels.inspector_tab = InspectorTab::Props;
+        editor.out_of_range_split(&ctx);
+        assert!(editor.editing.pending_gesture.is_some());
+        editor.confirm_pending_gesture(&ctx);
+        editor.refresh_caches();
+        assert!(editor.editing.pending_gesture.is_none());
+        assert_eq!(editor.panels.inspector_tab, InspectorTab::Props);
+        assert!(
+            editor
+                .cache
+                .check_cache
+                .as_ref()
+                .is_some_and(|c| !c.track_passed)
+        );
+    }
+
+    #[test]
+    fn multi_note_retime_writes_single_history_edge_and_one_undo_restores_group() {
+        let mut editor = Editor::with_audio_mode(true);
+        let notes = editor
+            .controller
+            .session
+            .snapshot()
+            .track("lead")
+            .unwrap()
+            .notes
+            .clone();
+        let a = notes.iter().find(|n| n.id == "n_bian").unwrap().clone();
+        let b = notes.iter().find(|n| n.id == "n_de").unwrap().clone();
+        let pin0 = editor.controller.session.history_pin();
+        let nodes0 = editor.controller.session.history_nodes().len();
+        let edits = vec![
+            NoteRetime::new(
+                "lead",
+                &a.id,
+                a.start_tick - 240,
+                a.end_tick - 240,
+                a.content.pitch.clone(),
+            ),
+            NoteRetime::new(
+                "lead",
+                &b.id,
+                b.start_tick - 240,
+                b.end_tick - 240,
+                b.content.pitch.clone(),
+            ),
+        ];
+        editor
+            .controller
+            .session
+            .retime_notes(pin0, edits)
+            .expect("non-overlapping group retime");
+        assert_eq!(editor.controller.session.history_nodes().len(), nodes0 + 1);
+        let tip = editor.controller.session.history_pin();
+        editor
+            .controller
+            .session
+            .undo(tip)
+            .expect("one undo on linear chain");
+        let after = editor.controller.session.snapshot();
+        assert_eq!(editor.controller.session.history_pin(), pin0);
+        let tr = after.track("lead").unwrap();
+        assert_eq!(tr.note("n_bian").unwrap().start_tick, a.start_tick);
+        assert_eq!(tr.note("n_de").unwrap().start_tick, b.start_tick);
+    }
+
+    #[test]
+    fn solo_tracks_filter_audition_jobs_only_when_non_empty() {
+        let mut editor = Editor::with_audio_mode(true);
+        let snap = editor.controller.session.snapshot();
+        editor.playback.solo_tracks.insert("harmony".to_owned());
+        let jobs = editor
+            .build_track_jobs(&snap, None, false, 0)
+            .expect("jobs build");
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].0, "harmony");
+        editor.playback.solo_tracks.clear();
+        let all_jobs = editor
+            .build_track_jobs(&snap, None, false, 0)
+            .expect("jobs build");
+        assert_eq!(all_jobs.len(), 2);
     }
 
     #[test]

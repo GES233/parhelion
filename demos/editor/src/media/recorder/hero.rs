@@ -1178,11 +1178,13 @@ impl HeroDirector {
                 editor.editing.pending_gesture.is_some()
                     && editor.controller.session.history_pin().value() == self.preflight_pin
             }
-            "preflight_clean" => editor
-                .editing
-                .pending_gesture
-                .as_ref()
-                .is_some_and(|p| p.preview.non_effective_pins_after == 0),
+            // 零风险合并现在直接执行（仅手调会暂停发声时才弹预检）；保留旧标签兼容既有时间线 JSON。
+            "merged_clean_direct" | "preflight_clean" => {
+                let snap = editor.controller.session.snapshot();
+                snap.track("lead").is_some_and(|tr| tr.notes.len() == 7)
+                    && self.live_check(editor).track_passed
+                    && editor.editing.pending_gesture.is_none()
+            }
             "conflict_paused" => {
                 let c = self.live_check(editor);
                 !c.track_passed && c.pins.iter().any(|p| p.status != PinStatus::Effective)
@@ -2257,14 +2259,20 @@ impl HeroDirector {
                 );
 
                 let merge_confirm_f = self.mark_f(&b, "merge_confirm_at");
-                self.lazy_click_frame(
-                    "ch3_remerge_confirm",
-                    f,
-                    merge_confirm_f,
-                    "preflight_confirm",
-                    editor,
-                    Modifiers::NONE,
-                );
+                if editor.ui_hit_rects.contains_key("preflight_confirm") {
+                    self.lazy_click_frame(
+                        "ch3_remerge_confirm",
+                        f,
+                        merge_confirm_f,
+                        "preflight_confirm",
+                        editor,
+                        Modifiers::NONE,
+                    );
+                } else {
+                    // 合并后手调仍全部生效时不弹预检，merge_open_at 已直接完成合并。
+                    self.executed_once
+                        .insert("lazy_click_ch3_remerge_confirm".to_owned());
+                }
                 // 在字幕「回到 7 个音符」生效（merge_confirm_at + 0.14）之前的安全落点（+4 帧）兜底确认，保证终态干净
                 if f == merge_confirm_f + 4 {
                     let c = self.live_check(editor);

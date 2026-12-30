@@ -17,6 +17,9 @@ impl Editor {
         self.guide.card_spotlight.clear();
         self.guide.hud = OverlayHud::default();
         self.drags.note_drag = None;
+        self.drags.marquee = None;
+        self.playback.solo_tracks.clear();
+        self.playback.bpm_draft = None;
         self.drags.param_drag = None;
         self.drags.curve_stroke = None;
         self.editing.inline_lyric = None;

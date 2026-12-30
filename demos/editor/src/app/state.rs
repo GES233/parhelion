@@ -66,6 +66,7 @@ pub(crate) struct DragState {
     pub param_drag: Option<ParamPointDrag>,
     pub curve_stroke: Option<CurveStroke>,
     pub pan_drag: Option<(Pos2, f64, i64)>,
+    pub marquee: Option<MarqueeState>,
     pub duration_boundary_drag: Option<DurationBoundaryDrag>,
 }
 
@@ -78,6 +79,7 @@ impl DragState {
             param_drag: None,
             curve_stroke: None,
             pan_drag: None,
+            marquee: None,
             duration_boundary_drag: None,
         }
     }
@@ -118,6 +120,10 @@ pub(crate) struct Playback {
     pub preview_rate: f32,
     pub cursor_tick: u64,
     pub was_playing: bool,
+    /// 试听独奏集合：非空时只合成这些轨道；属于宿主试听状态，不写入工程或 History。
+    pub solo_tracks: BTreeSet<String>,
+    /// 正在拖动或编辑的全局 BPM 临时值，松手或确认时才写入一次 History。
+    pub bpm_draft: Option<f64>,
 }
 
 impl Playback {
@@ -133,6 +139,8 @@ impl Playback {
             preview_rate: 1.0,
             cursor_tick: 0,
             was_playing: false,
+            solo_tracks: BTreeSet::new(),
+            bpm_draft: None,
         }
     }
 }

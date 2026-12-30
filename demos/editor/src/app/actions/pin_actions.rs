@@ -142,6 +142,7 @@ impl Editor {
     }
 
     pub fn run_all_degraded_to_prove_zero_edge(&mut self, ctx: &egui::Context) {
+        self.refresh_caches();
         let Some(plan) = &self.cache.receipt_plan else {
             return;
         };
@@ -188,6 +189,7 @@ impl Editor {
     }
 
     pub fn rescale_all_degraded(&mut self, ctx: &egui::Context) {
+        self.refresh_caches();
         let ids: Vec<String> = self
             .cache
             .check_cache

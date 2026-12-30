@@ -27,11 +27,9 @@ impl Editor {
         for note in sorted_notes {
             let r = note_rect(note, geom, roll_top, top_pitch, row_h);
             let selected = self.preview_node.is_none() && self.editing.selected.contains(&note.id);
-            let dimmed_by_drag = self
-                .drags
-                .note_drag
-                .as_ref()
-                .is_some_and(|d| d.note_id == note.id && d.track_id == self.editing.track);
+            let dimmed_by_drag = self.drags.note_drag.as_ref().is_some_and(|d| {
+                d.track_id == self.editing.track && d.origins.iter().any(|o| o.id == note.id)
+            });
 
             let mut fill = if selected {
                 NOTE_SELECTED_FILL

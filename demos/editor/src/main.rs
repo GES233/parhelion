@@ -202,6 +202,22 @@ pub enum NoteDragKind {
     ResizeRight,
 }
 
+#[derive(Clone)]
+pub struct DragNoteOrigin {
+    pub id: String,
+    pub start: u64,
+    pub end: u64,
+    pub pitch: parhelion::pitch::Pitch,
+}
+
+#[derive(Clone)]
+pub struct MarqueeState {
+    pub origin: Pos2,
+    pub current: Pos2,
+    pub base_selected: Vec<String>,
+    pub additive: bool,
+}
+
 pub struct NoteDragState {
     pub track_id: String,
     pub note_id: String,
@@ -214,6 +230,10 @@ pub struct NoteDragState {
     pub preview_start: u64,
     pub preview_end: u64,
     pub preview_pitch: parhelion::pitch::Pitch,
+    /// 拖动开始时参与本次变动的全部音符（多选移动时包含整组）。
+    pub origins: Vec<DragNoteOrigin>,
+    /// 当前帧预览（也是松手提交）的音符位置与音高。
+    pub preview_notes: Vec<DragNoteOrigin>,
 }
 
 pub struct ParamPointDrag {

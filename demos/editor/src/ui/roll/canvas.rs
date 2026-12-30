@@ -63,6 +63,11 @@ impl Editor {
         self.paint_curves(frame);
         frame.drag_preview(&self.drags);
         let pre_tips = self.paint_lyrics(frame, &sorted_notes);
+        if let Some(m) = &self.drags.marquee {
+            let mr = Rect::from_two_pos(m.origin, m.current).intersect(timeline_rect);
+            tp.rect_filled(mr, 0.0, Color32::from_rgba_unmultiplied(108, 178, 242, 34));
+            tp.rect_stroke(mr, 0.0, Stroke::new(1.0, SELECTION), StrokeKind::Inside);
+        }
         self.paint_explanation(frame, ui);
         self.paint_guides(frame, hover_pos, &hit_list);
         self.handle_canvas_pointer(frame, ui, ctx, hover_pos, &hit_list, &pre_tips);
@@ -346,66 +351,111 @@ impl CanvasFrame<'_> {
             curves,
             ..
         } = self;
-        // 拖动 ghost
+        // 拖动 ghost：预览列表包含所有将一起提交的音符（多选移动时整组绘制）。
         if let Some(drag) = &drags.note_drag
-            && let Some(orig) = track_notes.iter().find(|n| n.id == drag.note_id)
+            && !drag.preview_notes.is_empty()
         {
-            let ghost_note = NoteView {
-                id: orig.id.clone(),
-                start_tick: drag.preview_start,
-                end_tick: drag.preview_end,
-                content: NoteContent {
-                    pitch: drag.preview_pitch.clone(),
-                    ..orig.content()
-                },
-            };
-            let gr = note_rect(&ghost_note, geom, roll_top, top_pitch, row_h);
-            let overlaps = track_notes.iter().any(|other| {
-                other.id != drag.note_id
-                    && note_span_overlap(
-                        other.start_tick,
-                        other.end_tick,
-                        drag.preview_start,
-                        drag.preview_end,
+            let moving: std::collections::BTreeSet<&str> =
+                drag.origins.iter().map(|o| o.id.as_str()).collect();
+            let mut any_overlap = false;
+            for p in &drag.preview_notes {
+                let content = track_notes
+                    .iter()
+                    .find(|n| n.id == p.id)
+                    .map(|orig| NoteContent {
+                        pitch: p.pitch.clone(),
+                        ..orig.content()
+                    })
+                    .unwrap_or_else(|| NoteContent {
+                        pitch: p.pitch.clone(),
+                        lyric: None,
+                        explicit_phonemes: None,
+                        melisma_flag: false,
+                    });
+                let ghost_note = NoteView {
+                    id: p.id.clone(),
+                    start_tick: p.start,
+                    end_tick: p.end,
+                    content,
+                };
+                let gr = note_rect(&ghost_note, geom, roll_top, top_pitch, row_h);
+                let overlaps = track_notes.iter().any(|other| {
+                    !moving.contains(other.id.as_str())
+                        && note_span_overlap(other.start_tick, other.end_tick, p.start, p.end)
+                });
+                any_overlap |= overlaps;
+                let border_color = if overlaps { CORAL } else { HUMAN_GOLD };
+                tp.rect_filled(
+                    gr,
+                    cr(2.0),
+                    Color32::from_rgba_unmultiplied(255, 217, 112, 42),
+                );
+                tp.rect_stroke(
+                    gr,
+                    cr(2.0),
+                    Stroke::new(2.0, border_color),
+                    StrokeKind::Inside,
+                );
+            }
+            if let Some(anchor) = drag
+                .preview_notes
+                .iter()
+                .find(|p| p.id == drag.note_id)
+                .or_else(|| drag.preview_notes.first())
+            {
+                let ar = Rect::from_min_max(
+                    Pos2::new(
+                        geom.tick_to_x(anchor.start as f64).round(),
+                        pitch_to_y_f(
+                            crate::pitch_support::semitone_f32(&anchor.pitch),
+                            roll_top,
+                            top_pitch,
+                            row_h,
+                        ) - row_h * 0.5,
+                    ),
+                    Pos2::new(
+                        geom.tick_to_x(anchor.end as f64).round(),
+                        pitch_to_y_f(
+                            crate::pitch_support::semitone_f32(&anchor.pitch),
+                            roll_top,
+                            top_pitch,
+                            row_h,
+                        ) + row_h * 0.5,
+                    ),
+                );
+                let label = if any_overlap {
+                    "与相邻音符重叠 · 已限制边界".to_owned()
+                } else if drag.preview_notes.len() > 1 {
+                    format!(
+                        "{} 个音符一起移动 · 位置 {:.2} 拍",
+                        drag.preview_notes.len(),
+                        anchor.start as f64 / TPQN_F
                     )
-            });
-            let border_color = if overlaps { CORAL } else { HUMAN_GOLD };
-            tp.rect_filled(
-                gr,
-                cr(2.0),
-                Color32::from_rgba_unmultiplied(255, 217, 112, 42),
-            );
-            tp.rect_stroke(
-                gr,
-                cr(2.0),
-                Stroke::new(2.0, border_color),
-                StrokeKind::Inside,
-            );
-            let label = if overlaps {
-                "与相邻音符重叠 · 松手将被拒绝（工程不变）".to_owned()
-            } else {
-                format!(
-                    "{} · {}–{} tick",
-                    note_name(crate::pitch_support::midi_key(&drag.preview_pitch)),
-                    drag.preview_start,
-                    drag.preview_end
-                )
-            };
-            let tag_rect = Rect::from_min_size(
-                Pos2::new(gr.left(), (gr.top() - 24.0).max(rect.top() + 2.0)),
-                Vec2::new(
-                    (label.chars().count() as f32 * 11.0 + 16.0).max(170.0),
-                    21.0,
-                ),
-            );
-            tp.rect_filled(tag_rect, cr(3.0), WELL_BG);
-            tp.rect_stroke(
-                tag_rect,
-                cr(3.0),
-                Stroke::new(1.0, border_color),
-                StrokeKind::Inside,
-            );
-            text_center(tp, tag_rect, &label, sans_font(10.5), TEXT_PRIMARY);
+                } else {
+                    format!(
+                        "{} · 位置 {:.2} 拍 · 时长 {:.2} 拍",
+                        note_name(crate::pitch_support::midi_key(&anchor.pitch)),
+                        anchor.start as f64 / TPQN_F,
+                        (anchor.end - anchor.start) as f64 / TPQN_F
+                    )
+                };
+                let border_color = if any_overlap { CORAL } else { HUMAN_GOLD };
+                let tag_rect = Rect::from_min_size(
+                    Pos2::new(ar.left(), (ar.top() - 24.0).max(rect.top() + 2.0)),
+                    Vec2::new(
+                        (label.chars().count() as f32 * 11.0 + 16.0).max(170.0),
+                        21.0,
+                    ),
+                );
+                tp.rect_filled(tag_rect, cr(3.0), WELL_BG);
+                tp.rect_stroke(
+                    tag_rect,
+                    cr(3.0),
+                    Stroke::new(1.0, border_color),
+                    StrokeKind::Inside,
+                );
+                text_center(tp, tag_rect, &label, sans_font(10.5), TEXT_PRIMARY);
+            }
         }
 
         if let Some(stroke) = &drags.curve_stroke

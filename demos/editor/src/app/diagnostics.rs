@@ -127,7 +127,7 @@ impl Editor {
             Ok(loaded) => (Some(session_model_json(&loaded.session, &host)), None),
             Err(error) => (None, Some(error)),
         };
-        serde_json::json!({
+        let mut out = serde_json::json!({
             "project_path": self.files.project_path,
             "model": session_model_json(&self.controller.session, &host),
             "saved_model": saved_model,
@@ -169,6 +169,19 @@ impl Editor {
             "can_redo": self.controller.session.snapshot().can_redo,
             "player_state": format!("{:?}", self.playback.player.state()),
             "has_rendered_audio": self.playback.player.has_rendered_audio(),
-        })
+        });
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("bpm_milli".to_owned(), self.project_bpm_milli().into());
+            obj.insert(
+                "solo_tracks".to_owned(),
+                self.playback
+                    .solo_tracks
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .into(),
+            );
+        }
+        out
     }
 }

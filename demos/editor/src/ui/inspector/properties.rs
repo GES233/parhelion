@@ -90,11 +90,7 @@ impl Editor {
                     )
                     .font(lyric_font(24.0)),
                 );
-                ui.label(rich(
-                    format!("音符 ID · {}", draft.note_id),
-                    10.5,
-                    TEXT_MUTED,
-                ));
+                ui.add_space(2.0);
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let badge = Rect::from_center_size(
@@ -228,16 +224,18 @@ impl Editor {
                 .desired_width(ui.available_width()),
         );
         let ime_now = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Ime(_))));
-        if lyric_resp.lost_focus()
-            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+        let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let esc_pressed = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let lyric_commit = draft.lyric != draft.initial_lyric
+            && !is_stale
             && !ime_now
             && !self.editing.ime_composing
-            && draft.note_dirty()
-            && !is_stale
-        {
+            && ((lyric_resp.lost_focus() && !esc_pressed)
+                || (lyric_resp.has_focus() && enter_pressed));
+        if lyric_commit {
             self.editing.draft = Some(draft.clone());
             self.apply_note_draft(false, ctx);
-            return;
+            draft = self.editing.draft.clone().unwrap_or_else(|| draft.clone());
         }
 
         // 当前输入对应的音素预览（实时纯函数计算）
@@ -354,20 +352,41 @@ impl Editor {
 
         section_divider(ui);
         ui.label(rich_semi("音高与时值", 12.5, TEXT_PRIMARY));
+        let note_commit_enabled =
+            draft.opened_pin == self.displayed_pin && self.preview_node.is_none();
         ui.horizontal(|ui| {
-            ui.label(rich("MIDI 音高", 11.5, TEXT_SECONDARY));
+            ui.label(rich("音高", 11.5, TEXT_SECONDARY));
             let current = crate::pitch_support::midi_key(&draft.pitch);
             let mut edited = current;
-            ui.add(egui::DragValue::new(&mut edited).range(36..=96).speed(0.3));
-            if edited != current {
-                draft.pitch = parhelion::pitch::Pitch::from(edited);
-            }
+            let pitch_drag = ui.add_enabled(
+                note_commit_enabled,
+                egui::DragValue::new(&mut edited)
+                    .range(36..=96)
+                    .speed(0.3)
+                    .max_decimals(0),
+            );
             ui.label(rich_mono(note_name(edited), 12.5, HUMAN_GOLD));
-            if small_button(ui, "-1", true).clicked() {
-                draft.pitch = parhelion::pitch::Pitch::from((current - 1).max(36));
+            let minus = small_button(ui, "-1", note_commit_enabled);
+            let plus = small_button(ui, "+1", note_commit_enabled);
+            let mut pitch_commit =
+                pitch_drag.drag_stopped() || (pitch_drag.changed() && !pitch_drag.dragged());
+            if pitch_drag.changed() {
+                draft.pitch = parhelion::pitch::Pitch::from(edited.clamp(36, 96));
             }
-            if small_button(ui, "+1", true).clicked() {
+            if minus.clicked() {
+                draft.pitch = parhelion::pitch::Pitch::from((current - 1).max(36));
+                pitch_commit = true;
+            } else if plus.clicked() {
                 draft.pitch = parhelion::pitch::Pitch::from((current + 1).min(96));
+                pitch_commit = true;
+            }
+            pitch_drag.on_hover_text("拖动松手即生效（一次拖动 1 步撤销），也可输入后回车");
+            if pitch_commit {
+                self.editing.draft = Some(draft.clone());
+                if draft.note_dirty() && !is_stale {
+                    self.apply_note_draft(false, ctx);
+                    draft = self.editing.draft.clone().unwrap_or_else(|| draft.clone());
+                }
             }
         });
         ui.horizontal(|ui| {
@@ -407,30 +426,43 @@ impl Editor {
             }
         });
 
+        let mut melisma_commit = false;
         ui.horizontal(|ui| {
-            ui.checkbox(
-                &mut draft.melisma,
-                rich("连音延续（只唱韵母）", 11.5, TEXT_SECONDARY),
-            )
-            .on_hover_text("连音延续音符只唱韵母、不重复声母；合并回非连音字后可恢复声母");
+            let mel = ui
+                .add_enabled(
+                    note_commit_enabled,
+                    egui::Checkbox::new(
+                        &mut draft.melisma,
+                        rich("连音延续（只唱韵母）", 11.5, TEXT_SECONDARY),
+                    ),
+                )
+                .on_hover_text("勾选即生效、可撤销：连音延续音符只唱韵母、不重复声母");
+            melisma_commit = mel.changed();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let can_apply = draft.note_dirty() && !is_stale && self.preview_node.is_none();
-                if button_styled(ui, "应用修改", false, can_apply, can_apply).clicked() {
+                let lyric_dirty = draft.lyric != draft.initial_lyric
+                    || draft.explicit_text != draft.initial_explicit_text;
+                let can_apply = lyric_dirty && !is_stale && self.preview_node.is_none();
+                if button_styled(ui, "应用歌词/读音", false, can_apply, can_apply).clicked() {
                     self.editing.draft = Some(draft.clone());
                     self.apply_note_draft(false, ctx);
-                    return;
+                    draft = self.editing.draft.clone().unwrap_or_else(|| draft.clone());
                 }
                 ui.label(rich(
-                    if draft.note_dirty() {
-                        "1 步撤销"
+                    if lyric_dirty {
+                        "歌词待应用"
                     } else {
-                        "未修改"
+                        "数值即时生效"
                     },
                     10.5,
                     TEXT_MUTED,
                 ));
             });
         });
+        if melisma_commit {
+            self.editing.draft = Some(draft.clone());
+            self.apply_note_draft(false, ctx);
+            draft = self.editing.draft.clone().unwrap_or_else(|| draft.clone());
+        }
 
         section_divider(ui);
         ui.label(rich_semi("演唱手调", 12.5, TEXT_PRIMARY));
@@ -501,7 +533,73 @@ impl Editor {
         }
 
         ui.add_space(4.0);
-        ui.label(rich_semi("音素时长编辑", 12.5, TEXT_PRIMARY));
+        ui.label(rich_semi("音素时长", 12.5, TEXT_PRIMARY));
+        let mut picked_token: Option<usize> = None;
+        ui.horizontal_wrapped(|ui| {
+            for (idx, token) in preview_tokens.iter().enumerate() {
+                let selected = draft.duration_index as usize == idx;
+                let label = if self.panels.phoneme_ipa_mode {
+                    token.ipa_label()
+                } else {
+                    token.pinyin_label()
+                };
+                let w = (ui
+                    .painter()
+                    .layout_no_wrap(label.clone(), mono_font(11.0), TEXT_PRIMARY)
+                    .size()
+                    .x
+                    + 16.0)
+                    .max(30.0);
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::click());
+                ui.painter().rect_filled(
+                    rect,
+                    cr(3.0),
+                    if selected {
+                        Color32::from_rgba_unmultiplied(215, 180, 90, 38)
+                    } else {
+                        WELL_BG
+                    },
+                );
+                ui.painter().rect_stroke(
+                    rect,
+                    cr(3.0),
+                    Stroke::new(
+                        if selected { 1.4 } else { 1.0 },
+                        if selected {
+                            HUMAN_GOLD
+                        } else if resp.hovered() {
+                            BORDER_CONTROL
+                        } else {
+                            BORDER_SUBTLE
+                        },
+                    ),
+                    StrokeKind::Inside,
+                );
+                text_center(
+                    ui.painter(),
+                    rect,
+                    &label,
+                    mono_font(11.0),
+                    if selected { HUMAN_GOLD } else { TEXT_SECONDARY },
+                );
+                if resp.clicked() {
+                    picked_token = Some(idx);
+                }
+                let role_name = match token.role {
+                    phonetics::SegmentRole::Onset => "前发声声母",
+                    phonetics::SegmentRole::Nucleus => "韵母",
+                    phonetics::SegmentRole::Coda => "韵尾",
+                };
+                resp.on_hover_text(format!("{role_name} · 点击选择后调整时长"));
+            }
+        });
+        if let Some(idx) = picked_token {
+            let ticks = self.duration_ticks_for(&draft.note_id, idx, draft.duration_value);
+            draft.duration_index = idx as u64;
+            draft.duration_value = ticks;
+            draft.initial_duration_value = ticks;
+            self.editing.draft = Some(draft.clone());
+        }
         let dur_tok_label = preview_tokens
             .get(draft.duration_index as usize)
             .map(|t| {
@@ -515,47 +613,61 @@ impl Editor {
                 } else {
                     t.pinyin_label()
                 };
-                format!("{} · {}", role, lbl)
+                format!("当前：{role} · {lbl}")
             })
-            .unwrap_or_else(|| format!("第 {} 个音素", draft.duration_index));
-        ui.horizontal(|ui| {
-            ui.label(rich(dur_tok_label, 11.5, TEXT_MUTED));
-            if small_button(ui, "换音素", preview_tokens.len() > 1).clicked() {
-                let n = preview_tokens.len().max(1) as u64;
-                draft.duration_index = (draft.duration_index + 1) % n;
-            }
-        });
+            .unwrap_or_else(|| format!("当前：第 {} 个音素", draft.duration_index));
+        ui.label(rich(dur_tok_label, 11.0, TEXT_MUTED));
         if preview_tokens
             .get(draft.duration_index as usize)
             .is_some_and(|t| t.role == phonetics::SegmentRole::Onset)
         {
             ui.add(
-                egui::Label::new(rich("前发声拖左缘只改提前量，主韵起点不动。", 11.0, SKY)).wrap(),
+                egui::Label::new(rich(
+                    "前发声也可在泳道拖左缘只改提前量，主韵起点不动。",
+                    10.5,
+                    SKY,
+                ))
+                .wrap(),
             );
-            // 让下方 tick 输入行在 1080p 视口折叠线以下留足间距，影片静态帧不露出半截按钮边。
-            ui.add_space(8.0);
         }
         ui.horizontal(|ui| {
-            ui.add(
-                egui::DragValue::new(&mut draft.duration_value)
-                    .range(12..=360)
-                    .speed(1.0)
-                    .suffix(" tick"),
+            let ms_per_tick = tick_ms_at(self.project_bpm());
+            let min_ms = (12.0 * ms_per_tick).ceil() as i64;
+            let max_ms = (720.0 * ms_per_tick).floor() as i64;
+            let mut dur_ms = (draft.duration_value as f64 * ms_per_tick).round() as i64;
+            let dur_resp = ui.add_enabled(
+                note_commit_enabled,
+                egui::DragValue::new(&mut dur_ms)
+                    .range(min_ms..=max_ms)
+                    .speed(0.5)
+                    .suffix(" ms"),
             );
-            let ms = draft.duration_value as f64 * tick_ms_at(self.project_bpm());
-            ui.label(rich(format!("≈ {ms:.0} ms"), 11.5, HUMAN_GOLD));
-            let enabled = draft.duration_dirty() && draft.opened_pin == self.displayed_pin;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if small_button(ui, "应用时长", enabled).clicked() {
-                    self.editing.draft = Some(draft.clone());
+            if dur_resp.changed() {
+                draft.duration_value =
+                    (dur_ms as f64 / ms_per_tick).round().clamp(12.0, 720.0) as i64;
+            }
+            let dur_commit = dur_resp.drag_stopped() || (dur_resp.changed() && !dur_resp.dragged());
+            ui.label(rich(
+                format!("≈ {:.2} 拍", draft.duration_value as f64 / 480.0),
+                11.5,
+                HUMAN_GOLD,
+            ));
+            dur_resp.on_hover_text("毫秒为单位调整当前音素时长，松手即生效（1 步撤销）");
+            if dur_commit {
+                self.editing.draft = Some(draft.clone());
+                if draft.duration_dirty() && !is_stale {
                     self.apply_duration_draft(ctx);
+                    draft = self.editing.draft.clone().unwrap_or_else(|| draft.clone());
                 }
-            });
+            }
         });
 
         section_divider(ui);
         ui.horizontal(|ui| {
-            if small_button(ui, "拆分 (S)", true).clicked() {
+            if small_button(ui, "对半拆", true)
+                .on_hover_text("在音符中点拆分（S 为点选切点的拆分工具快捷键）")
+                .clicked()
+            {
                 self.select_single(&note_view.id);
                 self.split_selected_midpoint(ctx);
             }
@@ -576,6 +688,25 @@ impl Editor {
         }
 
         self.editing.draft = Some(draft);
+    }
+
+    fn duration_ticks_for(&self, note_id: &str, index: usize, fallback: i64) -> i64 {
+        if let Some(check) = &self.cache.check_cache {
+            for (nid, vals) in &check.lowered_durations {
+                if nid == note_id
+                    && let Some((_, d)) = vals.iter().find(|(i, _)| *i as usize == index)
+                {
+                    return *d;
+                }
+            }
+        }
+        self.cache
+            .token_dur_map
+            .get(note_id)
+            .and_then(|vals| vals.get(index).copied())
+            .map(|v| v.round() as i64)
+            .filter(|v| *v > 0)
+            .unwrap_or(fallback)
     }
 
     pub(super) fn draw_developer_block(&self, ui: &mut egui::Ui, note: &NoteView) {

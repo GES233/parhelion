@@ -84,21 +84,46 @@ impl Editor {
         };
 
         if let Some(pos) = hover_pos.filter(|p| timeline_rect.contains(*p)) {
-            let cursor = match (self.panels.tool, find_hit(pos)) {
-                (ToolMode::Split, h) if h.note_id().is_some() => egui::CursorIcon::Crosshair,
-                (ToolMode::DrawPitch, _) => egui::CursorIcon::Crosshair,
-                (_, RollHit::LeftEdge(_) | RollHit::RightEdge(_)) => {
-                    egui::CursorIcon::ResizeHorizontal
+            let cursor = if self.drags.pan_drag.is_some() || ui.input(|i| i.pointer.middle_down()) {
+                egui::CursorIcon::Grabbing
+            } else if self.panels.tool == ToolMode::Select && ui.input(|i| i.modifiers.alt) {
+                egui::CursorIcon::Grab
+            } else {
+                match (self.panels.tool, find_hit(pos)) {
+                    (ToolMode::Split, h) if h.note_id().is_some() => egui::CursorIcon::Crosshair,
+                    (ToolMode::DrawPitch, _) => egui::CursorIcon::Crosshair,
+                    (_, RollHit::LeftEdge(_) | RollHit::RightEdge(_)) => {
+                        egui::CursorIcon::ResizeHorizontal
+                    }
+                    (ToolMode::Select, RollHit::Note(_)) => egui::CursorIcon::Grab,
+                    _ => egui::CursorIcon::Default,
                 }
-                _ => egui::CursorIcon::Default,
             };
             ctx.set_cursor_icon(cursor);
+        }
+
+        // 中键拖动在音符上方也可平移画布，不与选择/移动冲突。
+        if self.preview_node.is_none()
+            && self.drags.note_drag.is_none()
+            && self.drags.marquee.is_none()
+            && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Middle))
+            && let Some(p) = ui
+                .input(|i| {
+                    i.pointer
+                        .press_origin()
+                        .or_else(|| i.pointer.interact_pos())
+                })
+                .filter(|p| timeline_rect.contains(*p))
+        {
+            self.drags.pan_drag = Some((p, self.view.view_start_tick, self.view.top_pitch));
         }
 
         if response.drag_started()
             && self.preview_node.is_none()
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
         {
+            let shift = ui.input(|i| i.modifiers.shift);
+            let ctrl = ui.input(|i| i.modifiers.ctrl);
             match self.panels.tool {
                 ToolMode::DrawPitch => {
                     if let Some(note) = hit_note_at(hit_list, track_notes, origin) {
@@ -109,7 +134,7 @@ impl Editor {
                             .base_at(geom.x_to_tick(origin.x))
                             .unwrap_or(crate::pitch_support::semitone_f32(&note.content.pitch));
                         let cur_m = top_pitch - (origin.y - roll_top - row_h * 0.5) / row_h;
-                        // 量化到 0.05 半音（50 milli）步进：先按步长取整再乘回步长（之前漏乘 50 导致偏移缩小 50 倍）。
+                        // 量化到 0.05 半音（50 milli）步进：先按步长取整再乘回步长。
                         let val_milli = (((cur_m - base_m) * 1000.0 / 50.0).round() * 50.0)
                             .clamp(-7000.0, 7000.0) as i64;
                         self.drags.curve_stroke = Some(CurveStroke {
@@ -130,6 +155,12 @@ impl Editor {
                             } else {
                                 NoteDragKind::ResizeRight
                             };
+                            let origin_snap = DragNoteOrigin {
+                                id: n.id.clone(),
+                                start: n.start_tick,
+                                end: n.end_tick,
+                                pitch: n.content.pitch.clone(),
+                            };
                             self.drags.note_drag = Some(NoteDragState {
                                 track_id: self.editing.track.clone(),
                                 note_id: id.clone(),
@@ -142,6 +173,8 @@ impl Editor {
                                 preview_start: n.start_tick,
                                 preview_end: n.end_tick,
                                 preview_pitch: n.content.pitch.clone(),
+                                origins: vec![origin_snap.clone()],
+                                preview_notes: vec![origin_snap],
                             });
                             if !self.editing.selected.contains(&id) {
                                 self.select_single(&id);
@@ -150,13 +183,28 @@ impl Editor {
                     }
                     RollHit::Note(id) => {
                         if !self.editing.selected.contains(&id) {
-                            if ui.input(|i| i.modifiers.shift) {
+                            if shift || ctrl {
                                 self.toggle_select(&id);
                             } else {
                                 self.select_single(&id);
                             }
                         }
                         if let Some(n) = track_notes.iter().find(|n| n.id == id) {
+                            let mut selected: Vec<&NoteView> = track_notes
+                                .iter()
+                                .filter(|cand| self.editing.selected.contains(&cand.id))
+                                .collect();
+                            selected.sort_by_key(|cand| (cand.start_tick, cand.id.clone()));
+                            let origins: Vec<DragNoteOrigin> = selected
+                                .into_iter()
+                                .map(|cand| DragNoteOrigin {
+                                    id: cand.id.clone(),
+                                    start: cand.start_tick,
+                                    end: cand.end_tick,
+                                    pitch: cand.content.pitch.clone(),
+                                })
+                                .collect();
+                            let preview_notes = origins.clone();
                             self.drags.note_drag = Some(NoteDragState {
                                 track_id: self.editing.track.clone(),
                                 note_id: id,
@@ -169,15 +217,72 @@ impl Editor {
                                 preview_start: n.start_tick,
                                 preview_end: n.end_tick,
                                 preview_pitch: n.content.pitch.clone(),
+                                origins,
+                                preview_notes,
                             });
                         }
                     }
                     RollHit::Background => {
                         self.view.top_pitch_frac = 0.0;
-                        self.drags.pan_drag =
-                            Some((origin, self.view.view_start_tick, self.view.top_pitch));
+                        if ui.input(|i| i.modifiers.alt) {
+                            self.drags.pan_drag =
+                                Some((origin, self.view.view_start_tick, self.view.top_pitch));
+                        } else {
+                            let additive = shift || ctrl;
+                            self.drags.marquee = Some(crate::MarqueeState {
+                                origin,
+                                current: origin,
+                                base_selected: self.editing.selected.clone(),
+                                additive,
+                            });
+                            if !additive {
+                                self.editing.selected.clear();
+                                self.editing.draft = None;
+                            }
+                        }
                     }
                 },
+            }
+        }
+
+        if let Some(mut marquee) = self.drags.marquee.take()
+            && self.preview_node.is_none()
+            && ui.input(|i| i.pointer.primary_down())
+        {
+            if let Some(cur) = ui.input(|i| i.pointer.interact_pos()) {
+                marquee.current = Pos2::new(
+                    cur.x.clamp(timeline_rect.left(), timeline_rect.right()),
+                    cur.y.clamp(timeline_rect.top(), timeline_rect.bottom()),
+                );
+            }
+            let sel_rect = Rect::from_two_pos(marquee.origin, marquee.current);
+            let mut ids: Vec<String> = track_notes
+                .iter()
+                .filter(|n| note_rect(n, geom, roll_top, top_pitch, row_h).intersects(sel_rect))
+                .map(|n| n.id.clone())
+                .collect();
+            if marquee.additive {
+                for b in &marquee.base_selected {
+                    if !ids.contains(b) {
+                        ids.push(b.clone());
+                    }
+                }
+            }
+            ids.sort_by_key(|id| {
+                track_notes
+                    .iter()
+                    .find(|n| &n.id == id)
+                    .map_or((u64::MAX, id.clone()), |n| (n.start_tick, n.id.clone()))
+            });
+            self.drags.marquee = Some(marquee);
+            if self.editing.selected != ids {
+                self.editing.selected = ids;
+                self.editing.draft = self
+                    .editing
+                    .selected
+                    .first()
+                    .and_then(|id| self.make_draft(&self.editing.track.clone(), id));
+                self.editing.draft_error = None;
             }
         }
 
@@ -230,19 +335,24 @@ impl Editor {
                         }
                     }
                     ToolMode::DrawPitch => {}
-                    ToolMode::Select => match find_hit(origin) {
-                        RollHit::Note(id) | RollHit::LeftEdge(id) | RollHit::RightEdge(id) => {
-                            if ui.input(|i| i.modifiers.shift) {
-                                self.toggle_select(&id);
-                            } else {
-                                self.select_single(&id);
+                    ToolMode::Select => {
+                        let additive = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl);
+                        match find_hit(origin) {
+                            RollHit::Note(id) | RollHit::LeftEdge(id) | RollHit::RightEdge(id) => {
+                                if additive {
+                                    self.toggle_select(&id);
+                                } else {
+                                    self.select_single(&id);
+                                }
+                            }
+                            RollHit::Background => {
+                                if !additive {
+                                    self.editing.selected.clear();
+                                    self.editing.draft = None;
+                                }
                             }
                         }
-                        RollHit::Background => {
-                            self.editing.selected.clear();
-                            self.editing.draft = None;
-                        }
-                    },
+                    }
                 }
             }
         }
@@ -250,77 +360,32 @@ impl Editor {
         if let Some(mut drag) = self.drags.note_drag.take() {
             if ui.input(|i| i.pointer.primary_down()) {
                 if let Some(cur) = ui.input(|i| i.pointer.interact_pos()) {
-                    let dx_tick = ((cur.x - drag.origin_mouse.x) / geom.px_per_tick) as f64;
-                    let dy_pitch = ((drag.origin_mouse.y - cur.y) / row_h).round() as i64;
-                    let snapped_ticks =
-                        (dx_tick / self.view.snap as f64).round() as i64 * self.view.snap as i64;
-                    let span = drag.origin_end - drag.origin_start;
-                    match drag.kind {
-                        NoteDragKind::Move => {
-                            let s = (drag.origin_start as i64 + snapped_ticks).max(0) as u64;
-                            drag.preview_start = s;
-                            drag.preview_end = s + span;
-                            drag.preview_pitch = crate::pitch_support::clamp_semitones(
-                                &crate::pitch_support::transpose_semitones(
-                                    &drag.origin_pitch,
-                                    dy_pitch,
-                                ),
-                                LOW_PITCH,
-                                96,
-                            );
-                        }
-                        NoteDragKind::ResizeRight => {
-                            drag.preview_end = (drag.origin_end as i64 + snapped_ticks)
-                                .max(drag.origin_start as i64 + 24)
-                                as u64;
-                        }
-                        NoteDragKind::ResizeLeft => {
-                            drag.preview_start = (drag.origin_start as i64 + snapped_ticks)
-                                .clamp(0, drag.origin_end as i64 - 24)
-                                as u64;
-                        }
+                    let previews = compute_note_drag_preview(
+                        drag.kind,
+                        &drag.origins,
+                        track_notes,
+                        cur.x - drag.origin_mouse.x,
+                        drag.origin_mouse.y - cur.y,
+                        geom.px_per_tick,
+                        row_h,
+                        self.view.snap,
+                    );
+                    if let Some(anchor) = previews.iter().find(|p| p.id == drag.note_id) {
+                        drag.preview_start = anchor.start;
+                        drag.preview_end = anchor.end;
+                        drag.preview_pitch = anchor.pitch.clone();
                     }
+                    drag.preview_notes = previews;
                 }
                 self.drags.note_drag = Some(drag);
             } else {
-                let mut edits = Vec::new();
-                let dtick = drag.preview_start as i64 - drag.origin_start as i64;
-                let dpitch = crate::pitch_support::midi_key(&drag.preview_pitch)
-                    - crate::pitch_support::midi_key(&drag.origin_pitch);
-                if drag.kind == NoteDragKind::Move
-                    && self.editing.selected.len() > 1
-                    && self.editing.selected.contains(&drag.note_id)
-                {
-                    let snap_now = self.controller.session.snapshot();
-                    let track_id = self.editing.track.clone();
-                    for id in &self.editing.selected {
-                        if let Some(n) = snap_now.note(&track_id, id) {
-                            let new_s = (n.start_tick as i64 + dtick).max(0) as u64;
-                            edits.push(NoteRetime::new(
-                                &track_id,
-                                id,
-                                new_s,
-                                new_s + (n.end_tick - n.start_tick),
-                                crate::pitch_support::clamp_semitones(
-                                    &crate::pitch_support::transpose_semitones(
-                                        &n.content.pitch,
-                                        dpitch,
-                                    ),
-                                    LOW_PITCH,
-                                    HIGH_PITCH,
-                                ),
-                            ));
-                        }
-                    }
-                } else {
-                    edits.push(NoteRetime::new(
-                        &drag.track_id,
-                        &drag.note_id,
-                        drag.preview_start,
-                        drag.preview_end,
-                        drag.preview_pitch,
-                    ));
-                }
+                let edits: Vec<NoteRetime> = drag
+                    .preview_notes
+                    .iter()
+                    .map(|p| {
+                        NoteRetime::new(&drag.track_id, &p.id, p.start, p.end, p.pitch.clone())
+                    })
+                    .collect();
                 let snap_now = self.controller.session.snapshot();
                 let changed = edits.iter().any(|e| {
                     snap_now.note(&e.track_id, &e.note_id).is_none_or(|n| {
@@ -390,7 +455,7 @@ impl Editor {
         }
 
         if let Some((origin, start_tick, start_pitch)) = self.drags.pan_drag {
-            if ui.input(|i| i.pointer.primary_down()) {
+            if ui.input(|i| i.pointer.primary_down() || i.pointer.middle_down()) {
                 if let Some(cur) = ui.input(|i| i.pointer.interact_pos()) {
                     self.view.view_start_tick =
                         (start_tick - ((cur.x - origin.x) / geom.px_per_tick) as f64).max(-120.0);

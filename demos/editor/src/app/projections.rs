@@ -91,17 +91,7 @@ impl Editor {
                 .first()
                 .and_then(|id| self.make_draft(&track_id, id));
         }
-        // 当新的手调冲突出现时自动亮出对账单，不让用户错过「手调去哪了」。
-        let host = self.pin_host();
-        if let Ok(check) = self.controller.session.inspect_pins(&track_id, &host)
-            && !check.track_passed
-            && check
-                .pins
-                .iter()
-                .any(|p| matches!(p.status, PinStatus::NeedsReview | PinStatus::Inapplicable))
-        {
-            self.panels.inspector_tab = InspectorTab::Receipt;
-        }
+        // 手调冲突不抢占右栏页签：属性面板保持当前上下文，异常计数由左栏状态与「手调对账」角标提示。
     }
 
     pub fn refresh_caches(&mut self) {

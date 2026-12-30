@@ -13,6 +13,8 @@ impl Editor {
         self.files.generated_dirty = false;
         self.playback.cursor_tick = 0;
         self.playback.was_playing = false;
+        self.playback.solo_tracks.clear();
+        self.playback.bpm_draft = None;
         self.controller.session = session;
         self.controller.track_graphs.clear();
         self.displayed_pin = self.controller.session.history_pin();

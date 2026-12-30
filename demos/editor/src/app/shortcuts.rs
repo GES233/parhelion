@@ -51,6 +51,9 @@ impl Editor {
             return;
         }
         if cmd {
+            if !shift && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A)) {
+                self.select_all_on_track();
+            }
             return;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::V)) {

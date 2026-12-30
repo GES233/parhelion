@@ -109,7 +109,7 @@ impl Editor {
                 Icon::Select,
                 "选择",
                 "V",
-                "选择工具（V）· Shift 加选",
+                "选择工具（V）· 拖动空白框选 · Ctrl/Shift 加选 · Ctrl+A 全选 · 中键或 Alt+拖动平移",
             ),
             (
                 ToolMode::DrawPitch,
@@ -153,7 +153,7 @@ impl Editor {
                 "对半拆",
                 self.editing.selected.len() == 1 && self.preview_node.is_none(),
             )
-            .on_hover_text("在选中音符中点拆分（有手调时先出预检）");
+            .on_hover_text("在选中音符中点直接拆分；若会导致手调暂停发声才先出预检");
             self.ui_hit_rects.insert("split_btn".to_owned(), rs.rect);
             if rs.clicked() {
                 self.split_selected_midpoint(ctx);
@@ -163,7 +163,7 @@ impl Editor {
                 "合并",
                 !self.editing.selected.is_empty() && self.preview_node.is_none(),
             )
-            .on_hover_text("合并所选相邻音符；单选时与下一相邻音符合并（M）");
+            .on_hover_text("合并所选相邻音符；单选时与下一相邻音符合并（M）。仅影响发声时才先预检");
             self.ui_hit_rects.insert("merge_btn".to_owned(), rm.rect);
             if rm.clicked() {
                 self.merge_selection_or_next(ctx);

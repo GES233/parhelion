@@ -44,14 +44,14 @@ def move(x, y):
     return {"op": "move", "pos": [float(x), float(y)], "wait": 1}
 
 
-def click(x, y, shift=False):
+def click(x, y, shift=False, ctrl=False):
     ops = [
         move(x, y),
-        {"op": "down", "pos": [float(x), float(y)], "shift": shift, "wait": 2},
-        {"op": "up", "pos": [float(x), float(y)], "shift": shift, "wait": 3},
+        {"op": "down", "pos": [float(x), float(y)], "shift": shift, "ctrl": ctrl, "wait": 2},
+        {"op": "up", "pos": [float(x), float(y)], "shift": shift, "ctrl": ctrl, "wait": 3},
     ]
-    if shift:
-        ops.append({"op": "mod", "shift": False, "wait": 1})
+    if shift or ctrl:
+        ops.append({"op": "move", "pos": [float(x), float(y)], "shift": False, "ctrl": False, "wait": 1})
     return ops
 
 
@@ -155,6 +155,14 @@ def lead_track(doc):
 
 def notes_map(doc):
     return {n["id"]: n for n in lead_track(doc)["notes"]}
+
+
+def undo_to_root(app):
+    # NeumeCore History 是数值游标扫掠：分支出现后单次 Ctrl+Z 可能落到兄弟节点，扫到根才回到干净基线。
+    for _ in range(30):
+        if not app.u["can_undo"]:
+            break
+        app.cmd(key("Z", ctrl=True))
 
 
 def save_model(d: AppDriver, tag, via="key"):
@@ -270,21 +278,62 @@ try:
     doc1u = save_model(app, "01_pitch_undo")
     check(notes_map(doc1u)["n_bian"]["pitch"] == b0["pitch"], "Ctrl+Z undoes entire pitch drag once")
 
-    # 2. 重叠横移原子拒绝 + 方向键 nudge
+    # 2. 重叠横移实时钳制到相邻音符边界（不再松手报错）+ 方向键 nudge
     r = app.nrect("n_bian")
     cx, cy = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
     bw = r[2] - r[0]
-    app.cmd(drag(cx, cy, cx + bw, cy))
-    doc_ov = save_model(app, "02_overlap_rejected")
-    check(notes_map(doc_ov) == notes_map(doc0), "overlapping move rejected with zero model change",
-          f"status={app.u['status']}")
+    app.cmd(drag(cx, cy, cx - bw, cy))
+    doc_ov = save_model(app, "02_overlap_clamped")
+    nb_ov = notes_map(doc_ov)["n_bian"]
+    others_ov = [n for nid, n in notes_map(doc_ov).items() if nid != "n_bian"]
+    no_overlap = all(n["end_tick"] <= nb_ov["start_tick"] or n["start_tick"] >= nb_ov["end_tick"] for n in others_ov)
+    check(nb_ov["start_tick"] == 1680 and no_overlap,
+          "overlapping left drag clamps to previous note tail (1680) without overlap",
+          f"start={nb_ov['start_tick']} end={nb_ov['end_tick']} no_overlap={no_overlap}")
+    undo_to_root(app)
+    doc_root_clamp = save_model(app, "02_after_clamp_undo_root")
+    check(doc_root_clamp["tracks"] == doc0["tracks"],
+          "sweeping undo to root restores exact initial model after clamped move")
 
+    # 历史分支存在时不能用旧像素坐标，回根后重新取实时 n_bian 矩形。
+    r = app.nrect("n_bian")
+    cx, cy = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
     app.cmd(click(cx, cy) + key("ArrowLeft"))
     check("n_bian" in app.u["selected"], "click selects n_bian in piano roll", f"selected={app.u['selected']}")
     doc_al = save_model(app, "02_arrow_left")
     nba = notes_map(doc_al)["n_bian"]
     check(nba["start_tick"] == b0["start_tick"] - 120, "ArrowLeft nudges selected note by snap -120")
-    app.cmd(key("Z", ctrl=True))
+    undo_to_root(app)
+
+    # 2b. Ctrl 加选、空白框选、多选整组拖动同步与边界钳制、Ctrl+A 全选
+    rb, rd = app.nrect("n_bian"), app.nrect("n_de")
+    rcx, rcy = (rb[0] + rb[2]) / 2, (rb[1] + rb[3]) / 2
+    dcx, dcy = (rd[0] + rd[2]) / 2, (rd[1] + rd[3]) / 2
+    app.cmd(click(rcx, rcy) + click(dcx, dcy, ctrl=True))
+    check(set(app.u["selected"]) == {"n_bian", "n_de"},
+          "Ctrl-click adds note to multi-selection", f"selected={app.u['selected']}")
+
+    app.cmd(drag(rb[0] - 8, min(rb[1], rd[1]) - 4, rd[2] + 8, max(rb[3], rd[3]) + 4, steps=14))
+    check(set(app.u["selected"]) == {"n_bian", "n_de"},
+          "background left-drag rubber-band selects notes in marquee", f"selected={app.u['selected']}")
+
+    # 组向右被 n_yun(2880) 限制；向左拉 -bw(-480 tick) 被 n_chuang 尾(1680) 钳到 -240 tick，整组同增量。
+    app.cmd(drag(rcx, rcy, rcx - bw, rcy))
+    nb_g = next(n for n in app.u["notes"] if n["id"] == "n_bian")
+    nd_g = next(n for n in app.u["notes"] if n["id"] == "n_de")
+    check(nb_g["start_tick"] == 1680 and nd_g["start_tick"] == 2160,
+          "multi-selected drag moves whole group by one clamped delta and renders group ghost",
+          f"n_bian={nb_g['start_tick']} n_de={nd_g['start_tick']}")
+    undo_to_root(app)
+    check(next(n["start_tick"] for n in app.u["notes"] if n["id"] == "n_bian") == 1920
+          and next(n["start_tick"] for n in app.u["notes"] if n["id"] == "n_de") == 2400,
+          "sweeping undo to root restores whole multi-note group positions")
+
+    app.cmd(key("A", ctrl=True))
+    check(len(app.u["selected"]) == 7, "Ctrl+A on canvas selects all notes on active track",
+          f"selected={len(app.u['selected'])}")
+    app.cmd(click(700, app.u["roll_top"] + 6))
+    check(app.u["selected"] == [], "plain click on background clears multi-selection")
 
     # 3. 中文输入法：A) 跨帧 Enter 守卫 + 取消后模型不变；B) 标准 winit Commit 序列 + 快捷键隔离
     r = app.nrect("n_chuang")
@@ -524,7 +573,9 @@ try:
         check(not app.u["pending_gesture"] and len(notes_map(doc_mc)) == 7 and app.u["track_passed"] is False,
               "confirm preflight merges to conflict (track_passed=false, 7 notes)",
               f"track_passed={app.u['track_passed']} issues={app.u['kernel_probe_issues']}")
-        check(app.u["inspector_tab"] == "Receipt", "conflict auto-opens Receipt tab in inspector")
+        check(app.u["inspector_tab"] == "Props", "conflict does NOT steal inspector away from Props tab")
+        app.cmd(click(*app.rect_center("inspector_tab_receipt")))
+        check(app.u["inspector_tab"] == "Receipt", "clicking Receipt tab explicitly opens receipt panel")
 
         app.shot("07_conflict_receipt.png")
         check("receipt_apply" in app.u["ui_rects"], "receipt footer exposes receipt_apply button")
@@ -592,6 +643,23 @@ try:
     app.cmd(click(*app.rect_center("lane_ipa")), shot="08b_duration_ipa.png")
     check(app.u["phoneme_ipa_mode"] is True and app.u["bottom_lane"] == "Duration",
           "IPA segment button switches phoneme labels back to IPA")
+
+    # 8c. BPM 拖动松手只落一条历史边 + Solo 轨道图形按钮开关（Solo 不占键盘 S）
+    bx, by = app.rect_center("bpm_control")
+    bpm0, pin0 = app.u["bpm_milli"], app.u["displayed_pin"]
+    app.cmd(drag(bx, by, bx + 45, by, steps=18))
+    check(app.u["bpm_milli"] != bpm0 and app.u["displayed_pin"] != pin0,
+          "dragging BPM commits new tempo once on release",
+          f"bpm {bpm0}->{app.u['bpm_milli']}")
+    app.cmd(key("Z", ctrl=True))
+    check(app.u["bpm_milli"] == bpm0 and app.u["displayed_pin"] == pin0,
+          "one Ctrl+Z after BPM drag returns to exact pre-drag history pin (single history edge)",
+          f"bpm={app.u['bpm_milli']} pin={app.u['displayed_pin']} want_pin={pin0}")
+    app.cmd(click(*app.rect_center("track_solo_1")))
+    check(app.u["solo_tracks"] == ["harmony"] and app.u["tool"] == "Select",
+          "track Solo graphic button enables solo without touching canvas Split shortcut")
+    app.cmd(click(*app.rect_center("track_solo_1")))
+    check(app.u["solo_tracks"] == [], "clicking track Solo again clears solo state")
 
     # 9. Space 试听真实 Chimera 多轨立体声合成 -> 后台渲染完成 -> 播放头走字 -> 导出 WAV 校验 PCM
     app.cmd(click(700, app.u["roll_top"] + 6) + key("Space", wait_after=10))

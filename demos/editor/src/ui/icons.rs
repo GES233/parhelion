@@ -17,7 +17,6 @@ pub enum Icon {
     Pencil,
     Split,
     Plus,
-    Save,
     Fit,
     Check,
     Reset,
@@ -118,22 +117,6 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32
         Icon::Plus => {
             painter.line_segment([pt(-5.5, 0.0), pt(5.5, 0.0)], st);
             painter.line_segment([pt(0.0, -5.5), pt(0.0, 5.5)], st);
-        }
-        Icon::Save => {
-            painter.rect_stroke(
-                Rect::from_center_size(c, Vec2::new(12.5 * s, 12.5 * s)),
-                CornerRadius::same(1),
-                st,
-                StrokeKind::Inside,
-            );
-            painter.rect_stroke(
-                Rect::from_min_size(pt(-3.2, -6.2), Vec2::new(6.4 * s, 4.2 * s)),
-                CornerRadius::ZERO,
-                st,
-                StrokeKind::Inside,
-            );
-            painter.line_segment([pt(-3.0, 2.0), pt(3.0, 2.0)], st);
-            painter.line_segment([pt(-3.0, 4.8), pt(3.0, 4.8)], st);
         }
         Icon::Fit => {
             painter.add(Shape::line(

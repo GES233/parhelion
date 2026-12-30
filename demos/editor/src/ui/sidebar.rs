@@ -201,7 +201,7 @@ impl Editor {
                         ui.painter()
                             .with_clip_rect(ui.clip_rect().intersect(Rect::from_min_max(
                                 rect.min,
-                                Pos2::new(body.right() - 76.0, rect.bottom()),
+                                Pos2::new(body.right() - 78.0, rect.bottom()),
                             )))
                             .text(
                                 rect.left_top() + Vec2::new(12.0, 10.0),
@@ -236,8 +236,8 @@ impl Editor {
                             .collect();
                         if let Some(span) = TickSpan::covering(&strip_notes) {
                             let preview = Rect::from_min_max(
-                                Pos2::new(body.right() - 70.0, rect.top() + 9.0),
-                                Pos2::new(body.right() - 8.0, rect.top() + 37.0),
+                                Pos2::new(body.right() - 50.0, rect.top() + 9.0),
+                                Pos2::new(body.right() - 6.0, rect.top() + 37.0),
                             );
                             ui.painter()
                                 .rect_filled(preview, CornerRadius::same(3), WELL_BG);
@@ -247,6 +247,66 @@ impl Editor {
                         if self.preview_node.is_some() {
                             continue;
                         }
+                        // Solo 只作为轨道头上的图形按钮，不占裸键盘 S（S 留给画布拆分工具）。
+                        let solo_rect = Rect::from_center_size(
+                            Pos2::new(body.right() - 64.0, rect.center().y),
+                            Vec2::new(22.0, 22.0),
+                        );
+                        let is_solo = self.playback.solo_tracks.contains(&track.id);
+                        let solo_resp = ui.put(
+                            solo_rect,
+                            egui::Button::new(rich_semi(
+                                "S",
+                                11.5,
+                                if is_solo {
+                                    TEXT_ON_AMBER
+                                } else {
+                                    TEXT_SECONDARY
+                                },
+                            ))
+                            .fill(if is_solo { HUMAN_GOLD } else { WELL_BG })
+                            .stroke(Stroke::new(
+                                1.0,
+                                if is_solo { HUMAN_GOLD } else { BORDER_CONTROL },
+                            )),
+                        );
+                        self.ui_hit_rects
+                            .insert(format!("track_solo_{idx}"), solo_rect);
+                        let solo_clicked = solo_resp.clicked();
+                        if solo_clicked {
+                            if is_solo {
+                                self.playback.solo_tracks.remove(&track.id);
+                            } else {
+                                self.playback.solo_tracks.insert(track.id.clone());
+                            }
+                            let msg = if self.playback.solo_tracks.is_empty() {
+                                "已取消全部独奏 · 恢复多轨试听".to_owned()
+                            } else {
+                                let names: Vec<String> = display_snap
+                                    .tracks
+                                    .iter()
+                                    .filter(|t| self.playback.solo_tracks.contains(&t.id))
+                                    .map(|t| track_display_name(&display_snap, &t.id))
+                                    .collect();
+                                format!("独奏模式：只试听 {}", names.join("、"))
+                            };
+                            self.flash(msg, StatusKind::Info, ctx);
+                            if self.playback.player.state() != PlaybackState::Idle {
+                                let resume = self
+                                    .playhead_tick()
+                                    .unwrap_or(self.playback.cursor_tick as f64)
+                                    as u64;
+                                self.playback.player.stop();
+                                self.playback.was_playing = false;
+                                self.playback.cursor_tick = resume;
+                                self.toggle_playback(ctx);
+                            }
+                        }
+                        solo_resp.on_hover_text(if is_solo {
+                            "取消独奏（恢复多轨试听）"
+                        } else {
+                            "独奏此轨（试听时只播放独奏轨道；再次点击或再点一条取消）"
+                        });
                         let options = Rect::from_center_size(
                             Pos2::new(rect.right() - 16.0, rect.center().y),
                             Vec2::splat(26.0),
@@ -261,7 +321,9 @@ impl Editor {
                         self.ui_hit_rects
                             .insert(format!("track_edit_{idx}"), edit.rect);
                         let resp = resp.on_hover_text(&name);
-                        if edit.clicked() || resp.secondary_clicked() || resp.double_clicked() {
+                        if !solo_clicked
+                            && (edit.clicked() || resp.secondary_clicked() || resp.double_clicked())
+                        {
                             self.editing.track_dialog = Some(TrackDialog {
                                 pin: display_snap.history_pin,
                                 id: track.id.clone(),
@@ -272,7 +334,7 @@ impl Editor {
                                 deleting: false,
                                 focus: true,
                             });
-                        } else if resp.clicked() {
+                        } else if !solo_clicked && resp.clicked() {
                             self.editing.track = track.id.clone();
                             self.editing.selected.clear();
                             self.editing.draft = None;

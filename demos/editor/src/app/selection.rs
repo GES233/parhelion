@@ -72,6 +72,26 @@ impl Editor {
         self.editing.draft_error = None;
     }
 
+    pub fn select_all_on_track(&mut self) {
+        if self.preview_node.is_some() {
+            return;
+        }
+        let snapshot = self.controller.session.snapshot();
+        let track_id = self.editing.track.clone();
+        let mut ids: Vec<String> = snapshot
+            .track(&track_id)
+            .map(|t| t.notes.iter().map(|n| n.id.clone()).collect())
+            .unwrap_or_default();
+        ids.sort_by_key(|id| {
+            snapshot
+                .note(&track_id, id)
+                .map_or((u64::MAX, id.clone()), |n| (n.start_tick, n.id.clone()))
+        });
+        self.editing.draft = ids.first().and_then(|id| self.make_draft(&track_id, id));
+        self.editing.selected = ids;
+        self.editing.draft_error = None;
+    }
+
     pub fn sort_selected_by_time(&mut self) {
         let snapshot = self.controller.session.snapshot();
         let track_id = self.editing.track.clone();

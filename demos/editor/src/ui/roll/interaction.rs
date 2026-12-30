@@ -130,6 +130,8 @@ impl Editor {
         };
         if self.drags.note_drag.is_some()
             || self.drags.curve_stroke.is_some()
+            || self.drags.marquee.is_some()
+            || self.drags.pan_drag.is_some()
             || ui.input(|i| i.pointer.middle_down())
         {
             return;

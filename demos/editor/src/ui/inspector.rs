@@ -445,6 +445,12 @@ impl Editor {
             );
             let active = self.panels.inspector_tab == tab;
             let resp = ui.interact(r, ui.id().with(("inspector_tab", i)), Sense::click());
+            let key = if tab == InspectorTab::Props {
+                "inspector_tab_props"
+            } else {
+                "inspector_tab_receipt"
+            };
+            self.ui_hit_rects.insert(key.to_owned(), r);
             if resp.clicked() {
                 self.panels.inspector_tab = tab;
             }

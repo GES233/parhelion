@@ -153,20 +153,38 @@ impl Editor {
 
                     ui.add_space(6.0);
                     ui.label(rich("BPM", 11.0, TEXT_MUTED));
-                    let mut bpm_val = self.project_bpm();
-                    let bpm_resp = ui.add(
+                    let mut bpm_val = self.playback.bpm_draft.unwrap_or_else(|| self.project_bpm());
+                    let bpm_resp = ui.add_enabled(
+                        self.preview_node.is_none(),
                         egui::DragValue::new(&mut bpm_val)
                             .range(40.0..=220.0)
                             .speed(0.5)
                             .max_decimals(1)
                             .min_decimals(0),
                     );
-                    if bpm_resp.changed() && self.preview_node.is_none() {
-                        let milli = (bpm_val * 1000.0).round().max(1.0) as u64;
-                        let result = self.controller.session.set_tempo_milli_bpm(self.displayed_pin, milli);
-                        self.report_edit(result, format!("工程速度已设为 {bpm_val:.1} BPM（同一 History）"), ctx);
+                    self.ui_hit_rects.insert("bpm_control".to_owned(), bpm_resp.rect);
+                    let changed = bpm_resp.changed();
+                    let commit_now = bpm_resp.drag_stopped()
+                        || (changed && !bpm_resp.dragged())
+                        || (bpm_resp.lost_focus() && self.playback.bpm_draft.is_some());
+                    if changed {
+                        self.playback.bpm_draft = Some(bpm_val);
                     }
-                    bpm_resp.on_hover_text("工程全局速度（写入内核 tempo 轨，可撤销）；与右侧试听倍率分开");
+                    if commit_now && let Some(val) = self.playback.bpm_draft.take() {
+                        let milli = (val * 1000.0).round().max(1.0) as u64;
+                        if milli != self.project_bpm_milli() {
+                            let result = self
+                                .controller
+                                .session
+                                .set_tempo_milli_bpm(self.displayed_pin, milli);
+                            self.report_edit(
+                                result,
+                                format!("工程速度已设为 {val:.1} BPM（一次编辑记 1 步历史）"),
+                                ctx,
+                            );
+                        }
+                    }
+                    bpm_resp.on_hover_text("工程全局速度：拖动时只预览数值，松手（或输入后回车/失焦）写入一次历史，可撤销；与右侧试听倍率分开");
                     ui.label(rich("4/4", 12.0, TEXT_SECONDARY)).on_hover_text("默认拍号读数（应用层尚未开放拍号编辑）");
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -201,7 +219,11 @@ impl Editor {
                         self.ui_hit_rects.insert("open_btn".to_owned(), open_rect);
                         self.ui_hit_rects.insert("save_btn".to_owned(), save_rect);
                         self.ui_hit_rects.insert("export_wav_btn".to_owned(), export_rect);
-                        if icons::icon_button(ui, Icon::Save, "另存工程路径…", true, false).clicked() {
+                        if ui
+                            .button(rich("另存为", 12.0, TEXT_SECONDARY))
+                            .on_hover_text("另存工程 JSON 路径或导出 MIDI…")
+                            .clicked()
+                        {
                             self.files.file_path_input = self.files.project_path.clone();
                             self.files.file_modal = Some(FileModalMode::SaveAs);
                         }
@@ -240,18 +262,15 @@ impl Editor {
                             }
                         }
                         if !narrow {
-                            // 外层已是 right_to_left，这里显式建 LTR 子 Ui，保证视觉顺序为 [物理建模预览] [试听倍率] [100%]。
+                            // 外层已是 right_to_left，这里显式建 LTR 子 Ui，保证视觉顺序为 [试听倍率] [100%]。
                             let (r_box, _) =
-                                ui.allocate_exact_size(Vec2::new(180.0, 30.0), egui::Sense::hover());
+                                ui.allocate_exact_size(Vec2::new(118.0, 30.0), egui::Sense::hover());
                             let mut cui = ui.new_child(
                                 egui::UiBuilder::new()
                                     .max_rect(r_box)
                                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
                             );
                             cui.spacing_mut().item_spacing.x = 6.0;
-                            cui.label(rich("物理建模预览", 11.0, SKY)).on_hover_text(
-                                "即时试听来自 Chimera 物理建模声道。\n生效的音高与音素时长手调会真实进入发声。",
-                            );
                             cui.label(rich("试听倍率", 11.0, TEXT_MUTED));
                             let mut rate_pct = (self.playback.preview_rate * 100.0).round() as i32;
                             if cui
@@ -318,25 +337,6 @@ impl Editor {
                 } else {
                     "有未存盘改动"
                 };
-                if let Some(adapter) = self
-                    .controller
-                    .registry
-                    .ids()
-                    .first()
-                    .and_then(|id| self.controller.registry.get(id))
-                {
-                    let dag = adapter.dag_spec();
-                    ui.label(rich_mono(
-                        format!(
-                            "DAG: {} ({} 阶段)",
-                            adapter.display_name(),
-                            dag.stages.len()
-                        ),
-                        11.0,
-                        SKY,
-                    ));
-                    ui.label(rich("·", 11.0, TEXT_MUTED));
-                }
                 ui.label(rich(dirty, 11.0, TEXT_MUTED));
                 ui.separator();
                 let hint = if ctx.wants_keyboard_input() {
@@ -344,7 +344,7 @@ impl Editor {
                 } else {
                     match self.panels.tool {
                         ToolMode::Select => {
-                            "V 选择 · B 手绘音高 · S 拆分 · M 合并 · 拖动边缘改时值 · 空格试听"
+                            "拖动框选 · Ctrl/Shift 加选 · Ctrl+A 全选 · 中键/Alt 拖动平移 · S 拆分工具 · 空格试听"
                         }
                         ToolMode::DrawPitch => {
                             "手绘音高：在音符上或下方偏移轨拖动绘制，松手一次提交"

@@ -44,7 +44,11 @@ impl Editor {
         let mut track_ids: Vec<String> = snap
             .tracks
             .iter()
-            .filter(|t| !t.notes.is_empty())
+            .filter(|t| {
+                !t.notes.is_empty()
+                    && (self.playback.solo_tracks.is_empty()
+                        || self.playback.solo_tracks.contains(&t.id))
+            })
             .map(|t| t.id.clone())
             .collect();
         track_ids.sort();
