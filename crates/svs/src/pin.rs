@@ -12,64 +12,151 @@ use crate::{
     pitch::Pitch,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Carrier {
-    Score,
-    Phonology,
-    Correspondence,
-    ModelOutput,
+pub type Carrier = String;
+
+pub mod carrier {
+    pub const SCORE: &str = "score";
+    pub const PHONOLOGY: &str = "phonology";
+    pub const CORRESPONDENCE: &str = "correspondence";
+    pub const MODEL_OUTPUT: &str = "modelOutput";
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PayloadSchema {
-    ScorePitchV2,
-    PitchOffsetV2,
-    PhonemeDurationV2,
-    PitchCurveV2,
-    ModelOutputV1,
+pub type PayloadSchema = String;
+
+pub mod payload_schema {
+    pub const SCORE_PITCH_V2: &str = "scorePitchV2";
+    pub const PITCH_OFFSET_V2: &str = "pitchOffsetV2";
+    pub const PHONEME_DURATION_V2: &str = "phonemeDurationV2";
+    pub const PITCH_CURVE_V2: &str = "pitchCurveV2";
+    pub const MODEL_OUTPUT_V1: &str = "modelOutputV1";
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BaseSchema {
-    ScoreRegionV1,
-    PhonemeCorrespondenceV1,
-    ModelOutputBaseV1,
+pub type BaseSchema = String;
+
+pub mod base_schema {
+    pub const SCORE_REGION_V1: &str = "scoreRegionV1";
+    pub const PHONEME_CORRESPONDENCE_V1: &str = "phonemeCorrespondenceV1";
+    pub const MODEL_OUTPUT_BASE_V1: &str = "modelOutputBaseV1";
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Descriptor {
     pub payload_schema: PayloadSchema,
     pub base_schema: BaseSchema,
     pub carrier: Carrier,
 }
 
-pub fn describe(payload_schema: PayloadSchema) -> Descriptor {
-    let (base_schema, carrier) = match payload_schema {
-        PayloadSchema::ScorePitchV2
-        | PayloadSchema::PitchOffsetV2
-        | PayloadSchema::PitchCurveV2 => (BaseSchema::ScoreRegionV1, Carrier::Score),
-        PayloadSchema::PhonemeDurationV2 => {
-            (BaseSchema::PhonemeCorrespondenceV1, Carrier::Correspondence)
-        }
-        PayloadSchema::ModelOutputV1 => (BaseSchema::ModelOutputBaseV1, Carrier::ModelOutput),
-    };
+pub fn score_pitch_descriptor() -> Descriptor {
     Descriptor {
-        payload_schema,
-        base_schema,
-        carrier,
+        payload_schema: payload_schema::SCORE_PITCH_V2.to_owned(),
+        base_schema: base_schema::SCORE_REGION_V1.to_owned(),
+        carrier: carrier::SCORE.to_owned(),
     }
 }
 
-pub fn can_replace(old: PayloadSchema, new: PayloadSchema) -> bool {
-    old != PayloadSchema::ModelOutputV1 && new != PayloadSchema::ModelOutputV1
+pub fn pitch_offset_descriptor() -> Descriptor {
+    Descriptor {
+        payload_schema: payload_schema::PITCH_OFFSET_V2.to_owned(),
+        base_schema: base_schema::SCORE_REGION_V1.to_owned(),
+        carrier: carrier::SCORE.to_owned(),
+    }
 }
 
-pub fn requires_probe(schema: PayloadSchema) -> bool {
-    schema == PayloadSchema::PhonemeDurationV2
+pub fn phoneme_duration_descriptor() -> Descriptor {
+    Descriptor {
+        payload_schema: payload_schema::PHONEME_DURATION_V2.to_owned(),
+        base_schema: base_schema::PHONEME_CORRESPONDENCE_V1.to_owned(),
+        carrier: carrier::CORRESPONDENCE.to_owned(),
+    }
+}
+
+pub fn pitch_curve_descriptor() -> Descriptor {
+    Descriptor {
+        payload_schema: payload_schema::PITCH_CURVE_V2.to_owned(),
+        base_schema: base_schema::SCORE_REGION_V1.to_owned(),
+        carrier: carrier::SCORE.to_owned(),
+    }
+}
+
+pub fn model_output_descriptor() -> Descriptor {
+    Descriptor {
+        payload_schema: payload_schema::MODEL_OUTPUT_V1.to_owned(),
+        base_schema: base_schema::MODEL_OUTPUT_BASE_V1.to_owned(),
+        carrier: carrier::MODEL_OUTPUT.to_owned(),
+    }
+}
+
+pub fn schema_descriptors() -> Vec<(PayloadSchema, Descriptor)> {
+    vec![
+        (
+            payload_schema::SCORE_PITCH_V2.to_owned(),
+            score_pitch_descriptor(),
+        ),
+        (
+            payload_schema::PITCH_OFFSET_V2.to_owned(),
+            pitch_offset_descriptor(),
+        ),
+        (
+            payload_schema::PHONEME_DURATION_V2.to_owned(),
+            phoneme_duration_descriptor(),
+        ),
+        (
+            payload_schema::PITCH_CURVE_V2.to_owned(),
+            pitch_curve_descriptor(),
+        ),
+        (
+            payload_schema::MODEL_OUTPUT_V1.to_owned(),
+            model_output_descriptor(),
+        ),
+    ]
+}
+
+pub fn describe_with_table(
+    payload_schema: impl AsRef<str>,
+    table: &[(PayloadSchema, Descriptor)],
+) -> Option<Descriptor> {
+    let key = payload_schema.as_ref();
+    table
+        .iter()
+        .find(|(schema, _)| schema == key)
+        .map(|(_, descriptor)| descriptor.clone())
+}
+
+pub fn describe(payload_schema: impl AsRef<str>) -> Option<Descriptor> {
+    describe_with_table(payload_schema, &schema_descriptors())
+}
+
+pub fn can_replace_with(
+    old: impl AsRef<str>,
+    new: impl AsRef<str>,
+    is_output: impl Fn(&str) -> bool,
+) -> bool {
+    !is_output(old.as_ref()) && !is_output(new.as_ref())
+}
+
+pub fn can_replace(old: impl AsRef<str>, new: impl AsRef<str>) -> bool {
+    can_replace_with(old, new, |schema| schema == payload_schema::MODEL_OUTPUT_V1)
+}
+
+pub fn probe_schemas() -> Vec<(PayloadSchema, bool)> {
+    vec![(payload_schema::PHONEME_DURATION_V2.to_owned(), true)]
+}
+
+pub fn requires_probe_with_table(schema: impl AsRef<str>, table: &[(PayloadSchema, bool)]) -> bool {
+    let key = schema.as_ref();
+    table
+        .iter()
+        .find(|(candidate, _)| candidate == key)
+        .map(|(_, required)| *required)
+        .unwrap_or(false)
+}
+
+pub fn requires_probe(schema: impl AsRef<str>) -> bool {
+    requires_probe_with_table(schema, &probe_schemas())
 }
 
 pub fn batch_requires_probe(schemas: &[PayloadSchema]) -> bool {
-    schemas.iter().copied().any(requires_probe)
+    schemas.iter().any(requires_probe)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -187,12 +274,12 @@ mod tests {
         Pitch::Midi(Coord::from_integer(BigInt::from(semitones)))
     }
 
-    const SCHEMAS: [PayloadSchema; 5] = [
-        PayloadSchema::ScorePitchV2,
-        PayloadSchema::PitchOffsetV2,
-        PayloadSchema::PhonemeDurationV2,
-        PayloadSchema::PitchCurveV2,
-        PayloadSchema::ModelOutputV1,
+    const SCHEMAS: [&str; 5] = [
+        payload_schema::SCORE_PITCH_V2,
+        payload_schema::PITCH_OFFSET_V2,
+        payload_schema::PHONEME_DURATION_V2,
+        payload_schema::PITCH_CURVE_V2,
+        payload_schema::MODEL_OUTPUT_V1,
     ];
 
     fn note(id: &str) -> PinNote {
@@ -219,12 +306,24 @@ mod tests {
     #[test]
     fn pitch_curve_uses_score_region_identity() {
         assert_eq!(
-            describe(PayloadSchema::PitchCurveV2),
-            Descriptor {
-                payload_schema: PayloadSchema::PitchCurveV2,
-                base_schema: BaseSchema::ScoreRegionV1,
-                carrier: Carrier::Score,
-            }
+            describe(payload_schema::PITCH_CURVE_V2),
+            Some(pitch_curve_descriptor())
+        );
+        assert_eq!(describe("unknown_schema"), None);
+        assert_eq!(
+            describe_with_table(
+                "customV1",
+                &[(
+                    "customV1".to_owned(),
+                    Descriptor {
+                        payload_schema: "customV1".to_owned(),
+                        base_schema: base_schema::SCORE_REGION_V1.to_owned(),
+                        carrier: carrier::SCORE.to_owned(),
+                    },
+                )],
+            )
+            .map(|d| d.payload_schema),
+            Some("customV1".to_owned())
         );
     }
 
@@ -234,20 +333,27 @@ mod tests {
             for new in SCHEMAS {
                 assert_eq!(
                     can_replace(old, new),
-                    old != PayloadSchema::ModelOutputV1 && new != PayloadSchema::ModelOutputV1
+                    old != payload_schema::MODEL_OUTPUT_V1
+                        && new != payload_schema::MODEL_OUTPUT_V1
                 );
             }
-            assert_eq!(requires_probe(old), old == PayloadSchema::PhonemeDurationV2);
+            assert_eq!(
+                requires_probe(old),
+                old == payload_schema::PHONEME_DURATION_V2
+            );
         }
+        assert!(can_replace("modelOutputV9", "customOrdinary"));
+        assert!(!can_replace("modelOutputV1", "modelOutputV1"));
+        assert!(can_replace("customA", "customB"));
         assert!(!batch_requires_probe(&[]));
         assert!(!batch_requires_probe(&[
-            PayloadSchema::ScorePitchV2,
-            PayloadSchema::PitchOffsetV2,
-            PayloadSchema::PitchCurveV2,
+            payload_schema::SCORE_PITCH_V2.to_owned(),
+            payload_schema::PITCH_OFFSET_V2.to_owned(),
+            payload_schema::PITCH_CURVE_V2.to_owned(),
         ]));
         assert!(batch_requires_probe(&[
-            PayloadSchema::ScorePitchV2,
-            PayloadSchema::PhonemeDurationV2,
+            payload_schema::SCORE_PITCH_V2.to_owned(),
+            payload_schema::PHONEME_DURATION_V2.to_owned(),
         ]));
     }
 

@@ -37,21 +37,11 @@ pub fn address_json(address: &Address) -> Value {
 }
 
 pub fn point_kind(value: &Value) -> Result<PointKind, String> {
-    match tagged(value)? {
-        ("NeumeCore.PinTransfer.PointKind.absolutePitch", []) => Ok(PointKind::AbsolutePitch),
-        ("NeumeCore.PinTransfer.PointKind.pitchOffset", []) => Ok(PointKind::PitchOffset),
-        (name, _) => Err(format!("unknown PointKind constructor: `{name}`")),
-    }
+    string(value)
 }
 
-pub fn point_kind_json(kind: PointKind) -> Value {
-    tag(
-        match kind {
-            PointKind::AbsolutePitch => "NeumeCore.PinTransfer.PointKind.absolutePitch",
-            PointKind::PitchOffset => "NeumeCore.PinTransfer.PointKind.pitchOffset",
-        },
-        vec![],
-    )
+pub fn point_kind_json(kind: impl AsRef<str>) -> Value {
+    Value::String(kind.as_ref().to_owned())
 }
 
 pub fn points(value: &Value) -> Result<Points, String> {
@@ -101,7 +91,7 @@ pub fn slice_value(value: &Value) -> Result<Slice, String> {
 }
 
 pub fn slice_json(slice: &Slice) -> Value {
-    json!({"kind": point_kind_json(slice.kind), "points": points_json(&slice.points)})
+    json!({"kind": point_kind_json(&slice.kind), "points": points_json(&slice.points)})
 }
 
 pub fn mode(value: &Value) -> Result<Mode, String> {
@@ -223,7 +213,7 @@ pub fn fragment_json(fragment: &Fragment) -> Value {
         "track": fragment.track,
         "notes": fragment.notes,
         "channels": fragment.channels.as_ref().map(|channels| {
-            channels.iter().copied().map(pin_channel_json).collect::<Vec<_>>()
+            channels.iter().map(pin_channel_json).collect::<Vec<_>>()
         }),
     })
 }
@@ -468,7 +458,7 @@ pub fn fact_json(fact: &Fact) -> Value {
             channel,
         } => tag(
             &format!("{prefix}.output"),
-            vec![json!(track), json!(note), pin_channel_json(*channel)],
+            vec![json!(track), json!(note), pin_channel_json(channel)],
         ),
     }
 }
@@ -507,7 +497,7 @@ pub fn fragment_inputs_json(rows: &[(usize, Fact, FactOrigin)]) -> Value {
 pub fn resolved_pin_json(pin: &ResolvedPin) -> Value {
     json!({
         "patchId": pin.patch_id,
-        "channel": pin_channel_json(pin.channel),
+        "channel": pin_channel_json(&pin.channel),
         "noteId": pin.note_id,
         "descriptor": descriptor_json(&pin.descriptor),
         "baseDigest": pin.base_digest,

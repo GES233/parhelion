@@ -6,7 +6,7 @@
 use num_bigint::BigInt;
 use parhelion::{
     pin::{PhonemeCorrespondenceV1, ScoreRegionV1},
-    pin_lifecycle::{OutputBase, OutputChannel, PacketValues, PinBase},
+    pin_lifecycle::{OutputBase, OutputChannel, PacketValues, PinBase, output_channel},
     temporal::coord::Coord,
 };
 use sha2::{Digest, Sha256};
@@ -38,7 +38,7 @@ pub fn pin_base_digest(base: &PinBase) -> String {
 /// `OutputBase` 的稳定摘要，可直接作为输出锚与合并检查的 `digest` 回调。
 pub fn output_base_digest(base: &OutputBase) -> String {
     let mut canonical = Canonical::new(OUTPUT_BASE_DOMAIN);
-    canonical.output_channel(base.channel);
+    canonical.output_channel(&base.channel);
     canonical.bigint(&base.start_frame);
     canonical.bigint(&base.end_frame);
     canonical.coord(&base.frame_rate);
@@ -155,11 +155,17 @@ impl Canonical {
         self.bigint(value.denom());
     }
 
-    fn output_channel(&mut self, value: OutputChannel) {
-        self.0.push(match value {
-            OutputChannel::Duration => 0,
-            OutputChannel::Pitch => 1,
-        });
+    // 内置通道沿用原单字节编码（duration=0、pitch=1）以保持既有黄金哈希；
+    // 其他通道用标签 0x02 + 长度前缀 UTF-8 字节串编码，保证确定且不会与 0/1 混淆。
+    fn output_channel(&mut self, value: &OutputChannel) {
+        match value.as_str() {
+            output_channel::DURATION => self.0.push(0),
+            output_channel::PITCH => self.0.push(1),
+            other => {
+                self.0.push(2);
+                self.string(other);
+            }
+        }
     }
 
     fn packet_values(&mut self, value: &PacketValues) {
@@ -186,7 +192,7 @@ impl Canonical {
 mod tests {
     use parhelion::{
         pin::{GroupFact, NOTE_TICK_COORDINATES, PhonemeCorrespondenceV1, ScoreRegionV1},
-        pin_lifecycle::{OutputBase, OutputChannel, PacketValues, PinBase, SegmentShape},
+        pin_lifecycle::{OutputBase, PacketValues, PinBase, SegmentShape, output_channel},
         temporal::coord::of_fraction,
     };
 
@@ -230,7 +236,7 @@ mod tests {
 
     fn output_base() -> OutputBase {
         OutputBase {
-            channel: OutputChannel::Pitch,
+            channel: output_channel::PITCH.to_owned(),
             start_frame: BigInt::from(-3),
             end_frame: BigInt::from(2),
             frame_rate: coord(100),
@@ -380,7 +386,7 @@ mod tests {
         };
 
         let mut changed = base.clone();
-        changed.channel = OutputChannel::Duration;
+        changed.channel = output_channel::DURATION.to_owned();
         changed.values = PacketValues::Duration(vec![10, 20]);
         check(changed);
         let mut changed = base.clone();
@@ -424,6 +430,14 @@ mod tests {
         let mut normalized = base.clone();
         normalized.frame_rate = of_fraction(BigInt::from(200), BigInt::from(2)).unwrap();
         assert_eq!(output_base_digest(&normalized), digest);
+
+        let mut custom = base.clone();
+        custom.channel = "energy".to_owned();
+        assert_eq!(output_base_digest(&custom), output_base_digest(&custom));
+        assert_ne!(output_base_digest(&custom), digest);
+        let mut custom2 = custom.clone();
+        custom2.channel = "energy2".to_owned();
+        assert_ne!(output_base_digest(&custom), output_base_digest(&custom2));
     }
 
     #[test]

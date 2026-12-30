@@ -4,8 +4,10 @@ use std::str::FromStr;
 
 use common::{
     arguments, array, big_int, coord_json, coord_value, id_list, load_suite, object,
-    phonology::membership, replay_suite_with_id, required, string, svs::pitch, tag, tagged,
-    tagged_arguments, version,
+    phonology::membership,
+    replay_suite_with_id, required, string,
+    svs::{descriptor_json, payload_schema, pitch},
+    tag, tagged, tagged_arguments, version,
 };
 use num_bigint::BigInt;
 use parhelion::{
@@ -15,9 +17,9 @@ use parhelion::{
         workspace::Workspace,
     },
     pin::{
-        BaseSchema, Carrier, Descriptor, PayloadSchema, PhonemeCorrespondenceV1, PinNote,
-        ScoreRegionV1, batch_requires_probe, can_replace, derive_phoneme_correspondence_v1,
-        derive_score_region_v1, describe, lower_pitch_v2, pin_channel_spec,
+        PhonemeCorrespondenceV1, PinNote, ScoreRegionV1, batch_requires_probe, can_replace,
+        derive_phoneme_correspondence_v1, derive_score_region_v1, describe, lower_pitch_v2,
+        pin_channel_spec,
     },
     temporal::{
         anchor::{Anchor, Ordinal},
@@ -80,47 +82,6 @@ fn pin_note(value: &Value) -> Result<PinNote, String> {
 
 fn pin_notes(value: &Value) -> Result<Vec<PinNote>, String> {
     array(value)?.iter().map(pin_note).collect()
-}
-
-fn payload_schema(value: &Value) -> Result<PayloadSchema, String> {
-    match tagged(value)? {
-        ("NeumeCore.PayloadSchema.scorePitchV2", []) => Ok(PayloadSchema::ScorePitchV2),
-        ("NeumeCore.PayloadSchema.pitchOffsetV2", []) => Ok(PayloadSchema::PitchOffsetV2),
-        ("NeumeCore.PayloadSchema.phonemeDurationV2", []) => Ok(PayloadSchema::PhonemeDurationV2),
-        ("NeumeCore.PayloadSchema.pitchCurveV2", []) => Ok(PayloadSchema::PitchCurveV2),
-        ("NeumeCore.PayloadSchema.modelOutputV1", []) => Ok(PayloadSchema::ModelOutputV1),
-        (name, _) => Err(format!("unknown PayloadSchema constructor: `{name}`")),
-    }
-}
-
-fn payload_schema_json(schema: PayloadSchema) -> Value {
-    let name = match schema {
-        PayloadSchema::ScorePitchV2 => "scorePitchV2",
-        PayloadSchema::PitchOffsetV2 => "pitchOffsetV2",
-        PayloadSchema::PhonemeDurationV2 => "phonemeDurationV2",
-        PayloadSchema::PitchCurveV2 => "pitchCurveV2",
-        PayloadSchema::ModelOutputV1 => "modelOutputV1",
-    };
-    tag(&format!("NeumeCore.PayloadSchema.{name}"), vec![])
-}
-
-fn descriptor_json(descriptor: &Descriptor) -> Value {
-    let base_schema = match descriptor.base_schema {
-        BaseSchema::ScoreRegionV1 => "scoreRegionV1",
-        BaseSchema::PhonemeCorrespondenceV1 => "phonemeCorrespondenceV1",
-        BaseSchema::ModelOutputBaseV1 => "modelOutputBaseV1",
-    };
-    let carrier = match descriptor.carrier {
-        Carrier::Score => "score",
-        Carrier::Phonology => "phonology",
-        Carrier::Correspondence => "correspondence",
-        Carrier::ModelOutput => "modelOutput",
-    };
-    json!({
-        "payloadSchema": payload_schema_json(descriptor.payload_schema),
-        "baseSchema": tag(&format!("NeumeCore.BaseSchema.{base_schema}"), vec![]),
-        "carrier": tag(&format!("NeumeCore.Carrier.{carrier}"), vec![]),
-    })
 }
 
 fn score_region_json(region: &ScoreRegionV1) -> Value {
@@ -228,7 +189,10 @@ fn test_patch(value: &Value) -> Result<EditPatch<String>, String> {
 
 fn call(op: &str, value: &Value) -> Result<Value, String> {
     match op {
-        "NeumeCore.describe" => Ok(descriptor_json(&describe(payload_schema(value)?))),
+        "NeumeCore.describe" => Ok(match describe(payload_schema(value)?) {
+            Some(descriptor) => descriptor_json(&descriptor),
+            None => Value::Null,
+        }),
         "NeumeCore.deriveScoreRegionV1" => {
             let [track_id, note] = arguments(value)?;
             Ok(score_region_json(&derive_score_region_v1(

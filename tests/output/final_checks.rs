@@ -4,8 +4,8 @@ use num_bigint::BigInt;
 use parhelion::{
     output::*,
     pin_lifecycle::{
-        AnchorError, OutputChannel, OutputPayload, OutputPin, PacketValues, PinPayload, SvsExtras,
-        lower, resolve_pins, track_notes,
+        AnchorError, OutputPayload, OutputPin, PacketValues, PinPayload, SvsExtras, lower,
+        resolve_pins, track_notes,
     },
     temporal::coord::Coord,
 };
@@ -44,7 +44,7 @@ fn coord(value: i64) -> Coord {
 
 fn pitch_packet() -> OutputPacket {
     OutputPacket {
-        channel: OutputChannel::Pitch,
+        channel: output_channel::PITCH.to_owned(),
         values: PacketValues::Pitch(vec![coord(60); 16]),
         segments: vec![
             crate::segment("n1", "l", 0, 4),
@@ -68,18 +68,18 @@ fn duration_projection() -> Result<OutputProjection, String> {
         .map_err(|error| format!("duration projection failed: {error:?}"))
 }
 
-fn has_projection(packet: &OutputPacket, channel: OutputChannel) -> bool {
+fn has_projection(packet: &OutputPacket, channel: &str) -> bool {
     packet
         .projections
         .iter()
-        .any(|(candidate, _)| *candidate == channel)
+        .any(|(candidate, _)| candidate == channel)
 }
 
-fn projection_len(packet: &OutputPacket, channel: OutputChannel) -> Option<usize> {
+fn projection_len(packet: &OutputPacket, channel: &str) -> Option<usize> {
     packet
         .projections
         .iter()
-        .find(|(candidate, _)| *candidate == channel)
+        .find(|(candidate, _)| candidate == channel)
         .map(|(_, table)| table.len())
 }
 
@@ -98,7 +98,7 @@ fn model_pin_from_patch(patch: &parhelion::pin_lifecycle::SvsPatch) -> Result<Ou
     };
     Ok(OutputPin {
         patch_id: patch.id.clone(),
-        channel: *channel,
+        channel: channel.clone(),
         base_digest: patch.base_digest.clone(),
         payload: payload.clone(),
         feature: feature.clone(),
@@ -111,8 +111,9 @@ fn lowered_output(track: &parhelion::pin_lifecycle::SvsTrack) -> Result<OutputPi
         .map_err(|issue| format!("resolve failed: {issue:?}"))?;
     let lowered = lower(&resolved, &track_notes(track))
         .map_err(|error| format!("lower failed: {error:?}"))?;
+    let pitch_bucket = lowered.pitch();
     let Some((_, parhelion::pin_lifecycle::LoweredPayload::ModelOutput(pin))) =
-        lowered.pitch.iter().find(|(note, _)| note == "n1")
+        pitch_bucket.iter().find(|(note, _)| note == "n1")
     else {
         return Err("missing lowered model output".to_owned());
     };
@@ -224,17 +225,17 @@ pub fn evaluate(vector: &Value, steps: &[Value]) -> Result<Value, String> {
                     .take(2)
                     .map(|segment| [segment.start_frame, segment.end_frame])
                     .collect::<Vec<_>>(),
-                bool_json(has_projection(&packet, OutputChannel::Duration)),
-                bool_json(has_projection(&packet, OutputChannel::Pitch)),
+                bool_json(has_projection(&packet, output_channel::DURATION)),
+                bool_json(has_projection(&packet, output_channel::PITCH)),
             ]))
         }
         "D05m" => {
             let packet = packet_ok(&steps[0])?;
             Ok(json!([
                 bool_json(packet.available),
-                projection_len(&packet, OutputChannel::Pitch)
+                projection_len(&packet, output_channel::PITCH)
                     .map_or(Value::Null, |value| json!(value)),
-                bool_json(has_projection(&packet, OutputChannel::Duration)),
+                bool_json(has_projection(&packet, output_channel::DURATION)),
                 packet
                     .entries
                     .iter()
@@ -254,7 +255,7 @@ pub fn evaluate(vector: &Value, steps: &[Value]) -> Result<Value, String> {
                 let patches = slot_patches(value)?;
                 Ok(json!({
                     "ok": patches.iter().map(|patch| {
-                        json!([patch.id, payload_schema_json(patch.schema)])
+                        json!([patch.id, payload_schema_json(&patch.schema)])
                     }).collect::<Vec<_>>()
                 }))
             }
@@ -354,7 +355,7 @@ pub fn evaluate(vector: &Value, steps: &[Value]) -> Result<Value, String> {
             let half = parhelion::temporal::coord::div_int(BigInt::from(1), BigInt::from(2));
             let anchored = OutputPin {
                 patch_id: Some("pp1".to_owned()),
-                channel: OutputChannel::Pitch,
+                channel: output_channel::PITCH.to_owned(),
                 base_digest: test_digest(&pitch_projection.base),
                 payload: OutputPayload::Pitch(vec![(BigInt::from(0), coord(65))]),
                 feature: Some(Box::new((pitch_projection.base.clone(), half.clone()))),

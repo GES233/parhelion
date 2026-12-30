@@ -13,7 +13,7 @@ use parhelion::{
     editing::workspace::WorkspaceError,
     history::HistoryError,
     output::*,
-    pin_lifecycle::{OutputChannel, PacketValues, SvsHistory},
+    pin_lifecycle::{PacketValues, SvsHistory},
     temporal::{
         coord::Coord,
         warp::{Piece, Warp},
@@ -49,7 +49,7 @@ fn segment(note: &str, symbol: &str, start_frame: u64, end_frame: u64) -> Output
 
 fn duration_packet() -> OutputPacket {
     OutputPacket {
-        channel: OutputChannel::Duration,
+        channel: output_channel::DURATION.to_owned(),
         values: PacketValues::Duration(vec![20, 28, 10, 22]),
         segments: vec![
             segment("n1", "l", 0, 20),
@@ -67,7 +67,7 @@ fn duration_packet() -> OutputPacket {
 
 fn regenerated_packet(frame_offset: i64) -> OutputPacket {
     OutputPacket {
-        channel: OutputChannel::Pitch,
+        channel: output_channel::PITCH.to_owned(),
         values: PacketValues::Pitch(vec![
             parhelion::temporal::coord::div_int(
                 BigInt::from(121),
@@ -105,7 +105,7 @@ impl OutputProducer for ProducerFixture<'_> {
                     PacketValues::Pitch(_) => 0,
                 };
                 Ok(OutputPacket {
-                    channel: OutputChannel::Pitch,
+                    channel: output_channel::PITCH.to_owned(),
                     values: PacketValues::Pitch(vec![coord(60); total as usize]),
                     ..after_duration.clone()
                 })
@@ -206,7 +206,7 @@ fn call(op: &str, value: &Value) -> Result<Value, String> {
             let [channel, payload, projection] = arguments(value)?;
             Ok(conflict_result(
                 validate(
-                    output_channel(channel)?,
+                    &output_channel(channel)?,
                     &output_payload(payload)?,
                     &output_projection(projection)?,
                 ),
@@ -271,7 +271,7 @@ fn call(op: &str, value: &Value) -> Result<Value, String> {
                 fetch_region(
                     &extracted_output(extracted)?,
                     &string(note)?,
-                    output_channel(channel)?,
+                    &output_channel(channel)?,
                 ),
                 |projection| output_projection_json(&projection),
             ))
@@ -295,7 +295,7 @@ fn call(op: &str, value: &Value) -> Result<Value, String> {
                     &slot_patches(patches)?,
                     &string(fresh)?,
                     &string(note)?,
-                    output_channel(channel)?,
+                    &output_channel(channel)?,
                     &output_payload(payload)?,
                     &string(expected)?,
                     tolerance.as_ref(),
@@ -347,7 +347,7 @@ fn call(op: &str, value: &Value) -> Result<Value, String> {
             let [channel, pin, projection] = arguments(value)?;
             let result = evaluate_output_anchor(
                 &test_digest,
-                output_channel(channel)?,
+                &output_channel(channel)?,
                 &output_pin(pin)?,
                 &output_projection(projection)?,
                 &Warp::Identity,
@@ -362,7 +362,7 @@ fn call(op: &str, value: &Value) -> Result<Value, String> {
             Ok(conflict_result(
                 check_pin_output(
                     &test_digest,
-                    output_channel(channel)?,
+                    &output_channel(channel)?,
                     &output_pin(pin)?,
                     &output_projection(projection)?,
                     &Warp::Identity,
@@ -406,7 +406,7 @@ fn output_anchor_evidence_json(evidence: &parhelion::output::OutputAnchorEvidenc
     match evidence {
         parhelion::pin_binding::Evidence::Missing { original } => tag(
             &format!("{prefix}.missing"),
-            vec![output_channel_json(*original)],
+            vec![output_channel_json(original)],
         ),
         parhelion::pin_binding::Evidence::Ambiguous {
             first,
@@ -415,9 +415,9 @@ fn output_anchor_evidence_json(evidence: &parhelion::output::OutputAnchorEvidenc
         } => tag(
             &format!("{prefix}.ambiguous"),
             vec![
-                output_channel_json(*first),
-                output_channel_json(*second),
-                Value::Array(rest.iter().copied().map(output_channel_json).collect()),
+                output_channel_json(first),
+                output_channel_json(second),
+                Value::Array(rest.iter().map(output_channel_json).collect()),
             ],
         ),
         parhelion::pin_binding::Evidence::Changed {
@@ -427,14 +427,14 @@ fn output_anchor_evidence_json(evidence: &parhelion::output::OutputAnchorEvidenc
         } => tag(
             &format!("{prefix}.changed"),
             vec![
-                output_channel_json(*position),
+                output_channel_json(position),
                 json!(expected),
                 json!(observed),
             ],
         ),
         parhelion::pin_binding::Evidence::Rejected { position, reason } => tag(
             &format!("{prefix}.rejected"),
-            vec![output_channel_json(*position), output_conflict_json(reason)],
+            vec![output_channel_json(position), output_conflict_json(reason)],
         ),
         parhelion::pin_binding::Evidence::Matched {
             original,
@@ -444,8 +444,8 @@ fn output_anchor_evidence_json(evidence: &parhelion::output::OutputAnchorEvidenc
         } => tag(
             &format!("{prefix}.matched"),
             vec![
-                output_channel_json(*original),
-                output_channel_json(*position),
+                output_channel_json(original),
+                output_channel_json(position),
                 json!(expected),
                 json!(observed),
             ],

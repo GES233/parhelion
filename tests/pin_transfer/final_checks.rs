@@ -7,10 +7,10 @@ use parhelion::{
         workspace::WorkspaceError,
     },
     history::{HistoryError, NodeId},
-    pin::{PayloadSchema, describe},
+    pin::{describe, payload_schema},
     pin_lifecycle::{
-        LifecycleError, PinChannel, PinPayload, PitchValue, SegmentDuration, SvsHistory, SvsPatch,
-        SvsTrack, SvsWorkspace, derive_base, mk_svs_patch, track_notes,
+        LifecycleError, LoweredPayload, PinPayload, PitchValue, SegmentDuration, SvsHistory,
+        SvsPatch, SvsTrack, SvsWorkspace, derive_base, mk_svs_patch, pin_channel, track_notes,
     },
     pin_transfer::*,
     pitch::Pitch,
@@ -19,8 +19,8 @@ use parhelion::{
 use serde_json::{Value, json};
 
 use crate::common::{
-    array, object, required,
-    svs::{bool_value, history, track},
+    array,
+    svs::{bool_value, history, lowered_pins, track},
     transfer::*,
     version,
 };
@@ -96,7 +96,7 @@ fn pitch(id: &str, note: &str, values: &[(i64, i64)], at_version: u64) -> SvsPat
         id,
         "lead",
         note,
-        PinChannel::Pitch,
+        pin_channel::PITCH,
         &format!("lead/{note}"),
         PinPayload::ScorePitchV2(pitch_values(values)),
         at_version,
@@ -108,7 +108,7 @@ fn offset(id: &str, note: &str, values: Vec<(BigInt, Coord)>, at_version: u64) -
         id,
         "lead",
         note,
-        PinChannel::PitchOffset,
+        pin_channel::PITCH_OFFSET,
         &format!("lead/{note}"),
         PinPayload::PitchOffsetV2(values),
         at_version,
@@ -116,20 +116,22 @@ fn offset(id: &str, note: &str, values: Vec<(BigInt, Coord)>, at_version: u64) -
 }
 
 fn duration(id: &str, note: &str, ticks: i64, track: &SvsTrack) -> Result<SvsPatch, String> {
+    let descriptor = describe(payload_schema::PHONEME_DURATION_V2)
+        .ok_or_else(|| "phoneme duration descriptor missing".to_owned())?;
     let base = derive_base(
         "lead",
         &track_notes(track),
         None,
         Some("dict"),
         note,
-        &describe(PayloadSchema::PhonemeDurationV2),
+        &descriptor,
     )
     .map_err(|error| format!("duration base failed: {error:?}"))?;
     Ok(mk_svs_patch(
         id,
         "lead",
         note,
-        PinChannel::Duration,
+        pin_channel::DURATION,
         &signature(&base),
         PinPayload::PhonemeDurationV2(vec![SegmentDuration {
             segment: parhelion::phonology::phonology_ref::SegmentRef {
@@ -213,12 +215,12 @@ fn expected_generation_facts(seed: u64) -> Vec<Fact> {
         Fact::Output {
             track: "lead".to_owned(),
             note: "a".to_owned(),
-            channel: PinChannel::PitchOffset,
+            channel: pin_channel::PITCH_OFFSET.to_owned(),
         },
         Fact::Output {
             track: "lead".to_owned(),
             note: "a".to_owned(),
-            channel: PinChannel::Pitch,
+            channel: pin_channel::PITCH.to_owned(),
         },
     ]
 }
@@ -364,8 +366,7 @@ pub fn evaluate(vector: &Value, steps: &[Value]) -> Result<bool, String> {
                 ])
         }
         "PT20" => {
-            let lowered = ok(&steps[1])?;
-            let fields = object(lowered)?;
+            let lowered = lowered_pins(ok(&steps[1])?)?;
             let offset_values = vec![
                 (BigInt::from(480), coord(-2)),
                 (
@@ -377,25 +378,11 @@ pub fn evaluate(vector: &Value, steps: &[Value]) -> Result<bool, String> {
                 (BigInt::from(485), Pitch::Midi(coord(63))),
                 (BigInt::from(490), Pitch::Midi(coord(63))),
             ];
-            let offset_entry = array(required(fields, "pitchOffset")?)?
-                .iter()
-                .find(|entry| entry[0] == json!("b"));
-            let pitch_entry = array(required(fields, "pitch")?)?
-                .iter()
-                .find(|entry| entry[0] == json!("b"));
-            let expected_offset = json!([
-                "b",
-                crate::common::svs::lowered_payload_json(
-                    &parhelion::pin_lifecycle::LoweredPayload::PitchOffsets(offset_values),
-                )
-            ]);
-            let expected_pitch = json!([
-                "b",
-                crate::common::svs::lowered_payload_json(
-                    &parhelion::pin_lifecycle::LoweredPayload::PitchPoints(pitch_values),
-                )
-            ]);
-            Ok(offset_entry == Some(&expected_offset) && pitch_entry == Some(&expected_pitch))
+            let offset_entry = lowered.pitch_offset().into_iter().find(|(id, _)| id == "b");
+            let pitch_entry = lowered.pitch().into_iter().find(|(id, _)| id == "b");
+            let expected_offset = ("b".to_owned(), LoweredPayload::PitchOffsets(offset_values));
+            let expected_pitch = ("b".to_owned(), LoweredPayload::PitchPoints(pitch_values));
+            Ok(offset_entry == Some(expected_offset) && pitch_entry == Some(expected_pitch))
         }
         "PT21" => Ok(steps[0].get("ok").is_none() && steps[1].get("ok").is_none()),
         "PT22" => {

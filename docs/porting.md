@@ -8,7 +8,7 @@ NeumeCore；Equinox 不参与行为裁决。移植定义，不翻译 `*Laws.lean
 - 完整向量快照签入 `conformance/vectors/neumecore.json`，常规测试不访问相邻仓库。
 - 每个 suite 由 Rust integration test 实际调用对应实现，并逐条比较 `op` 结果或
   `trace` 每一步结果；未知操作、未知 fixture 和参数形状错误必须失败，不能跳过。
-- 通过数只计算实际消费的向量。未完整达到 695/695 前，不宣称完整 NeumeCore 等价。
+- 通过数只计算实际消费的向量。未完整达到 721/721 前，不宣称完整 NeumeCore 等价。
 - 向量覆盖采样场景，目标语言仍需为定理表达的一般性质补充自己的测试。
 
 ## Crate 布局
@@ -19,7 +19,7 @@ workspace 含五个纯内核 crate、独立的宿主 crate 与产品应用层 cr
 | --- | --- | --- |
 | `parhelion-temporal` | Coord、Warp、Space、Anchor、Transport | 无 |
 | `parhelion-history` | 泛型分支 History、checkpoint 与重放 | 无 |
-| `parhelion-generic` | Generic 协议与 Generic pin binding | 无 |
+| `parhelion-generic` | Generic 协议（含 Curve、CurveChannel、CascadeChain）与 Generic pin binding | 无 |
 | `parhelion-editing` | WarpProvider、Track、Workspace、Command、Resolve | Temporal、History |
 | `parhelion-svs` | Pin、Output、Gestures、Windowing、RuntimeSpec、Instances | Temporal、History、Generic、Editing |
 | `parhelion-app` | 应用层：工程级 SvsSession、音符/时值/拆并用例、手调与重适配、undo/redo 与快照 | `parhelion` 门面 |
@@ -43,6 +43,7 @@ workspace 含五个纯内核 crate、独立的宿主 crate 与产品应用层 cr
 | M7 | Generic、Anchor、GridAnchor | 675 | **675/675 通过**（Generic 61/61、Anchor 25/25、GridAnchor 24/24） |
 | G5.1 | GenerationGraph | 681 | **681/681 通过**（新增 6 条 trace） |
 | G5.2 | Pitch | 695 | **695/695 通过**（新增 14 条 op；精确抽象音高） |
+| 曲线注册表基线 | CurveChannel | 721 | **721/721 通过**（新增 26 条 op；来源提交 `809a3e7`，通道与阶段标签改为字符串注册表） |
 
 每层先扩展 conformance dispatcher 和 JSON 形状支持，再实现定义文件要求的纯数据
 与纯函数。依赖方向由 workspace 的 crate 依赖固定为 Temporal → Editing → SVS；

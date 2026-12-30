@@ -17,7 +17,7 @@ use parhelion::{
         PitchValue, ProbeInput, RepatchItemStatus, RepatchPlan, SvsCommand, SvsPatch, SvsPatchExt,
         SvsTrack, SvsWorkspace, adjudicate_one, checked_probe, checked_probe_track, derive_base,
         describe_payload, expressible, find_alive_patch, find_membership, find_note,
-        memberships_of, mk_svs_patch, prepare_repatch, run_repatch, track_notes,
+        memberships_of, mk_svs_patch, pin_channel, prepare_repatch, run_repatch, track_notes,
     },
     pitch::Pitch,
     temporal::coord::Coord,
@@ -513,7 +513,10 @@ fn draft_payload(
                     Ok((BigInt::from(point.offset_tick), value.clone()))
                 })
                 .collect::<Result<Vec<_>, AppError>>()?;
-            Ok((PinChannel::PitchOffset, PinPayload::PitchOffsetV2(values)))
+            Ok((
+                pin_channel::PITCH_OFFSET.to_owned(),
+                PinPayload::PitchOffsetV2(values),
+            ))
         }
         PinDraft::ScorePitch(points) => {
             validate_draft_points(points)?;
@@ -531,7 +534,10 @@ fn draft_payload(
                     Ok((BigInt::from(point.offset_tick), value.clone()))
                 })
                 .collect::<Result<Vec<_>, AppError>>()?;
-            Ok((PinChannel::Pitch, PinPayload::ScorePitchV2(values)))
+            Ok((
+                pin_channel::PITCH.to_owned(),
+                PinPayload::ScorePitchV2(values),
+            ))
         }
         PinDraft::Duration {
             index,
@@ -548,7 +554,7 @@ fn draft_payload(
                 })?;
             let segment = segment_of(membership, *index);
             Ok((
-                PinChannel::Duration,
+                pin_channel::DURATION.to_owned(),
                 PinPayload::PhonemeDurationV2(vec![parhelion::pin_lifecycle::SegmentDuration {
                     segment,
                     duration_tick: BigInt::from(*duration_tick),
@@ -565,7 +571,7 @@ fn draft_payload(
                 return Err(AppError::Rejected("发音时长必须为正数 tick".to_owned()));
             }
             Ok((
-                PinChannel::Duration,
+                pin_channel::DURATION.to_owned(),
                 PinPayload::PhonemeDurationV2(vec![parhelion::pin_lifecycle::SegmentDuration {
                     segment: parhelion::phonology::phonology_ref::SegmentRef {
                         unit: unit.clone(),
@@ -603,16 +609,12 @@ pub(crate) fn build_initial_patches(
             });
         }
         let (channel, payload) = draft_payload(&item.draft, &item.track_id, &notes, &item.note_id)?;
-        if !slots.insert((
-            item.track_id.clone(),
-            item.note_id.clone(),
-            channel.as_str(),
-        )) {
+        if !slots.insert((item.track_id.clone(), item.note_id.clone(), channel.clone())) {
             return Err(AppError::Rejected(
                 "同一音符同一手调通道在一批中只能出现一次".to_owned(),
             ));
         }
-        let descriptor = describe_payload(channel, &payload).map_err(map_lifecycle_error)?;
+        let descriptor = describe_payload(&channel, &payload).map_err(map_lifecycle_error)?;
         let base_digest = if let Some(persisted) = &item.base_digest {
             if persisted.trim().is_empty() {
                 return Err(AppError::Rejected("恢复的底料摘要不能为空".to_owned()));
@@ -815,14 +817,14 @@ pub(crate) fn inspect_workspace_pins(
     };
 
     if let Some(lowered) = admitted_lowered {
-        for (note_id, payload) in lowered.pitch_offset {
+        for (note_id, payload) in lowered.pitch_offset() {
             if let LoweredPayload::PitchOffsets(values) = payload {
                 report
                     .lowered_pitch_offsets
                     .push((note_id, offset_curve_points_view(&values)));
             }
         }
-        for (note_id, payload) in lowered.pitch {
+        for (note_id, payload) in lowered.pitch() {
             match payload {
                 LoweredPayload::PitchPoints(values) => report
                     .lowered_score_pitch
@@ -839,7 +841,7 @@ pub(crate) fn inspect_workspace_pins(
                 _ => {}
             }
         }
-        for (note_id, payload) in lowered.duration {
+        for (note_id, payload) in lowered.duration() {
             if let LoweredPayload::PhonemeDuration(values) = payload {
                 report.lowered_durations.push((
                     note_id,
@@ -1018,18 +1020,14 @@ impl SvsSession {
             }
             let (channel, payload) =
                 draft_payload(&item.draft, &item.track_id, &notes, &item.note_id)?;
-            if !slots.insert((
-                item.track_id.clone(),
-                item.note_id.clone(),
-                channel.as_str(),
-            )) {
+            if !slots.insert((item.track_id.clone(), item.note_id.clone(), channel.clone())) {
                 return Err(AppError::Rejected(
                     "同一音符同一手调通道在一批中只能出现一次".to_owned(),
                 ));
             }
             let ph = phonemes_closure(&notes, host);
             expressible(&notes, &ph, &item.note_id, &payload).map_err(map_lifecycle_error)?;
-            let descriptor = describe_payload(channel, &payload).map_err(map_lifecycle_error)?;
+            let descriptor = describe_payload(&channel, &payload).map_err(map_lifecycle_error)?;
             let base = derive_base(
                 &item.track_id,
                 &notes,
@@ -1042,7 +1040,8 @@ impl SvsSession {
             let base_digest = (host.digest)(&base);
 
             let existing = track.patches.iter().find(|patch| {
-                patch.note_id() == item.note_id && patch.pin_channel() == Some(channel)
+                patch.note_id() == item.note_id
+                    && patch.pin_channel().as_deref() == Some(channel.as_str())
             });
             if let Some(old) = existing {
                 let digest_current = adjudicate_one(
@@ -1308,5 +1307,62 @@ impl SvsSession {
             _ => PinDraft::PitchOffset(rescaled),
         };
         Ok(PinUpsert::new(track_id, old.note_id(), draft))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lowered_custom_buckets_do_not_mix_into_default_channels() {
+        let lowered = parhelion::pin_lifecycle::LoweredPins {
+            buckets: vec![
+                (
+                    "energy".to_owned(),
+                    vec![(
+                        "n1".to_owned(),
+                        LoweredPayload::ValuePoints(
+                            "energy".to_owned(),
+                            vec![(
+                                BigInt::from(0),
+                                Coord::new(BigInt::from(1), BigInt::from(2)),
+                            )],
+                        ),
+                    )],
+                ),
+                (
+                    pin_channel::PITCH.to_owned(),
+                    vec![(
+                        "n2".to_owned(),
+                        LoweredPayload::PitchPoints(vec![(
+                            BigInt::from(0),
+                            Pitch::Midi(Coord::new(BigInt::from(60), BigInt::from(1))),
+                        )]),
+                    )],
+                ),
+            ],
+        };
+
+        let custom = lowered.for_channel("energy");
+        assert_eq!(custom.len(), 1);
+        assert!(matches!(custom[0].1, LoweredPayload::ValuePoints(..)));
+
+        let pitch = lowered.pitch();
+        assert_eq!(pitch.len(), 1);
+        assert_eq!(pitch[0].0, "n2");
+        assert!(lowered.pitch_offset().is_empty());
+        assert!(lowered.duration().is_empty());
+    }
+
+    #[test]
+    fn value_points_payload_is_ignored_by_default_score_pitch_projection() {
+        let payload = LoweredPayload::ValuePoints("energy".to_owned(), Vec::new());
+        let projected = match payload {
+            LoweredPayload::PitchPoints(values) => Some(curve_points_view(&values)),
+            LoweredPayload::PitchCurve(_) => Some(Vec::new()),
+            _ => None,
+        };
+        assert!(projected.is_none());
     }
 }

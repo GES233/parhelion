@@ -3,8 +3,8 @@ mod common;
 use std::{cell::RefCell, collections::BTreeSet};
 
 use common::{
-    arguments, array, load_suite, object, replay_suite_with_id, required, string, svs::*, tag,
-    version, warp,
+    arguments, array, load_suite, object, replay_suite_with_id, required, string, svs::*, version,
+    warp,
 };
 use parhelion::{
     editing::command::execute_replay_default, phonology::phonology_ref::SegmentRef,
@@ -603,7 +603,7 @@ fn malformed_dispatch_inputs_fail_loudly() {
         call(
             "test",
             "NeumeCore.PinLifecycle.describePayload",
-            &json!([tag("unknownChannel", vec![]), tag("unknownPayload", vec![])]),
+            &json!(["unknownChannel", "unknownPayload"]),
         )
         .is_err()
     );

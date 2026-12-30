@@ -8,12 +8,12 @@ use parhelion::{
     gestures::{Gesture, GestureReport, MergeReport, MovedPin, plan_gesture, run_gesture},
     history::HistoryError,
     phonology::phonology_ref::SegmentRef,
-    pin::{PayloadSchema, PinNote, describe},
+    pin::{PinNote, describe, payload_schema},
     pin_lifecycle::{
-        CheckIssue, CheckOutcome, CheckStage, LifecycleError, LoweredPayload, PinBase, PinChannel,
-        PinPayload, ProbeInput, RepatchItemResult, RepatchItemStatus, SegmentDuration, SvsCommand,
-        SvsExtras, SvsHistory, SvsTrack, SvsWorkspace, checked_probe_track, derive_base,
-        mk_svs_patch, run_repatch, track_notes,
+        CheckIssue, CheckOutcome, CheckStage, LifecycleError, LoweredPayload, PinBase, PinPayload,
+        ProbeInput, RepatchItemResult, RepatchItemStatus, SegmentDuration, SvsCommand, SvsExtras,
+        SvsHistory, SvsTrack, SvsWorkspace, checked_probe_track, derive_base, mk_svs_patch,
+        pin_channel, run_repatch, track_notes,
     },
     pitch::Pitch,
     temporal::{anchor::Anchor, coord::Coord, op::Op},
@@ -301,13 +301,16 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
     let redone_track = history_track(&redone);
     let redone_notes = track_notes(redone_track);
     let anchor_version = redone_track.space.version;
+    let score_pitch_desc = describe(payload_schema::SCORE_PITCH_V2).expect("known schema");
+    let phoneme_duration_desc =
+        describe(payload_schema::PHONEME_DURATION_V2).expect("known schema");
     let pitch_base = derive_base(
         TRACK_ID,
         &redone_notes,
         None,
         None,
         "n1b",
-        &describe(PayloadSchema::ScorePitchV2),
+        &score_pitch_desc,
     )
     .unwrap();
     let duration_base = derive_base(
@@ -316,7 +319,7 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
         None,
         None,
         "n1b",
-        &describe(PayloadSchema::PhonemeDurationV2),
+        &phoneme_duration_desc,
     )
     .unwrap();
     let old_pitch_digest = stable_digest(&pitch_base);
@@ -325,7 +328,7 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
         "pitch_v1",
         TRACK_ID,
         "n1b",
-        PinChannel::Pitch,
+        pin_channel::PITCH,
         &old_pitch_digest,
         score_pitch_payload(),
         anchor_version,
@@ -334,7 +337,7 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
         "duration_v1",
         TRACK_ID,
         "n1b",
-        PinChannel::Duration,
+        pin_channel::DURATION,
         &old_duration_digest,
         duration_payload(1),
         anchor_version,
@@ -387,7 +390,7 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
         panic!("mounted pins should pass: {ready:?}");
     };
     assert_eq!(
-        lowered.pitch,
+        lowered.pitch(),
         vec![(
             "n1b".to_owned(),
             LoweredPayload::PitchPoints(vec![
@@ -397,13 +400,13 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
         )]
     );
     assert_eq!(
-        lowered.duration,
+        lowered.duration(),
         vec![(
             "n1b".to_owned(),
             LoweredPayload::PhonemeDuration(vec![(BigInt::from(0), BigInt::from(96))]),
         )]
     );
-    assert!(lowered.pitch_offset.is_empty());
+    assert!(lowered.pitch_offset().is_empty());
 
     // 6. merge 吸收带 pin 的 n1b：transport 只把锚点机械改为 n1，不重签底料。
     let merge = Gesture::MergeNotes {
@@ -417,13 +420,13 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
             moved_pins: vec![
                 MovedPin {
                     patch_id: "pitch_v1".to_owned(),
-                    channel: PinChannel::Pitch,
+                    channel: pin_channel::PITCH.to_owned(),
                     from_note_id: "n1b".to_owned(),
                     note_id: "n1".to_owned(),
                 },
                 MovedPin {
                     patch_id: "duration_v1".to_owned(),
-                    channel: PinChannel::Duration,
+                    channel: pin_channel::DURATION.to_owned(),
                     from_note_id: "n1b".to_owned(),
                     note_id: "n1".to_owned(),
                 },
@@ -490,7 +493,7 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
             track_id: TRACK_ID.to_owned(),
             patch_id: Some("pitch_v1".to_owned()),
             note_id: Some("n1".to_owned()),
-            channel: Some(PinChannel::Pitch),
+            channel: Some(pin_channel::PITCH.to_owned()),
             reason: LifecycleError::BaseChanged,
         },
         CheckIssue {
@@ -498,7 +501,7 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
             track_id: TRACK_ID.to_owned(),
             patch_id: Some("duration_v1".to_owned()),
             note_id: Some("n1".to_owned()),
-            channel: Some(PinChannel::Duration),
+            channel: Some(pin_channel::DURATION.to_owned()),
             reason: LifecycleError::BaseChanged,
         },
     ]);
@@ -539,22 +542,15 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
     );
     assert_eq!(plan.attaches.len(), 2);
     let merged_notes = track_notes(merged_track);
-    let fresh_pitch_base = derive_base(
-        TRACK_ID,
-        &merged_notes,
-        None,
-        None,
-        "n1",
-        &describe(PayloadSchema::ScorePitchV2),
-    )
-    .unwrap();
+    let fresh_pitch_base =
+        derive_base(TRACK_ID, &merged_notes, None, None, "n1", &score_pitch_desc).unwrap();
     let fresh_duration_base = derive_base(
         TRACK_ID,
         &merged_notes,
         None,
         None,
         "n1",
-        &describe(PayloadSchema::PhonemeDurationV2),
+        &phoneme_duration_desc,
     )
     .unwrap();
     assert_eq!(plan.attaches[0].pid(), "pitch_v2");
@@ -617,7 +613,7 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
         panic!("explicitly repatched pins should pass: {fixed:?}");
     };
     assert_eq!(
-        lowered.pitch,
+        lowered.pitch(),
         vec![(
             "n1".to_owned(),
             LoweredPayload::PitchPoints(vec![
@@ -627,7 +623,7 @@ fn vertical_slice_insert_edit_split_undo_redo_mount_conflict_repatch() {
         )]
     );
     assert_eq!(
-        lowered.duration,
+        lowered.duration(),
         vec![(
             "n1".to_owned(),
             LoweredPayload::PhonemeDuration(vec![(BigInt::from(0), BigInt::from(96))]),
@@ -724,15 +720,8 @@ fn degraded_repatch_reports_the_reason_and_commits_no_edge() {
     let (inserted, _) = inserted_history();
     let inserted_track = history_track(&inserted);
     let notes = track_notes(inserted_track);
-    let base = derive_base(
-        TRACK_ID,
-        &notes,
-        None,
-        None,
-        "n1",
-        &describe(PayloadSchema::ScorePitchV2),
-    )
-    .unwrap();
+    let score_pitch_desc = describe(payload_schema::SCORE_PITCH_V2).expect("known schema");
+    let base = derive_base(TRACK_ID, &notes, None, None, "n1", &score_pitch_desc).unwrap();
     let base_digest = stable_digest(&base);
     // 在 480 tick 的 n1 上合法；缩短后的左半只有 240 tick，300 将越界。
     let payload = PinPayload::ScorePitchV2(vec![(BigInt::from(300), Pitch::Midi(coord(64)))]);
@@ -740,7 +729,7 @@ fn degraded_repatch_reports_the_reason_and_commits_no_edge() {
         "too_far",
         TRACK_ID,
         "n1",
-        PinChannel::Pitch,
+        pin_channel::PITCH,
         &base_digest,
         payload.clone(),
         inserted_track.space.version,

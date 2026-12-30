@@ -3,9 +3,7 @@
 use num_traits::One;
 use parhelion::{
     output::*,
-    pin_lifecycle::{
-        AnchorError, OutputBase, OutputChannel, OutputPin, PacketValues, SegmentShape,
-    },
+    pin_lifecycle::{AnchorError, OutputBase, OutputPin, PacketValues, SegmentShape},
     temporal::coord::Coord,
 };
 use serde_json::{Value, json};
@@ -88,6 +86,10 @@ pub fn output_conflict_json(reason: &OutputConflictReason) -> Value {
         OutputConflictReason::InvalidOutputValues => {
             tag(&format!("{prefix}.invalidOutputValues"), vec![])
         }
+        OutputConflictReason::UnknownChannel(channel) => tag(
+            &format!("{prefix}.unknownChannel"),
+            vec![output_channel_json(channel)],
+        ),
         OutputConflictReason::ModelFailed(reason) => {
             tag(&format!("{prefix}.modelFailed"), vec![json!(reason)])
         }
@@ -111,7 +113,7 @@ pub fn output_entry_kind_json(kind: OutputEntryKind) -> Value {
 pub fn output_entry_json(entry: &OutputEntry) -> Value {
     json!({
         "kind": output_entry_kind_json(entry.kind),
-        "channel": output_channel_json(entry.channel),
+        "channel": output_channel_json(&entry.channel),
         "patchId": entry.patch_id,
         "noteId": entry.note_id,
         "reason": output_conflict_json(&entry.reason),
@@ -177,12 +179,12 @@ pub fn output_packet(value: &Value) -> Result<OutputPacket, String> {
 
 pub fn output_packet_json(packet: &OutputPacket) -> Value {
     json!({
-        "channel": output_channel_json(packet.channel),
+        "channel": output_channel_json(&packet.channel),
         "values": packet_values_json(&packet.values),
         "segments": packet.segments.iter().map(output_segment_json).collect::<Vec<_>>(),
         "entries": packet.entries.iter().map(output_entry_json).collect::<Vec<_>>(),
         "projections": packet.projections.iter().map(|(channel, table)| {
-            json!([output_channel_json(*channel), projection_table_json(table)])
+            json!([output_channel_json(channel), projection_table_json(table)])
         }).collect::<Vec<_>>(),
         "frameRate": coord_json(&packet.frame_rate),
         "frameOffset": integer_json(&packet.frame_offset),
@@ -231,6 +233,12 @@ pub fn output_conflict(value: &Value) -> Result<OutputConflictReason, String> {
         "NeumeCore.Output.OutputConflictReason.invalidOutputValues" => {
             let [] = tagged_arguments(value, name)?;
             Ok(OutputConflictReason::InvalidOutputValues)
+        }
+        "NeumeCore.Output.OutputConflictReason.unknownChannel" => {
+            let [channel] = tagged_arguments(value, name)?;
+            Ok(OutputConflictReason::UnknownChannel(output_channel(
+                channel,
+            )?))
         }
         "NeumeCore.Output.OutputConflictReason.modelFailed" => {
             let [reason] = tagged_arguments(value, name)?;
@@ -296,7 +304,7 @@ pub fn output_pin(value: &Value) -> Result<OutputPin, String> {
 pub fn output_pin_json(pin: &OutputPin) -> Value {
     json!({
         "patchId": pin.patch_id,
-        "channel": output_channel_json(pin.channel),
+        "channel": output_channel_json(&pin.channel),
         "baseDigest": pin.base_digest,
         "payload": output_payload_json(&pin.payload),
         "feature": output_feature_json(&pin.feature),
@@ -323,7 +331,7 @@ pub fn channel_pin_ref(value: &Value) -> Result<ChannelPinRef, String> {
 }
 
 pub fn channel_pin_ref_json(pin: &ChannelPinRef) -> Value {
-    json!({"noteId": pin.note_id, "schema": payload_schema_json(pin.schema)})
+    json!({"noteId": pin.note_id, "schema": payload_schema_json(&pin.schema)})
 }
 
 pub fn channel_pin_refs(value: &Value) -> Result<Vec<ChannelPinRef>, String> {
@@ -351,8 +359,8 @@ pub fn slot_patch_json(patch: &SlotPatch) -> Value {
     json!({
         "id": patch.id,
         "noteId": patch.note_id,
-        "channel": output_channel_json(patch.channel),
-        "schema": payload_schema_json(patch.schema),
+        "channel": output_channel_json(&patch.channel),
+        "schema": payload_schema_json(&patch.schema),
         "baseDigest": patch.base_digest,
         "payload": patch.payload.as_ref().map(output_payload_json),
         "feature": output_feature_json(&patch.feature),
@@ -396,7 +404,7 @@ pub fn extracted_output(value: &Value) -> Result<ExtractedOutput, String> {
 pub fn extracted_output_json(extracted: &ExtractedOutput) -> Value {
     json!({
         "regions": extracted.regions.iter().map(|((note, channel), region)| {
-            json!([[note, output_channel_json(*channel)], {
+            json!([[note, output_channel_json(channel)], {
                 "projection": output_projection_json(&region.projection),
                 "blocked": bool_json(region.blocked),
             }])
@@ -413,7 +421,7 @@ pub fn output_editor_error_json(error: &OutputEditorError) -> Value {
         }
         OutputEditorError::OutputRegionUnavailable(note, channel) => tag(
             &format!("{prefix}.outputRegionUnavailable"),
-            vec![json!(note), output_channel_json(*channel)],
+            vec![json!(note), output_channel_json(channel)],
         ),
         OutputEditorError::OutputContextChanged => {
             tag(&format!("{prefix}.outputContextChanged"), vec![])
@@ -469,10 +477,7 @@ fn shape_repr(shape: &SegmentShape) -> String {
 
 /// 与 Checks 的 `toString (repr base)` 布局逐字节一致。
 pub fn test_digest(base: &OutputBase) -> String {
-    let channel = match base.channel {
-        OutputChannel::Duration => "NeumeCore.Output.OutputChannel.duration",
-        OutputChannel::Pitch => "NeumeCore.Output.OutputChannel.pitch",
-    };
+    let channel = quoted(&base.channel);
     let segments = base
         .segments
         .iter()

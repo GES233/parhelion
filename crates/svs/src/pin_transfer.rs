@@ -2,6 +2,8 @@
 
 #![allow(clippy::too_many_arguments)]
 
+use std::sync::Arc;
+
 use num_bigint::BigInt;
 use num_traits::Zero;
 
@@ -65,40 +67,108 @@ impl PitchValue {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PointKind {
-    AbsolutePitch,
-    PitchOffset,
+pub type PointKind = PinChannel;
+
+pub mod point_kind {
+    pub const ABSOLUTE_PITCH: &str = "pitch";
+    pub const PITCH_OFFSET: &str = "pitch_offset";
 }
 
-impl PointKind {
-    pub fn channel(self) -> PinChannel {
-        match self {
-            Self::AbsolutePitch => PinChannel::Pitch,
-            Self::PitchOffset => PinChannel::PitchOffset,
-        }
-    }
+pub fn point_kind_channel(kind: &str) -> PinChannel {
+    kind.to_owned()
+}
 
-    pub fn encode(self, points: Points) -> Result<PinPayload, TransferError> {
-        match self {
-            Self::AbsolutePitch => points
-                .into_iter()
-                .map(|(offset, value)| match value {
-                    PitchValue::Absolute(pitch) => Ok((offset, pitch)),
-                    PitchValue::Offset(_) => Err(TransferError::InvalidPoints),
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map(PinPayload::ScorePitchV2),
-            Self::PitchOffset => points
-                .into_iter()
-                .map(|(offset, value)| match value {
-                    PitchValue::Offset(offset_value) => Ok((offset, offset_value)),
-                    PitchValue::Absolute(_) => Err(TransferError::InvalidPoints),
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map(PinPayload::PitchOffsetV2),
+pub type CodecDecode = Arc<dyn Fn(&PinPayload) -> Option<Points>>;
+pub type CodecEncode = Arc<dyn Fn(&Points) -> Option<PinPayload>>;
+
+pub struct Codec {
+    pub channel: PinChannel,
+    pub decode: CodecDecode,
+    pub encode: CodecEncode,
+}
+
+impl Clone for Codec {
+    fn clone(&self) -> Self {
+        Self {
+            channel: self.channel.clone(),
+            decode: self.decode.clone(),
+            encode: self.encode.clone(),
         }
     }
+}
+
+impl std::fmt::Debug for Codec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Codec")
+            .field("channel", &self.channel)
+            .finish()
+    }
+}
+
+pub fn absolute_codec() -> Codec {
+    Codec {
+        channel: pin_channel::PITCH.to_owned(),
+        decode: Arc::new(|p| match p {
+            PinPayload::ScorePitchV2(pts) => Some(
+                pts.iter()
+                    .map(|(o, v)| (o.clone(), PitchValue::Absolute(v.clone())))
+                    .collect(),
+            ),
+            _ => None,
+        }),
+        encode: Arc::new(|points: &Points| {
+            points
+                .iter()
+                .map(|(offset, value)| match value {
+                    PitchValue::Absolute(pitch) => Ok((offset.clone(), pitch.clone())),
+                    PitchValue::Offset(_) => Err(()),
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .ok()
+                .map(PinPayload::ScorePitchV2)
+        }),
+    }
+}
+
+pub fn offset_codec() -> Codec {
+    Codec {
+        channel: pin_channel::PITCH_OFFSET.to_owned(),
+        decode: Arc::new(|p| match p {
+            PinPayload::PitchOffsetV2(pts) => Some(
+                pts.iter()
+                    .map(|(o, v)| (o.clone(), PitchValue::Offset(v.clone())))
+                    .collect(),
+            ),
+            _ => None,
+        }),
+        encode: Arc::new(|points: &Points| {
+            points
+                .iter()
+                .map(|(offset, value)| match value {
+                    PitchValue::Offset(offset_value) => Ok((offset.clone(), offset_value.clone())),
+                    PitchValue::Absolute(_) => Err(()),
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .ok()
+                .map(PinPayload::PitchOffsetV2)
+        }),
+    }
+}
+
+pub fn default_codecs() -> Vec<Codec> {
+    vec![absolute_codec(), offset_codec()]
+}
+
+pub fn lookup_codec<'a>(codecs: &'a [Codec], channel: &str) -> Option<&'a Codec> {
+    codecs.iter().find(|codec| codec.channel == channel)
+}
+
+pub fn encode_point_kind(kind: &str, points: &Points, codecs: &[Codec]) -> Option<PinPayload> {
+    lookup_codec(codecs, kind).and_then(|codec| (codec.encode)(points))
+}
+
+pub fn encode_default(kind: &str, points: &Points) -> Option<PinPayload> {
+    encode_point_kind(kind, points, &default_codecs())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -589,29 +659,45 @@ pub fn extract(
     track: &SvsTrack,
     patch: &SvsPatch,
 ) -> Result<Slice, TransferError> {
-    let segment = match &patch.payload {
-        PinPayload::ScorePitchV2(points) => Slice {
-            kind: PointKind::AbsolutePitch,
-            points: points
-                .iter()
-                .map(|(offset, value)| (offset.clone(), PitchValue::Absolute(value.clone())))
-                .collect(),
-        },
-        PinPayload::PitchOffsetV2(points) => Slice {
-            kind: PointKind::PitchOffset,
-            points: points
-                .iter()
-                .map(|(offset, value)| (offset.clone(), PitchValue::Offset(value.clone())))
-                .collect(),
-        },
-        _ => return Err(TransferError::Unsupported(patch.pid())),
+    extract_with_codecs(
+        digest,
+        track,
+        patch,
+        &default_codecs(),
+        &default_curve_channels(),
+    )
+}
+
+pub fn extract_with(
+    digest: &BaseDigest<'_>,
+    track: &SvsTrack,
+    patch: &SvsPatch,
+    codecs: &[Codec],
+) -> Result<Slice, TransferError> {
+    extract_with_codecs(digest, track, patch, codecs, &default_curve_channels())
+}
+
+pub fn extract_with_codecs(
+    digest: &BaseDigest<'_>,
+    track: &SvsTrack,
+    patch: &SvsPatch,
+    codecs: &[Codec],
+    channels: &[SvsCurveSpec],
+) -> Result<Slice, TransferError> {
+    let codec = lookup_codec(codecs, &patch.channel)
+        .ok_or_else(|| TransferError::Unsupported(patch.pid()))?;
+    let points =
+        (codec.decode)(&patch.payload).ok_or_else(|| TransferError::Unsupported(patch.pid()))?;
+    let segment = Slice {
+        kind: patch.channel.clone(),
+        points,
     };
     let Anchor::Ordinal(anchor) = &patch.anchor else {
         return Err(TransferError::Unsupported(patch.pid()));
     };
     if anchor.refs != [patch.note_id()]
         || patch.track_id != track.id
-        || patch.pin_channel() != Some(segment.kind.channel())
+        || patch.pin_channel() != Some(segment.kind.clone())
         || !patch.aligned_in(&track.space)
         || !patch.semantics_implemented(&track.extras)
     {
@@ -620,8 +706,9 @@ pub fn extract(
     let notes = track_notes(track);
     let note = find_note(&notes, &patch.note_id())
         .ok_or_else(|| TransferError::Pin(LifecycleError::UnknownNote(patch.note_id())))?;
-    let support = inspect_support(digest, &track.id, &notes, None, None, patch)
-        .map_err(TransferError::Pin)?;
+    let support =
+        inspect_support_with_channels(digest, &track.id, &notes, None, None, patch, channels)
+            .map_err(TransferError::Pin)?;
     if support.decision() != Decision::Accepted {
         return Err(TransferError::StaleBase(patch.pid()));
     }
@@ -630,6 +717,15 @@ pub fn extract(
 }
 
 pub fn slice(digest: &BaseDigest<'_>, tag: &Tag) -> Result<Slice, TransferError> {
+    slice_with_codecs(digest, tag, &default_codecs(), &default_curve_channels())
+}
+
+pub fn slice_with_codecs(
+    digest: &BaseDigest<'_>,
+    tag: &Tag,
+    codecs: &[Codec],
+    channels: &[SvsCurveSpec],
+) -> Result<Slice, TransferError> {
     let track = tag
         .snapshot
         .fetch_track(&tag.source.track)
@@ -637,7 +733,7 @@ pub fn slice(digest: &BaseDigest<'_>, tag: &Tag) -> Result<Slice, TransferError>
     let patch = find_alive_patch(&track.patches, &tag.source.patch).ok_or_else(|| {
         TransferError::Pin(LifecycleError::PatchNotAlive(tag.source.patch.clone()))
     })?;
-    extract(digest, track, patch)
+    extract_with_codecs(digest, track, patch, codecs, channels)
 }
 
 pub fn accepts(tolerance: &Coord, reference: &Coord, observed: &Coord) -> bool {
@@ -752,7 +848,7 @@ fn duration_values(
     };
     if anchor.refs != [patch.note_id()]
         || patch.track_id != track.id
-        || patch.pin_channel() != Some(PinChannel::Duration)
+        || patch.pin_channel().as_deref() != Some(pin_channel::DURATION)
         || !patch.aligned_in(&track.space)
         || !patch.semantics_implemented(&track.extras)
     {
@@ -794,13 +890,13 @@ fn duration_values(
 fn read_target<Value>(
     track: &SvsTrack,
     request: &Request,
-    channel: PinChannel,
+    channel: &str,
     read_values: impl Fn(&SvsPatch) -> Result<Vec<Value>, TransferError>,
 ) -> Result<(Option<Address>, Vec<Value>), TransferError> {
     let mut patches = track
         .patches
         .iter()
-        .filter(|patch| patch.note_id() == request.note && patch.pin_channel() == Some(channel));
+        .filter(|patch| patch.note_id() == request.note && patch.channel == channel);
     let Some(old) = patches.next() else {
         return Ok((None, Vec::new()));
     };
@@ -822,7 +918,7 @@ fn prepare_replacement(
     track: &SvsTrack,
     previous: Option<Address>,
     dictionary: Option<&str>,
-    channel: PinChannel,
+    channel: &str,
     payload: PinPayload,
 ) -> Result<Prepared, TransferError> {
     let descriptor = describe_payload(channel, &payload).map_err(TransferError::Pin)?;
@@ -879,7 +975,7 @@ fn duration_plan(
     if original.phonemes != current.phonemes {
         return Err(TransferError::CorrespondenceMismatch(request.note.clone()));
     }
-    let (previous, prior) = read_target(track, request, PinChannel::Duration, |old| {
+    let (previous, prior) = read_target(track, request, pin_channel::DURATION, |old| {
         duration_values(digest, track, old, &current)
     })?;
     let moved = values
@@ -907,7 +1003,7 @@ fn duration_plan(
             track,
             previous,
             Some(&current.dictionary),
-            PinChannel::Duration,
+            pin_channel::DURATION,
             PinPayload::PhonemeDurationV2(combined),
         );
     }
@@ -918,7 +1014,7 @@ fn duration_plan(
         track,
         previous,
         Some(&current.dictionary),
-        PinChannel::Duration,
+        pin_channel::DURATION,
         PinPayload::PhonemeDurationV2(combined),
     )
 }
@@ -928,6 +1024,16 @@ pub fn prepare(
     session: &Session,
     request: &Request,
     probe: &Probe<'_>,
+) -> Result<Prepared, TransferError> {
+    prepare_with_codecs(digest, session, request, probe, &default_codecs())
+}
+
+pub fn prepare_with_codecs(
+    digest: &BaseDigest<'_>,
+    session: &Session,
+    request: &Request,
+    probe: &Probe<'_>,
+    codecs: &[Codec],
 ) -> Result<Prepared, TransferError> {
     let history = &session.history;
     if request.cursor != history.cursor {
@@ -964,8 +1070,8 @@ pub fn prepare(
             request,
         );
     }
-    let segment = extract(digest, source, patch)?;
-    let channel = segment.kind.channel();
+    let segment = extract_with_codecs(digest, source, patch, codecs, &default_curve_channels())?;
+    let channel = segment.kind.clone();
     let track = history
         .present
         .fetch_track(&request.track)
@@ -973,8 +1079,8 @@ pub fn prepare(
     let notes = track_notes(track);
     let note = find_note(&notes, &request.note)
         .ok_or_else(|| TransferError::Pin(LifecycleError::UnknownNote(request.note.clone())))?;
-    let (previous, prior) = read_target(track, request, channel, |old| {
-        Ok(extract(digest, track, old)?.points)
+    let (previous, prior) = read_target(track, request, &channel, |old| {
+        Ok(extract_with_codecs(digest, track, old, codecs, &default_curve_channels())?.points)
     })?;
     let merged = compose(
         &request.mode,
@@ -985,9 +1091,10 @@ pub fn prepare(
         |(_, left), (_, right)| left.same_domain(right),
     )?;
     validate(note, &merged)?;
-    let payload = segment.kind.encode(merged)?;
+    let payload =
+        encode_point_kind(&channel, &merged, codecs).ok_or(TransferError::InvalidPoints)?;
     prepare_replacement(
-        digest, &tag, request, track, previous, None, channel, payload,
+        digest, &tag, request, track, previous, None, &channel, payload,
     )
 }
 
@@ -1300,7 +1407,7 @@ mod tests {
             id,
             "lead",
             note,
-            PinChannel::Pitch,
+            pin_channel::PITCH.to_owned(),
             &format!("lead/{note}"),
             PinPayload::ScorePitchV2(
                 values
@@ -1372,7 +1479,7 @@ mod tests {
         assert!(accepts(&coord(0), &coord(3), &coord(3)));
         assert!(!accepts(&coord(0), &coord(3), &coord(4)));
         let reference = Slice {
-            kind: PointKind::AbsolutePitch,
+            kind: point_kind::ABSOLUTE_PITCH.to_owned(),
             points: vec![(
                 BigInt::from(0),
                 PitchValue::Absolute(Pitch::Midi(coord(60))),
@@ -1475,7 +1582,7 @@ mod tests {
                 Fact::Output {
                     track: "lead".to_owned(),
                     note: "a".to_owned(),
-                    channel: PinChannel::Pitch,
+                    channel: pin_channel::PITCH.to_owned(),
                 },
             ],
         };
@@ -1575,16 +1682,81 @@ mod tests {
         );
 
         let reference = Slice {
-            kind: PointKind::AbsolutePitch,
+            kind: point_kind::ABSOLUTE_PITCH.to_owned(),
             points: vec![(BigInt::from(0), midi)],
         };
         let observed = Slice {
-            kind: PointKind::AbsolutePitch,
+            kind: point_kind::ABSOLUTE_PITCH.to_owned(),
             points: vec![(BigInt::from(0), ratio)],
         };
         assert_eq!(
             matches_feature(&Acceptance::Within(coord(1000)), &reference, &observed),
             Ok(false)
+        );
+    }
+
+    #[test]
+    fn custom_codec_lookup_encode_and_extract_failures_are_explicit() {
+        let cent_codec = Codec {
+            channel: "cent_curve".to_owned(),
+            decode: Arc::new(|p| match p {
+                PinPayload::PitchOffsetV2(pts) => Some(
+                    pts.iter()
+                        .map(|(o, v)| (o.clone(), PitchValue::Offset(v.clone())))
+                        .collect(),
+                ),
+                _ => None,
+            }),
+            encode: Arc::new(|points: &Points| {
+                if points.is_empty() {
+                    None
+                } else {
+                    points
+                        .iter()
+                        .map(|(offset, value)| match value {
+                            PitchValue::Offset(v) => Some((offset.clone(), v.clone())),
+                            _ => None,
+                        })
+                        .collect::<Option<Vec<_>>>()
+                        .map(PinPayload::PitchOffsetV2)
+                }
+            }),
+        };
+        let custom_codecs = vec![cent_codec, offset_codec()];
+        let points = vec![(BigInt::from(5), PitchValue::Offset(coord(2)))];
+        assert!(encode_point_kind("cent_curve", &points, &custom_codecs).is_some());
+        assert_eq!(
+            encode_point_kind("unknown_kind", &points, &custom_codecs),
+            None
+        );
+        let bad_points = vec![(
+            BigInt::from(5),
+            PitchValue::Absolute(Pitch::Midi(coord(60))),
+        )];
+        assert_eq!(
+            encode_point_kind("cent_curve", &bad_points, &custom_codecs),
+            None
+        );
+
+        let track = Track::new(
+            "lead".to_owned(),
+            TrackKind::Vocal,
+            (),
+            SvsExtras::default(),
+        );
+        let p = pitch("p1", "a", &[(0, 60)], 0);
+        assert_eq!(
+            extract_with(&digest, &track, &p, &[offset_codec()]),
+            Err(TransferError::Unsupported("p1".to_owned()))
+        );
+        let mismatch_codec = Codec {
+            channel: "pitch".to_owned(),
+            decode: Arc::new(|_| None),
+            encode: Arc::new(|_| None),
+        };
+        assert_eq!(
+            extract_with(&digest, &track, &p, &[mismatch_codec]),
+            Err(TransferError::Unsupported("p1".to_owned()))
         );
     }
 }

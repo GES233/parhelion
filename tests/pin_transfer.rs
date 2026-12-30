@@ -13,8 +13,8 @@ use parhelion::{
     generic::dependency_graph::DependencyGraph,
     history::{HistoryError, NodeId},
     pin_lifecycle::{
-        LifecycleError, PinBase, PinChannel, PitchValue, SvsExtras, SvsHistory, SvsPatch,
-        SvsWorkspace, describe_payload, find_alive_patch, lower, resolve_pins,
+        LifecycleError, PinBase, PitchValue, SvsExtras, SvsHistory, SvsPatch, SvsWorkspace,
+        describe_payload, find_alive_patch, lower, pin_channel as channel_id, resolve_pins,
     },
     pin_transfer::*,
     pitch::Pitch,
@@ -169,17 +169,17 @@ fn generation(seed: u64) -> Result<Generation, String> {
             Fact::Output {
                 track: "lead".to_owned(),
                 note: "a".to_owned(),
-                channel: PinChannel::PitchOffset,
+                channel: channel_id::PITCH_OFFSET.to_owned(),
             },
             Fact::Output {
                 track: "lead".to_owned(),
                 note: "a".to_owned(),
-                channel: PinChannel::Pitch,
+                channel: channel_id::PITCH.to_owned(),
             },
             Fact::Output {
                 track: "lead".to_owned(),
                 note: "b".to_owned(),
-                channel: PinChannel::Pitch,
+                channel: channel_id::PITCH.to_owned(),
             },
         ],
     })

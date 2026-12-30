@@ -172,83 +172,35 @@ pub fn pin_note_json(note: &PinNote) -> Value {
 }
 
 pub fn pin_channel(value: &Value) -> Result<PinChannel, String> {
-    match tagged(value)? {
-        ("NeumeCore.PinLifecycle.PinChannel.pitch", []) => Ok(PinChannel::Pitch),
-        ("NeumeCore.PinLifecycle.PinChannel.pitchOffset", []) => Ok(PinChannel::PitchOffset),
-        ("NeumeCore.PinLifecycle.PinChannel.duration", []) => Ok(PinChannel::Duration),
-        (name, _) => Err(format!("unknown PinChannel constructor: `{name}`")),
-    }
+    string(value)
 }
 
-pub fn pin_channel_json(channel: PinChannel) -> Value {
-    let name = match channel {
-        PinChannel::Pitch => "pitch",
-        PinChannel::PitchOffset => "pitchOffset",
-        PinChannel::Duration => "duration",
-    };
-    tag(&format!("NeumeCore.PinLifecycle.PinChannel.{name}"), vec![])
+pub fn pin_channel_json(channel: impl AsRef<str>) -> Value {
+    Value::String(channel.as_ref().to_owned())
 }
 
 pub fn payload_schema(value: &Value) -> Result<PayloadSchema, String> {
-    match tagged(value)? {
-        ("NeumeCore.PayloadSchema.scorePitchV2", []) => Ok(PayloadSchema::ScorePitchV2),
-        ("NeumeCore.PayloadSchema.pitchOffsetV2", []) => Ok(PayloadSchema::PitchOffsetV2),
-        ("NeumeCore.PayloadSchema.phonemeDurationV2", []) => Ok(PayloadSchema::PhonemeDurationV2),
-        ("NeumeCore.PayloadSchema.pitchCurveV2", []) => Ok(PayloadSchema::PitchCurveV2),
-        ("NeumeCore.PayloadSchema.modelOutputV1", []) => Ok(PayloadSchema::ModelOutputV1),
-        (name, _) => Err(format!("unknown PayloadSchema constructor: `{name}`")),
-    }
+    string(value)
 }
 
-pub fn payload_schema_json(schema: PayloadSchema) -> Value {
-    let name = match schema {
-        PayloadSchema::ScorePitchV2 => "scorePitchV2",
-        PayloadSchema::PitchOffsetV2 => "pitchOffsetV2",
-        PayloadSchema::PhonemeDurationV2 => "phonemeDurationV2",
-        PayloadSchema::PitchCurveV2 => "pitchCurveV2",
-        PayloadSchema::ModelOutputV1 => "modelOutputV1",
-    };
-    tag(&format!("NeumeCore.PayloadSchema.{name}"), vec![])
+pub fn payload_schema_json(schema: impl AsRef<str>) -> Value {
+    Value::String(schema.as_ref().to_owned())
 }
 
 pub fn base_schema(value: &Value) -> Result<BaseSchema, String> {
-    match tagged(value)? {
-        ("NeumeCore.BaseSchema.scoreRegionV1", []) => Ok(BaseSchema::ScoreRegionV1),
-        ("NeumeCore.BaseSchema.phonemeCorrespondenceV1", []) => {
-            Ok(BaseSchema::PhonemeCorrespondenceV1)
-        }
-        ("NeumeCore.BaseSchema.modelOutputBaseV1", []) => Ok(BaseSchema::ModelOutputBaseV1),
-        (name, _) => Err(format!("unknown BaseSchema constructor: `{name}`")),
-    }
+    string(value)
 }
 
-pub fn base_schema_json(schema: BaseSchema) -> Value {
-    let name = match schema {
-        BaseSchema::ScoreRegionV1 => "scoreRegionV1",
-        BaseSchema::PhonemeCorrespondenceV1 => "phonemeCorrespondenceV1",
-        BaseSchema::ModelOutputBaseV1 => "modelOutputBaseV1",
-    };
-    tag(&format!("NeumeCore.BaseSchema.{name}"), vec![])
+pub fn base_schema_json(schema: impl AsRef<str>) -> Value {
+    Value::String(schema.as_ref().to_owned())
 }
 
-fn carrier(value: &Value) -> Result<Carrier, String> {
-    match tagged(value)? {
-        ("NeumeCore.Carrier.score", []) => Ok(Carrier::Score),
-        ("NeumeCore.Carrier.phonology", []) => Ok(Carrier::Phonology),
-        ("NeumeCore.Carrier.correspondence", []) => Ok(Carrier::Correspondence),
-        ("NeumeCore.Carrier.modelOutput", []) => Ok(Carrier::ModelOutput),
-        (name, _) => Err(format!("unknown Carrier constructor: `{name}`")),
-    }
+pub fn carrier(value: &Value) -> Result<Carrier, String> {
+    string(value)
 }
 
-fn carrier_json(carrier: Carrier) -> Value {
-    let name = match carrier {
-        Carrier::Score => "score",
-        Carrier::Phonology => "phonology",
-        Carrier::Correspondence => "correspondence",
-        Carrier::ModelOutput => "modelOutput",
-    };
-    tag(&format!("NeumeCore.Carrier.{name}"), vec![])
+pub fn carrier_json(carrier: impl AsRef<str>) -> Value {
+    Value::String(carrier.as_ref().to_owned())
 }
 
 pub fn descriptor(value: &Value) -> Result<Descriptor, String> {
@@ -262,28 +214,18 @@ pub fn descriptor(value: &Value) -> Result<Descriptor, String> {
 
 pub fn descriptor_json(descriptor: &Descriptor) -> Value {
     json!({
-        "payloadSchema": payload_schema_json(descriptor.payload_schema),
-        "baseSchema": base_schema_json(descriptor.base_schema),
-        "carrier": carrier_json(descriptor.carrier),
+        "payloadSchema": payload_schema_json(&descriptor.payload_schema),
+        "baseSchema": base_schema_json(&descriptor.base_schema),
+        "carrier": carrier_json(&descriptor.carrier),
     })
 }
 
 pub fn output_channel(value: &Value) -> Result<OutputChannel, String> {
-    match tagged(value)? {
-        ("NeumeCore.Output.OutputChannel.duration", []) => Ok(OutputChannel::Duration),
-        ("NeumeCore.Output.OutputChannel.pitch", []) => Ok(OutputChannel::Pitch),
-        (name, _) => Err(format!("unknown OutputChannel constructor: `{name}`")),
-    }
+    string(value)
 }
 
-pub fn output_channel_json(channel: OutputChannel) -> Value {
-    tag(
-        match channel {
-            OutputChannel::Duration => "NeumeCore.Output.OutputChannel.duration",
-            OutputChannel::Pitch => "NeumeCore.Output.OutputChannel.pitch",
-        },
-        vec![],
-    )
+pub fn output_channel_json(channel: impl AsRef<str>) -> Value {
+    Value::String(channel.as_ref().to_owned())
 }
 
 fn pitch_points(value: &Value) -> Result<Vec<(BigInt, Coord)>, String> {
@@ -431,7 +373,7 @@ pub fn output_base(value: &Value) -> Result<OutputBase, String> {
 
 pub fn output_base_json(base: &OutputBase) -> Value {
     json!({
-        "channel": output_channel_json(base.channel),
+        "channel": output_channel_json(&base.channel),
         "startFrame": integer_json(&base.start_frame),
         "endFrame": integer_json(&base.end_frame),
         "frameRate": coord_json(&base.frame_rate),
@@ -599,7 +541,7 @@ pub fn pin_payload_json(payload: &PinPayload) -> Value {
         } => tag(
             &format!("{prefix}.modelOutputV1"),
             vec![
-                output_channel_json(*channel),
+                output_channel_json(channel),
                 output_payload_json(payload),
                 output_feature_json(feature),
             ],
@@ -707,6 +649,83 @@ pub fn resolved_pin(value: &Value) -> Result<ResolvedPin, String> {
     })
 }
 
+fn lowered_curve_point(value: &Value) -> Result<LoweredCurvePoint, String> {
+    let fields = object(value)?;
+    Ok(LoweredCurvePoint {
+        tick: big_int(required(fields, "tick")?)?,
+        value: pitch(required(fields, "value")?)?,
+        handle_left: optional_offset_coord(required(fields, "handleLeft")?)?,
+        handle_right: optional_offset_coord(required(fields, "handleRight")?)?,
+    })
+}
+
+fn lowered_curve_point_json(point: &LoweredCurvePoint) -> Value {
+    json!({
+        "tick": integer_json(&point.tick),
+        "value": pitch_json(&point.value),
+        "handleLeft": optional_offset_coord_json(&point.handle_left),
+        "handleRight": optional_offset_coord_json(&point.handle_right),
+    })
+}
+
+pub fn lowered_payload(value: &Value) -> Result<LoweredPayload, String> {
+    let (name, _) = tagged(value)?;
+    let prefix = "NeumeCore.PinLifecycle.LoweredPayload";
+    match name {
+        "NeumeCore.PinLifecycle.LoweredPayload.pitchPoints" => {
+            let [points] = tagged_arguments(value, name)?;
+            Ok(LoweredPayload::PitchPoints(absolute_pitch_points(points)?))
+        }
+        "NeumeCore.PinLifecycle.LoweredPayload.pitchOffsets" => {
+            let [points] = tagged_arguments(value, name)?;
+            Ok(LoweredPayload::PitchOffsets(pitch_points(points)?))
+        }
+        "NeumeCore.PinLifecycle.LoweredPayload.pitchCurve" => {
+            let [points] = tagged_arguments(value, name)?;
+            Ok(LoweredPayload::PitchCurve(
+                array(points)?
+                    .iter()
+                    .map(lowered_curve_point)
+                    .collect::<Result<Vec<_>, _>>()?,
+            ))
+        }
+        "NeumeCore.PinLifecycle.LoweredPayload.phonemeDuration" => {
+            let [values] = tagged_arguments(value, name)?;
+            Ok(LoweredPayload::PhonemeDuration(
+                array(values)?
+                    .iter()
+                    .map(|entry| {
+                        let [index, duration] = arguments(entry)?;
+                        Ok((big_int(index)?, big_int(duration)?))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?,
+            ))
+        }
+        "NeumeCore.PinLifecycle.LoweredPayload.modelOutput" => {
+            let [pin] = tagged_arguments(value, name)?;
+            let fields = object(pin)?;
+            Ok(LoweredPayload::ModelOutput(Box::new(OutputPin {
+                patch_id: optional_string(required(fields, "patchId")?)?,
+                channel: output_channel(required(fields, "channel")?)?,
+                base_digest: string(required(fields, "baseDigest")?)?,
+                payload: output_payload(required(fields, "payload")?)?,
+                feature: output_feature(required(fields, "feature")?)?,
+                anchor_version: version(required(fields, "anchorVersion")?)?,
+            })))
+        }
+        "NeumeCore.PinLifecycle.LoweredPayload.valuePoints" => {
+            let [channel, points] = tagged_arguments(value, name)?;
+            Ok(LoweredPayload::ValuePoints(
+                pin_channel(channel)?,
+                pitch_points(points)?,
+            ))
+        }
+        _ => Err(format!(
+            "unknown LoweredPayload constructor: `{name}` (expected `{prefix}.*`)"
+        )),
+    }
+}
+
 pub fn lowered_payload_json(payload: &LoweredPayload) -> Value {
     let prefix = "NeumeCore.PinLifecycle.LoweredPayload";
     match payload {
@@ -721,17 +740,7 @@ pub fn lowered_payload_json(payload: &LoweredPayload) -> Value {
         LoweredPayload::PitchCurve(points) => tag(
             &format!("{prefix}.pitchCurve"),
             vec![Value::Array(
-                points
-                    .iter()
-                    .map(|point| {
-                        json!({
-                            "tick": integer_json(&point.tick),
-                            "value": pitch_json(&point.value),
-                            "handleLeft": optional_offset_coord_json(&point.handle_left),
-                            "handleRight": optional_offset_coord_json(&point.handle_right),
-                        })
-                    })
-                    .collect(),
+                points.iter().map(lowered_curve_point_json).collect(),
             )],
         ),
         LoweredPayload::PhonemeDuration(values) => tag(
@@ -747,29 +756,49 @@ pub fn lowered_payload_json(payload: &LoweredPayload) -> Value {
             &format!("{prefix}.modelOutput"),
             vec![json!({
                 "patchId": pin.patch_id,
-                "channel": output_channel_json(pin.channel),
+                "channel": output_channel_json(&pin.channel),
                 "baseDigest": pin.base_digest,
                 "payload": output_payload_json(&pin.payload),
                 "feature": output_feature_json(&pin.feature),
                 "anchorVersion": pin.anchor_version,
             })],
         ),
+        LoweredPayload::ValuePoints(channel, points) => tag(
+            &format!("{prefix}.valuePoints"),
+            vec![pin_channel_json(channel), pitch_points_json(points)],
+        ),
     }
 }
 
+pub fn lowered_pins(value: &Value) -> Result<LoweredPins, String> {
+    let fields = object(value)?;
+    Ok(LoweredPins {
+        buckets: array(required(fields, "buckets")?)?
+            .iter()
+            .map(|bucket| {
+                let [channel, entries] = arguments(bucket)?;
+                Ok((
+                    pin_channel(channel)?,
+                    array(entries)?
+                        .iter()
+                        .map(|entry| {
+                            let [id, payload] = arguments(entry)?;
+                            Ok((string(id)?, lowered_payload(payload)?))
+                        })
+                        .collect::<Result<Vec<_>, String>>()?,
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?,
+    })
+}
+
 pub fn lowered_pins_json(pins: &LoweredPins) -> Value {
-    let entries = |entries: &[(String, LoweredPayload)]| {
-        Value::Array(
-            entries
-                .iter()
-                .map(|(id, payload)| json!([id, lowered_payload_json(payload)]))
-                .collect(),
-        )
-    };
     json!({
-        "pitch": entries(&pins.pitch),
-        "pitchOffset": entries(&pins.pitch_offset),
-        "duration": entries(&pins.duration),
+        "buckets": pins.buckets.iter().map(|(channel, entries)| {
+            json!([channel, entries.iter().map(|(id, payload)| {
+                json!([id, lowered_payload_json(payload)])
+            }).collect::<Vec<_>>()])
+        }).collect::<Vec<_>>(),
     })
 }
 
@@ -782,7 +811,7 @@ pub fn frame_intent_json(intent: &FrameIntent) -> Value {
         } => tag(
             "NeumeCore.PinLifecycle.FrameIntent.point",
             vec![
-                pin_channel_json(*channel),
+                pin_channel_json(channel),
                 coord_json(frame),
                 pitch_value_json(value),
             ],
@@ -2136,15 +2165,28 @@ pub fn anchor_error_json(error: &AnchorError) -> Value {
 pub fn lifecycle_error_json(error: &LifecycleError) -> Value {
     let prefix = "NeumeCore.PinLifecycle.LifecycleError";
     match error {
+        LifecycleError::UnknownChannel(channel) => tag(
+            &format!("{prefix}.unknownChannel"),
+            vec![pin_channel_json(channel)],
+        ),
+        LifecycleError::DuplicateChannel(channel) => tag(
+            &format!("{prefix}.duplicateChannel"),
+            vec![pin_channel_json(channel)],
+        ),
+        LifecycleError::UnsupportedPayload => tag(&format!("{prefix}.unsupportedPayload"), vec![]),
+        LifecycleError::UnknownBaseSchema(schema) => tag(
+            &format!("{prefix}.unknownBaseSchema"),
+            vec![base_schema_json(schema)],
+        ),
         LifecycleError::DescriptorMismatch(schema) => tag(
             &format!("{prefix}.descriptorMismatch"),
-            vec![payload_schema_json(*schema)],
+            vec![payload_schema_json(schema)],
         ),
         LifecycleError::UnknownNote(id) => tag(&format!("{prefix}.unknownNote"), vec![json!(id)]),
         LifecycleError::UnknownTrack(id) => tag(&format!("{prefix}.unknownTrack"), vec![json!(id)]),
         LifecycleError::ChannelPayloadMismatch(channel, schema) => tag(
             &format!("{prefix}.channelPayloadMismatch"),
-            vec![pin_channel_json(*channel), payload_schema_json(*schema)],
+            vec![pin_channel_json(channel), payload_schema_json(schema)],
         ),
         LifecycleError::OutputExtractionRequired => {
             tag(&format!("{prefix}.outputExtractionRequired"), vec![])
@@ -2179,21 +2221,21 @@ pub fn lifecycle_error_json(error: &LifecycleError) -> Value {
         }
         LifecycleError::OutputBoundaryViolation(old, new) => tag(
             &format!("{prefix}.outputBoundaryViolation"),
-            vec![payload_schema_json(*old), payload_schema_json(*new)],
+            vec![payload_schema_json(old), payload_schema_json(new)],
         ),
         LifecycleError::PatchNotAlive(id) => {
             tag(&format!("{prefix}.patchNotAlive"), vec![json!(id)])
         }
         LifecycleError::AmbiguousOutputPins(channel, note_id) => tag(
             &format!("{prefix}.ambiguousOutputPins"),
-            vec![pin_channel_json(*channel), json!(note_id)],
+            vec![pin_channel_json(channel), json!(note_id)],
         ),
         LifecycleError::MissingPinSemantics => {
             tag(&format!("{prefix}.missingPinSemantics"), vec![])
         }
         LifecycleError::PinBaseSchemaMismatch(expected, actual) => tag(
             &format!("{prefix}.pinBaseSchemaMismatch"),
-            vec![base_schema_json(*expected), base_schema_json(*actual)],
+            vec![base_schema_json(expected), base_schema_json(actual)],
         ),
         LifecycleError::StalePin { expected, current } => tag(
             &format!("{prefix}.stalePin"),
@@ -2230,7 +2272,7 @@ pub fn projection_failure_json(error: &ProjectionFailure) -> Value {
         ),
         ProjectionFailure::Unsupported(schema) => tag(
             &format!("{prefix}.unsupported"),
-            vec![payload_schema_json(*schema)],
+            vec![payload_schema_json(schema)],
         ),
         ProjectionFailure::MissingStart(segment) => tag(
             &format!("{prefix}.missingStart"),
@@ -2303,7 +2345,7 @@ pub fn check_issue_json(issue: &CheckIssue) -> Value {
         "trackId": issue.track_id,
         "patchId": issue.patch_id,
         "noteId": issue.note_id,
-        "channel": issue.channel.map(pin_channel_json),
+        "channel": issue.channel.as_ref().map(pin_channel_json),
         "reason": lifecycle_error_json(&issue.reason),
     })
 }
@@ -2350,4 +2392,46 @@ pub fn repatch_plan_json(plan: &RepatchPlan) -> Value {
             json!({"patchId": result.patch_id, "status": status})
         }).collect::<Vec<_>>(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lowered_pins_buckets_and_new_error_variants_round_trip() {
+        let pins_json = json!({
+            "buckets": [["detune_curve", [["n1", tag(
+                "NeumeCore.PinLifecycle.LoweredPayload.valuePoints",
+                vec![json!("detune_curve"), json!([[10, 2]])],
+            )]]]]
+        });
+        let pins = lowered_pins(&pins_json).expect("decode LoweredPins");
+        assert_eq!(lowered_pins_json(&pins), pins_json);
+        assert_eq!(pins.for_channel("detune_curve").len(), 1);
+
+        let error_json = tag(
+            "NeumeCore.PinLifecycle.LifecycleError.unknownChannel",
+            vec![json!("unknown_curve")],
+        );
+        assert_eq!(
+            lifecycle_error_json(&LifecycleError::UnknownChannel("unknown_curve".to_owned())),
+            error_json
+        );
+        assert_eq!(
+            lifecycle_error_json(&LifecycleError::UnsupportedPayload),
+            tag(
+                "NeumeCore.PinLifecycle.LifecycleError.unsupportedPayload",
+                vec![]
+            )
+        );
+        assert_eq!(
+            payload_schema_json("custom_schema"),
+            Value::String("custom_schema".to_owned())
+        );
+        assert_eq!(
+            pin_channel(&json!("unknown_curve")),
+            Ok("unknown_curve".to_owned())
+        );
+    }
 }

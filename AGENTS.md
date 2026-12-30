@@ -23,7 +23,7 @@ rustup run 1.91.0 cargo clippy --workspace --all-targets --all-features --offlin
 rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取后的常规验证；首次
 构建仍需要可用的 crates.io registry。
 
-当前基线：**695/695**，即 `CoordWarp` **46/46**（43 op + 3 trace）、`Temporal`
+当前基线：**721/721**，即 `CoordWarp` **46/46**（43 op + 3 trace）、`Temporal`
 **95/95**（83 op + 12 trace）、`WarpProvider` **48/48**（14 op + 34 trace）、
 `History` **47/47**（14 op + 33 trace）、`Workspace` **52/52**（18 op + 34 trace）、
 `Resolve` **22/22**（6 op + 16 trace）、`Syllable` **10/10**（10 op）、
@@ -33,7 +33,7 @@ rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取�
 （71 trace）、`Output` **36/36**（36 trace）、`RuntimeSpec` **22/22**
 （15 op + 7 trace）、`Gestures` **15/15**（15 trace）、`Generic` **61/61**
 （61 trace）、`Anchor` **25/25**（25 trace）与 `GridAnchor` **24/24**
-（24 trace）、`GenerationGraph` **6/6**（6 trace），另有 145 项 Rust 单元测试（内核 126、宿主 8、应用 11）与 16 项应用层集成测试。NeumeCore 695 条向量已全部通过；
+（24 trace）、`GenerationGraph` **6/6**（6 trace）与 `CurveChannel` **26/26**（26 op），另有 178 项 Rust 单元测试（内核 157、宿主 8、应用 13）与 16 项应用层集成测试。NeumeCore 721 条向量已全部通过；
 `tests/vertical_slice.rs` 的 2 条跨层产品场景也已通过（保留重签、机械重定向、
 全降级零边、checkpoint 重放与失败隔离）。这些场景不能替代逐层向量。
 
@@ -42,7 +42,7 @@ rustup proxy，因此显式写法最稳妥。`--offline` 用于依赖已获取�
 ```text
 crates/temporal/      parhelion-temporal：精确 Coord、Warp、Op、Space、Anchor 与 Transport
 crates/history/       parhelion-history：泛型分支历史、checkpoint、squash、undo/redo 与恢复
-crates/generic/       parhelion-generic：Generic 协议（Anchor、Artifact、Cascade、
+crates/generic/       parhelion-generic：Generic 协议（Anchor、Artifact、Cascade、CascadeChain、Curve、CurveChannel、
                       CheckPipeline、ComputationView、ContentCache、DependencyGraph、
                       Intervention、Protocol、Repatch、StageGraph）与 pin_binding
 crates/editing/       parhelion-editing：WarpProvider、OperationArchive、Track、Workspace、
@@ -75,9 +75,10 @@ tests/generic.rs      Generic dispatcher、fixture 与套件验收
 tests/anchor.rs       Anchor dispatcher 与套件验收
 tests/grid_anchor.rs  GridAnchor dispatcher、fixture 历史与套件验收
 tests/generation_graph.rs  GenerationGraph 历史引用与分支恢复验收
+tests/curve_channel.rs CurveChannel dispatcher 与套件验收（通用曲线、注册表桶与多级链）
 tests/vertical_slice.rs 跨层产品场景：编辑、手势、undo/redo、pin 冲突与 repatch
 
-conformance/vectors/neumecore.json  签入的完整 695 条参考向量
+conformance/vectors/neumecore.json  签入的完整 721 条参考向量
 ```
 
 依赖方向由 workspace 强制：temporal、history、generic 无内核依赖；editing 依赖
@@ -117,7 +118,7 @@ temporal + history；svs 依赖前四者；根 parhelion 只做门面重导出�
 - 返回录制的 `expect` / `result` 代替真实内核调用；
 - 让常规测试读取相邻 checkout、调用 Lean/Python/Elixir 或访问网络。
 
-向量快照来自 NeumeCore 提交 `bc0bd7d`（Lean 4.36.0）。只有有意升级语义基线时，
+向量快照来自 NeumeCore 提交 `809a3e7`（Lean 4.36.0）。只有有意升级语义基线时，
 才在 NeumeCore checkout 重新生成，并同步更新来源提交与全部受影响实现：
 
 ```powershell
@@ -125,12 +126,12 @@ lake build
 lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/neumecore.json
 ```
 
-导出前参考侧必须 695/695 通过。不要为了让当前套件变绿而局部重导或裁剪文件。
+导出前参考侧必须 721/721 通过。不要为了让当前套件变绿而局部重导或裁剪文件。
 
 ## 5. 当前下一步
 
 M7 已完整通过：`Generic` 61 条、`Anchor` 25 条与 `GridAnchor` 24 条；精确音高
-基线已升级到 `Pitch` 14 条，当前为 695/695（`NoteContent.pitch`、
+基线已升级到 `Pitch` 14 条；随后曲线通道与模型输出阶段泛化基线（NeumeCore `809a3e7`）已接入，当前为 721/721（`CurveChannel` 26 条 op；`NoteContent.pitch`、
 `PinNote.pitch` 与绝对音高曲线保存精确 `Pitch`，偏移通道保存精确 `Coord`，
 应用层点视图携带 `PitchValue` 并由宿主在显示/音频/MIDI 边界显式投影）；
 首个跨层纵向验收也已由

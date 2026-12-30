@@ -150,7 +150,7 @@ fn report_json(report: &GestureReport) -> Value {
             vec![json!({
                 "movedPins": report.moved_pins.iter().map(|pin| json!({
                     "patchId": pin.patch_id,
-                    "channel": pin_channel_json(pin.channel),
+                    "channel": pin_channel_json(&pin.channel),
                     "fromNoteId": pin.from_note_id,
                     "noteId": pin.note_id,
                 })).collect::<Vec<_>>()

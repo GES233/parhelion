@@ -3,7 +3,9 @@
 //! 所有外部能力都通过显式回调传入；本模块不读取进程、全局状态或运行时。
 
 // 公共入口逐项对应 Lean 真值源的显式参数，不把语义上下文藏进全局状态。
-#![allow(clippy::too_many_arguments)]
+#![allow(clippy::too_many_arguments, clippy::result_large_err)]
+
+use std::sync::Arc;
 
 use num_bigint::BigInt;
 
@@ -13,17 +15,22 @@ use crate::{
         track::{DeadReason, EditPatch, Track, TrackElement},
         workspace::{Workspace, WorkspaceError},
     },
+    generic::curve_channel::RegistryError,
     history::{History, HistoryError, NodeId},
+    instances::{
+        duration_curve::duration_spec,
+        pitch_curve::{pitch_offset_spec, pitch_spec},
+    },
+    output::{default_output_stages, lookup_stage_spec},
     phonology::{
-        phonology_ref::{SegmentRef, members_of_unit, segment_of},
+        phonology_ref::{SegmentRef, members_of_unit},
         syllable::{Membership, SyllableItem, derive_groups},
     },
     pin::{
-        BaseSchema, Descriptor, PayloadSchema, PhonemeCorrespondenceV1, PinNote, ScoreRegionV1,
-        can_replace, derive_phoneme_correspondence_v1, derive_score_region_v1, describe,
-        lower_pitch_v2,
+        Descriptor, PhonemeCorrespondenceV1, PinNote, ScoreRegionV1, base_schema, can_replace,
+        derive_phoneme_correspondence_v1, derive_score_region_v1, payload_schema,
     },
-    pin_binding::{Evidence, check_or_redirect, inspect_aligned},
+    pin_binding::{Evidence, inspect_aligned},
     pitch::Pitch,
     temporal::{
         anchor::{Anchor, Ordinal},
@@ -33,40 +40,36 @@ use crate::{
     },
 };
 
+pub use crate::pin::{
+    BaseSchema, Carrier, PayloadSchema, model_output_descriptor, phoneme_duration_descriptor,
+    pitch_curve_descriptor, pitch_offset_descriptor, score_pitch_descriptor,
+};
+
 pub const SUPPORT_ANCHOR_VERSION: u64 = 1;
 pub const SCORE_REGION_ANCHOR_KEY: &str = "svs.scoreRegionV1";
 pub const PHONEME_CORRESPONDENCE_ANCHOR_KEY: &str = "svs.phonemeCorrespondenceV1";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PinChannel {
-    Pitch,
-    PitchOffset,
-    Duration,
+pub type PinChannel = String;
+
+pub mod pin_channel {
+    pub const PITCH: &str = "pitch";
+    pub const PITCH_OFFSET: &str = "pitch_offset";
+    pub const DURATION: &str = "duration";
 }
 
-impl PinChannel {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Pitch => "pitch",
-            Self::PitchOffset => "pitch_offset",
-            Self::Duration => "duration",
-        }
-    }
+pub type OutputChannel = String;
 
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "pitch" => Some(Self::Pitch),
-            "pitch_offset" => Some(Self::PitchOffset),
-            "duration" => Some(Self::Duration),
-            _ => None,
-        }
-    }
+pub mod output_channel {
+    pub const DURATION: &str = "duration";
+    pub const PITCH: &str = "pitch";
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OutputChannel {
-    Duration,
-    Pitch,
+pub fn curve_registry_error(error: RegistryError) -> LifecycleError {
+    match error {
+        RegistryError::UnknownChannel(channel) => LifecycleError::UnknownChannel(channel),
+        RegistryError::DuplicateChannel(channel) => LifecycleError::DuplicateChannel(channel),
+        RegistryError::UnsupportedPayload => LifecycleError::UnsupportedPayload,
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -90,22 +93,22 @@ pub enum PacketValues {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OutputBase {
+pub struct OutputBase<Values = PacketValues> {
     pub channel: OutputChannel,
     pub start_frame: BigInt,
     pub end_frame: BigInt,
     pub frame_rate: Coord,
     pub segments: Vec<SegmentShape>,
-    pub values: PacketValues,
+    pub values: Values,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OutputPin {
+pub struct OutputPin<Values = PacketValues, Payload = OutputPayload> {
     pub patch_id: Option<String>,
     pub channel: OutputChannel,
     pub base_digest: String,
-    pub payload: OutputPayload,
-    pub feature: Option<Box<(OutputBase, Coord)>>,
+    pub payload: Payload,
+    pub feature: Option<Box<(OutputBase<Values>, Coord)>>,
     pub anchor_version: u64,
 }
 
@@ -139,12 +142,13 @@ pub enum PinPayload {
 impl PinPayload {
     pub fn schema(&self) -> PayloadSchema {
         match self {
-            Self::ScorePitchV2(_) => PayloadSchema::ScorePitchV2,
-            Self::PitchOffsetV2(_) => PayloadSchema::PitchOffsetV2,
-            Self::PitchCurveV2(_) => PayloadSchema::PitchCurveV2,
-            Self::PhonemeDurationV2(_) => PayloadSchema::PhonemeDurationV2,
-            Self::ModelOutputV1 { .. } => PayloadSchema::ModelOutputV1,
+            Self::ScorePitchV2(_) => payload_schema::SCORE_PITCH_V2,
+            Self::PitchOffsetV2(_) => payload_schema::PITCH_OFFSET_V2,
+            Self::PitchCurveV2(_) => payload_schema::PITCH_CURVE_V2,
+            Self::PhonemeDurationV2(_) => payload_schema::PHONEME_DURATION_V2,
+            Self::ModelOutputV1 { .. } => payload_schema::MODEL_OUTPUT_V1,
         }
+        .to_owned()
     }
 
     pub fn is_model_output(&self) -> bool {
@@ -161,9 +165,10 @@ pub enum PinBase {
 impl PinBase {
     pub fn schema(&self) -> BaseSchema {
         match self {
-            Self::ScoreRegionV1(_) => BaseSchema::ScoreRegionV1,
-            Self::PhonemeCorrespondenceV1(_) => BaseSchema::PhonemeCorrespondenceV1,
+            Self::ScoreRegionV1(_) => base_schema::SCORE_REGION_V1,
+            Self::PhonemeCorrespondenceV1(_) => base_schema::PHONEME_CORRESPONDENCE_V1,
         }
+        .to_owned()
     }
 }
 
@@ -185,10 +190,6 @@ pub type SvsPatch = EditPatch<PinPayload>;
 pub type SvsCommand = Command<PinNote, (), SvsExtras, PinPayload>;
 pub type SvsHistory = History<SvsWorkspace, SvsCommand>;
 
-/// SVS patch 的只读视图方法。
-///
-/// `EditPatch` 定义在编辑层 crate，SVS 不能为它添加固有 `impl`；这些方法因此作为
-/// 扩展 trait 留在领域层。
 pub trait SvsPatchExt {
     fn pin_channel(&self) -> Option<PinChannel>;
     fn semantics_implemented(&self, extras: &SvsExtras) -> bool;
@@ -196,7 +197,7 @@ pub trait SvsPatchExt {
 
 impl SvsPatchExt for EditPatch<PinPayload> {
     fn pin_channel(&self) -> Option<PinChannel> {
-        PinChannel::parse(&self.channel)
+        Some(self.channel.clone())
     }
 
     fn semantics_implemented(&self, extras: &SvsExtras) -> bool {
@@ -204,11 +205,15 @@ impl SvsPatchExt for EditPatch<PinPayload> {
     }
 }
 
+pub fn svs_pin_channel(patch: &SvsPatch) -> PinChannel {
+    patch.channel.clone()
+}
+
 pub fn mk_svs_patch(
     id: &str,
     track_id: &str,
     note_id: &str,
-    channel: PinChannel,
+    channel: impl Into<String>,
     base_digest: &str,
     payload: PinPayload,
     at_version: u64,
@@ -221,7 +226,7 @@ pub fn mk_svs_patch(
             adjacent: false,
             at_version,
         }),
-        channel: channel.as_str().to_owned(),
+        channel: channel.into(),
         base_digest: base_digest.to_owned(),
         anchor_version: SUPPORT_ANCHOR_VERSION,
         payload,
@@ -249,6 +254,10 @@ pub enum AnchorError {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LifecycleError {
+    UnknownChannel(String),
+    DuplicateChannel(String),
+    UnsupportedPayload,
+    UnknownBaseSchema(BaseSchema),
     DescriptorMismatch(PayloadSchema),
     UnknownNote(String),
     UnknownTrack(String),
@@ -294,48 +303,219 @@ pub type BaseDigest<'a> = dyn Fn(&PinBase) -> String + 'a;
 pub type NotePhonemes<'a, Ph> = dyn Fn(&str) -> Option<Vec<Ph>> + 'a;
 pub type SupportEvidence = Evidence<String, String, LifecycleError>;
 
-pub fn output_matches_pin_channel(channel: PinChannel, output: OutputChannel) -> bool {
-    matches!(
-        (channel, output),
-        (PinChannel::Pitch, OutputChannel::Pitch) | (PinChannel::Duration, OutputChannel::Duration)
-    )
+fn no_phoneme_length(_: &str) -> Option<usize> {
+    None
+}
+
+fn no_segment_start(_: &SegmentRef) -> Option<Coord> {
+    None
+}
+
+pub struct CurveChannelContext<'a> {
+    pub track_id: String,
+    pub notes: Vec<PinNote>,
+    pub voicebank_digest: Option<String>,
+    pub phonology_digest: Option<String>,
+    pub phoneme_length: &'a dyn Fn(&str) -> Option<usize>,
+    pub warp: Warp,
+    pub start_of: &'a dyn Fn(&SegmentRef) -> Option<Coord>,
+    pub patch_id: String,
+    pub base_digest: String,
+    pub anchor_version: u64,
+}
+
+impl<'a> Default for CurveChannelContext<'a> {
+    fn default() -> Self {
+        Self {
+            track_id: String::new(),
+            notes: Vec::new(),
+            voicebank_digest: None,
+            phonology_digest: None,
+            phoneme_length: &no_phoneme_length,
+            warp: Warp::Identity,
+            start_of: &no_segment_start,
+            patch_id: String::new(),
+            base_digest: String::new(),
+            anchor_version: SUPPORT_ANCHOR_VERSION,
+        }
+    }
+}
+
+impl Clone for CurveChannelContext<'_> {
+    fn clone(&self) -> Self {
+        Self {
+            track_id: self.track_id.clone(),
+            notes: self.notes.clone(),
+            voicebank_digest: self.voicebank_digest.clone(),
+            phonology_digest: self.phonology_digest.clone(),
+            phoneme_length: self.phoneme_length,
+            warp: self.warp.clone(),
+            start_of: self.start_of,
+            patch_id: self.patch_id.clone(),
+            base_digest: self.base_digest.clone(),
+            anchor_version: self.anchor_version,
+        }
+    }
+}
+
+pub type SpecMatches = Arc<dyn Fn(&PinPayload) -> bool>;
+pub type SpecDescribe = Arc<dyn Fn(&PinPayload) -> Result<Descriptor, LifecycleError>>;
+pub type SpecDeriveBase =
+    Arc<dyn Fn(&CurveChannelContext<'_>, &str, &Descriptor) -> Result<PinBase, LifecycleError>>;
+pub type SpecExpressible =
+    Arc<dyn Fn(&CurveChannelContext<'_>, &str, &PinPayload) -> Result<(), LifecycleError>>;
+pub type SpecRedirect =
+    Arc<dyn Fn(&CurveChannelContext<'_>, &str, &PinPayload) -> Option<PinPayload>>;
+pub type SpecLower = Arc<
+    dyn Fn(&CurveChannelContext<'_>, &str, &PinPayload) -> Result<LoweredPayload, LifecycleError>,
+>;
+pub type SpecMergeBucket = Arc<
+    dyn Fn(
+        &[(String, LoweredPayload)],
+        &str,
+        &LoweredPayload,
+    ) -> Result<Vec<(String, LoweredPayload)>, LifecycleError>,
+>;
+pub type SpecProjectFrames = Arc<
+    dyn Fn(
+        &CurveChannelContext<'_>,
+        &str,
+        &PinPayload,
+    ) -> Result<Vec<FrameIntent>, ProjectionFailure>,
+>;
+
+pub struct SvsCurveSpec {
+    pub id: PinChannel,
+    pub matches: SpecMatches,
+    pub describe: SpecDescribe,
+    pub derive_base: SpecDeriveBase,
+    pub support_anchor_key: String,
+    pub expressible: SpecExpressible,
+    pub redirect: SpecRedirect,
+    pub lower: SpecLower,
+    pub merge_bucket: SpecMergeBucket,
+    pub project_frames: SpecProjectFrames,
+    pub requires_probe: bool,
+    pub is_model_output: Arc<dyn Fn(&PinPayload) -> bool>,
+}
+
+impl Clone for SvsCurveSpec {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id.clone(),
+            matches: self.matches.clone(),
+            describe: self.describe.clone(),
+            derive_base: self.derive_base.clone(),
+            support_anchor_key: self.support_anchor_key.clone(),
+            expressible: self.expressible.clone(),
+            redirect: self.redirect.clone(),
+            lower: self.lower.clone(),
+            merge_bucket: self.merge_bucket.clone(),
+            project_frames: self.project_frames.clone(),
+            requires_probe: self.requires_probe,
+            is_model_output: self.is_model_output.clone(),
+        }
+    }
+}
+
+impl std::fmt::Debug for SvsCurveSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SvsCurveSpec")
+            .field("id", &self.id)
+            .field("support_anchor_key", &self.support_anchor_key)
+            .field("requires_probe", &self.requires_probe)
+            .finish()
+    }
+}
+
+pub type BaseProvider =
+    Arc<dyn Fn(&CurveChannelContext<'_>, &str) -> Result<PinBase, LifecycleError>>;
+
+pub fn assoc_lookup<'a, K: PartialEq, V>(xs: &'a [(K, V)], key: &K) -> Option<&'a V> {
+    xs.iter()
+        .find(|(candidate, _)| candidate == key)
+        .map(|(_, v)| v)
+}
+
+pub fn assoc_put<K: PartialEq + Clone, V: Clone>(xs: &[(K, V)], key: K, value: V) -> Vec<(K, V)> {
+    let mut out = xs.to_vec();
+    if let Some((_, current)) = out.iter_mut().find(|(candidate, _)| *candidate == key) {
+        *current = value;
+    } else {
+        out.push((key, value));
+    }
+    out
+}
+
+pub fn lookup_bucket<Target: Clone, Lowered: Clone>(
+    buckets: &[(String, Vec<(Target, Lowered)>)],
+    channel: &str,
+) -> Vec<(Target, Lowered)> {
+    assoc_lookup(buckets, &channel.to_owned())
+        .cloned()
+        .unwrap_or_default()
+}
+
+pub fn resolve_spec<'a>(
+    channels: &'a [SvsCurveSpec],
+    channel: &str,
+) -> Result<&'a SvsCurveSpec, LifecycleError> {
+    let mut matching = channels.iter().filter(|spec| spec.id == channel);
+    let Some(first) = matching.next() else {
+        return Err(LifecycleError::UnknownChannel(channel.to_owned()));
+    };
+    if matching.next().is_some() {
+        return Err(LifecycleError::DuplicateChannel(channel.to_owned()));
+    }
+    Ok(first)
+}
+
+pub fn find_for_payload<'a>(
+    channels: &'a [SvsCurveSpec],
+    payload: &PinPayload,
+) -> Result<&'a SvsCurveSpec, LifecycleError> {
+    let mut matching = channels.iter().filter(|spec| (spec.matches)(payload));
+    let Some(first) = matching.next() else {
+        return Err(LifecycleError::UnsupportedPayload);
+    };
+    if matching.next().is_some() {
+        return Err(LifecycleError::DuplicateChannel(first.id.clone()));
+    }
+    Ok(first)
+}
+
+pub fn default_curve_channels() -> Vec<SvsCurveSpec> {
+    vec![pitch_spec(), pitch_offset_spec(), duration_spec()]
+}
+
+pub fn output_matches_pin_channel(pin_ch: impl AsRef<str>, out_ch: impl AsRef<str>) -> bool {
+    output_matches_pin_channel_with_stages(pin_ch, out_ch, &default_output_stages())
+}
+
+pub fn output_matches_pin_channel_with_stages(
+    pin_ch: impl AsRef<str>,
+    out_ch: impl AsRef<str>,
+    stages: &[crate::output::OutputStageSpec<PacketValues, OutputPayload>],
+) -> bool {
+    lookup_stage_spec(stages, out_ch.as_ref())
+        .and_then(|spec| spec.pin_channel.as_deref())
+        .is_some_and(|pin| pin == pin_ch.as_ref())
 }
 
 pub fn describe_payload(
-    channel: PinChannel,
+    channel: impl AsRef<str>,
     payload: &PinPayload,
 ) -> Result<Descriptor, LifecycleError> {
-    let accepted = matches!(
-        (channel, payload),
-        (PinChannel::Pitch, PinPayload::ScorePitchV2(_))
-            | (PinChannel::PitchOffset, PinPayload::PitchOffsetV2(_))
-            | (PinChannel::Pitch, PinPayload::PitchCurveV2(_))
-            | (PinChannel::Duration, PinPayload::PhonemeDurationV2(_))
-            | (
-                PinChannel::Pitch,
-                PinPayload::ModelOutputV1 {
-                    channel: OutputChannel::Pitch,
-                    payload: OutputPayload::Pitch(_),
-                    ..
-                }
-            )
-            | (
-                PinChannel::Duration,
-                PinPayload::ModelOutputV1 {
-                    channel: OutputChannel::Duration,
-                    payload: OutputPayload::Duration(_),
-                    feature: None,
-                }
-            )
-    );
-    if accepted {
-        Ok(describe(payload.schema()))
-    } else {
-        Err(LifecycleError::ChannelPayloadMismatch(
-            channel,
-            payload.schema(),
-        ))
-    }
+    describe_payload_with_channels(channel, payload, &default_curve_channels())
+}
+
+pub fn describe_payload_with_channels(
+    channel: impl AsRef<str>,
+    payload: &PinPayload,
+    channels: &[SvsCurveSpec],
+) -> Result<Descriptor, LifecycleError> {
+    let spec = resolve_spec(channels, channel.as_ref())?;
+    (spec.describe)(payload)
 }
 
 pub fn find_note<'a>(notes: &'a [PinNote], note_id: &str) -> Option<&'a PinNote> {
@@ -380,6 +560,77 @@ pub fn ensure_phonology_digest(
     }
 }
 
+pub fn derive_base_with(
+    providers: &[(BaseSchema, BaseProvider)],
+    ctx: &CurveChannelContext<'_>,
+    note_id: &str,
+    desc: &Descriptor,
+) -> Result<PinBase, LifecycleError> {
+    match providers
+        .iter()
+        .find(|(schema, _)| *schema == desc.base_schema)
+    {
+        Some((_, derive)) => derive(ctx, note_id),
+        None => Err(LifecycleError::UnknownBaseSchema(desc.base_schema.clone())),
+    }
+}
+
+pub fn default_base_providers() -> Vec<(BaseSchema, BaseProvider)> {
+    vec![
+        (
+            base_schema::SCORE_REGION_V1.to_owned(),
+            Arc::new(|ctx: &CurveChannelContext<'_>, note_id: &str| {
+                find_note(&ctx.notes, note_id)
+                    .map(|note| PinBase::ScoreRegionV1(derive_score_region_v1(&ctx.track_id, note)))
+                    .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))
+            }),
+        ),
+        (
+            base_schema::PHONEME_CORRESPONDENCE_V1.to_owned(),
+            Arc::new(|ctx: &CurveChannelContext<'_>, note_id: &str| {
+                ensure_phonology_digest(
+                    &ctx.track_id,
+                    ctx.voicebank_digest.as_deref(),
+                    ctx.phonology_digest.as_deref(),
+                )?;
+                let memberships = memberships_of(&ctx.notes);
+                match (
+                    find_note(&ctx.notes, note_id),
+                    find_membership(&memberships, note_id),
+                ) {
+                    (Some(note), Some(membership)) => {
+                        let member_ids = members_of_unit(&membership.head_id, &memberships)
+                            .into_iter()
+                            .map(|membership| membership.id)
+                            .collect::<Vec<_>>();
+                        let members = member_ids
+                            .iter()
+                            .filter_map(|id| find_note(&ctx.notes, id))
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        Ok(PinBase::PhonemeCorrespondenceV1(
+                            derive_phoneme_correspondence_v1(
+                                &ctx.track_id,
+                                note,
+                                membership,
+                                &members,
+                                ctx.phonology_digest.clone(),
+                            ),
+                        ))
+                    }
+                    _ => Err(LifecycleError::UnknownNote(note_id.to_owned())),
+                }
+            }),
+        ),
+        (
+            base_schema::MODEL_OUTPUT_BASE_V1.to_owned(),
+            Arc::new(|_: &CurveChannelContext<'_>, _: &str| {
+                Err(LifecycleError::OutputExtractionRequired)
+            }),
+        ),
+    ]
+}
+
 pub fn derive_base(
     track_id: &str,
     notes: &[PinNote],
@@ -388,42 +639,14 @@ pub fn derive_base(
     note_id: &str,
     descriptor: &Descriptor,
 ) -> Result<PinBase, LifecycleError> {
-    match descriptor.base_schema {
-        BaseSchema::ModelOutputBaseV1 => Err(LifecycleError::OutputExtractionRequired),
-        BaseSchema::ScoreRegionV1 => find_note(notes, note_id)
-            .map(|note| PinBase::ScoreRegionV1(derive_score_region_v1(track_id, note)))
-            .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned())),
-        BaseSchema::PhonemeCorrespondenceV1 => {
-            ensure_phonology_digest(track_id, voicebank_digest, phonology_digest)?;
-            let memberships = memberships_of(notes);
-            match (
-                find_note(notes, note_id),
-                find_membership(&memberships, note_id),
-            ) {
-                (Some(note), Some(membership)) => {
-                    let member_ids = members_of_unit(&membership.head_id, &memberships)
-                        .into_iter()
-                        .map(|membership| membership.id)
-                        .collect::<Vec<_>>();
-                    let members = member_ids
-                        .iter()
-                        .filter_map(|id| find_note(notes, id))
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    Ok(PinBase::PhonemeCorrespondenceV1(
-                        derive_phoneme_correspondence_v1(
-                            track_id,
-                            note,
-                            membership,
-                            &members,
-                            phonology_digest.map(str::to_owned),
-                        ),
-                    ))
-                }
-                _ => Err(LifecycleError::UnknownNote(note_id.to_owned())),
-            }
-        }
-    }
+    let ctx = CurveChannelContext {
+        track_id: track_id.to_owned(),
+        notes: notes.to_vec(),
+        voicebank_digest: voicebank_digest.map(str::to_owned),
+        phonology_digest: phonology_digest.map(str::to_owned),
+        ..Default::default()
+    };
+    derive_base_with(&default_base_providers(), &ctx, note_id, descriptor)
 }
 
 pub fn mount_base(
@@ -438,7 +661,7 @@ pub fn mount_base(
     match explicit_base {
         Some(base) if base.schema() == descriptor.base_schema => Ok(base.clone()),
         Some(base) => Err(LifecycleError::PinBaseSchemaMismatch(
-            descriptor.base_schema,
+            descriptor.base_schema.clone(),
             base.schema(),
         )),
         None => derive_base(
@@ -452,7 +675,7 @@ pub fn mount_base(
     }
 }
 
-pub(crate) fn check_pitch_offsets(
+pub fn check_pitch_offsets(
     note_id: &str,
     span: &BigInt,
     offsets: impl IntoIterator<Item = BigInt>,
@@ -469,13 +692,12 @@ pub(crate) fn check_pitch_offsets(
     Ok(())
 }
 
-fn check_duration_values<Ph>(
+pub fn check_duration_v2_length(
     note_id: &str,
     membership: &Membership,
-    sequence: &[Ph],
+    seq_len: u64,
     values: &[SegmentDuration],
 ) -> Result<(), LifecycleError> {
-    let len = u64::try_from(sequence.len()).unwrap_or(u64::MAX);
     for value in values {
         if value.duration_tick <= BigInt::from(0) {
             return Err(LifecycleError::InvalidDurationValue(
@@ -490,14 +712,36 @@ fn check_duration_values<Ph>(
                 reference: value.segment.clone(),
             });
         }
-        if value.segment.index >= len {
+        if value.segment.index >= seq_len {
             return Err(LifecycleError::PhonemeIndexOutOfRange {
                 index: value.segment.index,
-                len,
+                len: seq_len,
             });
         }
     }
     Ok(())
+}
+
+pub fn frame_at_warp(warp: &Warp, tick: &Coord) -> Result<Coord, ProjectionFailure> {
+    warp.eval_at(tick)
+        .ok_or_else(|| ProjectionFailure::Uncovered(tick.clone()))
+}
+
+pub fn put_curve_bucket(
+    channel: &str,
+    bucket: &[(String, LoweredPayload)],
+    target: &str,
+    value: &LoweredPayload,
+) -> Result<Vec<(String, LoweredPayload)>, LifecycleError> {
+    if let Some((_, previous)) = bucket.iter().find(|(id, _)| id == target)
+        && (previous.is_model_output() || value.is_model_output())
+    {
+        return Err(LifecycleError::AmbiguousOutputPins(
+            channel.to_owned(),
+            target.to_owned(),
+        ));
+    }
+    Ok(assoc_put(bucket, target.to_owned(), value.clone()))
 }
 
 pub fn expressible<Ph>(
@@ -506,47 +750,30 @@ pub fn expressible<Ph>(
     note_id: &str,
     payload: &PinPayload,
 ) -> Result<(), LifecycleError> {
-    match payload {
-        PinPayload::ScorePitchV2(values) => {
-            let note = find_note(notes, note_id)
-                .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))?;
-            let span = BigInt::from(note.end_tick) - BigInt::from(note.start_tick);
-            check_pitch_offsets(
-                note_id,
-                &span,
-                values.iter().map(|(offset, _)| offset.clone()),
-            )
-        }
-        PinPayload::PitchOffsetV2(values) => {
-            let note = find_note(notes, note_id)
-                .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))?;
-            let span = BigInt::from(note.end_tick) - BigInt::from(note.start_tick);
-            check_pitch_offsets(
-                note_id,
-                &span,
-                values.iter().map(|(offset, _)| offset.clone()),
-            )
-        }
-        PinPayload::PitchCurveV2(points) => {
-            let note = find_note(notes, note_id)
-                .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))?;
-            let span = BigInt::from(note.end_tick) - BigInt::from(note.start_tick);
-            check_pitch_offsets(
-                note_id,
-                &span,
-                points.iter().map(|point| point.offset_tick.clone()),
-            )
-        }
-        PinPayload::PhonemeDurationV2(values) => {
-            let memberships = memberships_of(notes);
-            let membership = find_membership(&memberships, note_id)
-                .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))?;
-            let sequence = note_phonemes(note_id)
-                .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))?;
-            check_duration_values(note_id, membership, &sequence, values)
-        }
-        PinPayload::ModelOutputV1 { .. } => Err(LifecycleError::OutputExtractionRequired),
-    }
+    expressible_with_channels(
+        notes,
+        note_phonemes,
+        note_id,
+        payload,
+        &default_curve_channels(),
+    )
+}
+
+pub fn expressible_with_channels<Ph>(
+    notes: &[PinNote],
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    note_id: &str,
+    payload: &PinPayload,
+    channels: &[SvsCurveSpec],
+) -> Result<(), LifecycleError> {
+    let length = |id: &str| note_phonemes(id).map(|seq| seq.len());
+    let ctx = CurveChannelContext {
+        notes: notes.to_vec(),
+        phoneme_length: &length,
+        ..Default::default()
+    };
+    let spec = find_for_payload(channels, payload)?;
+    (spec.expressible)(&ctx, note_id, payload)
 }
 
 pub fn redirect_payload(
@@ -554,26 +781,21 @@ pub fn redirect_payload(
     note_id: &str,
     payload: &PinPayload,
 ) -> Option<PinPayload> {
-    let PinPayload::PhonemeDurationV2(values) = payload else {
-        return None;
+    redirect_payload_with_channels(notes, note_id, payload, &default_curve_channels())
+}
+
+pub fn redirect_payload_with_channels(
+    notes: &[PinNote],
+    note_id: &str,
+    payload: &PinPayload,
+    channels: &[SvsCurveSpec],
+) -> Option<PinPayload> {
+    let ctx = CurveChannelContext {
+        notes: notes.to_vec(),
+        ..Default::default()
     };
-    if !values
-        .iter()
-        .all(|value| value.duration_tick > BigInt::from(0))
-    {
-        return None;
-    }
-    let memberships = memberships_of(notes);
-    let membership = find_membership(&memberships, note_id)?;
-    Some(PinPayload::PhonemeDurationV2(
-        values
-            .iter()
-            .map(|value| SegmentDuration {
-                segment: segment_of(membership, value.segment.index),
-                duration_tick: value.duration_tick.clone(),
-            })
-            .collect(),
-    ))
+    let spec = find_for_payload(channels, payload).ok()?;
+    (spec.redirect)(&ctx, note_id, payload)
 }
 
 pub fn expressible_or_redirect<Ph>(
@@ -582,14 +804,41 @@ pub fn expressible_or_redirect<Ph>(
     note_id: &str,
     payload: &PinPayload,
 ) -> Result<(PinPayload, bool), LifecycleError> {
-    check_or_redirect(
-        |payload| expressible(notes, note_phonemes, note_id, payload),
-        |payload| redirect_payload(notes, note_id, payload),
-        payload.clone(),
+    expressible_or_redirect_with_channels(
+        notes,
+        note_phonemes,
+        note_id,
+        payload,
+        &default_curve_channels(),
     )
 }
 
-/// 音高 pin 的标量域：绝对音高保持抽象 `Pitch`，相对修正保持精确 `Coord`。
+pub fn expressible_or_redirect_with_channels<Ph>(
+    notes: &[PinNote],
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    note_id: &str,
+    payload: &PinPayload,
+    channels: &[SvsCurveSpec],
+) -> Result<(PinPayload, bool), LifecycleError> {
+    let length = |id: &str| note_phonemes(id).map(|seq| seq.len());
+    let ctx = CurveChannelContext {
+        notes: notes.to_vec(),
+        phoneme_length: &length,
+        ..Default::default()
+    };
+    let spec = find_for_payload(channels, payload)?;
+    match (spec.expressible)(&ctx, note_id, payload) {
+        Ok(()) => Ok((payload.clone(), false)),
+        Err(first_err) => match (spec.redirect)(&ctx, note_id, payload) {
+            None => Err(first_err),
+            Some(rewritten) => match (spec.expressible)(&ctx, note_id, &rewritten) {
+                Ok(()) => Ok((rewritten, true)),
+                Err(_) => Err(first_err),
+            },
+        },
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PitchValue {
     Absolute(Pitch),
@@ -627,65 +876,39 @@ pub fn project_intent<Ph>(
     note_id: &str,
     payload: &PinPayload,
 ) -> Result<Vec<FrameIntent>, ProjectionFailure> {
-    let (effective, _) = expressible_or_redirect(notes, note_phonemes, note_id, payload)
-        .map_err(ProjectionFailure::Invalid)?;
-    let frame_at = |tick: Coord| {
-        warp.eval_at(&tick)
-            .ok_or(ProjectionFailure::Uncovered(tick))
+    project_intent_with_channels(
+        warp,
+        notes,
+        note_phonemes,
+        start_of,
+        note_id,
+        payload,
+        &default_curve_channels(),
+    )
+}
+
+pub fn project_intent_with_channels<Ph>(
+    warp: &Warp,
+    notes: &[PinNote],
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    start_of: &dyn Fn(&SegmentRef) -> Option<Coord>,
+    note_id: &str,
+    payload: &PinPayload,
+    channels: &[SvsCurveSpec],
+) -> Result<Vec<FrameIntent>, ProjectionFailure> {
+    let (effective, _) =
+        expressible_or_redirect_with_channels(notes, note_phonemes, note_id, payload, channels)
+            .map_err(ProjectionFailure::Invalid)?;
+    let length = |id: &str| note_phonemes(id).map(|seq| seq.len());
+    let ctx = CurveChannelContext {
+        notes: notes.to_vec(),
+        phoneme_length: &length,
+        warp: warp.clone(),
+        start_of,
+        ..Default::default()
     };
-    match effective {
-        PinPayload::ScorePitchV2(points) => {
-            let note = find_note(notes, note_id)
-                .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))
-                .map_err(ProjectionFailure::Invalid)?;
-            points
-                .into_iter()
-                .map(|(offset, value)| {
-                    let tick = Coord::from_integer(BigInt::from(note.start_tick) + offset);
-                    Ok(FrameIntent::Point {
-                        channel: PinChannel::Pitch,
-                        frame: frame_at(tick)?,
-                        value: PitchValue::Absolute(value),
-                    })
-                })
-                .collect()
-        }
-        PinPayload::PitchOffsetV2(points) => {
-            let note = find_note(notes, note_id)
-                .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))
-                .map_err(ProjectionFailure::Invalid)?;
-            points
-                .into_iter()
-                .map(|(offset, value)| {
-                    let tick = Coord::from_integer(BigInt::from(note.start_tick) + offset);
-                    Ok(FrameIntent::Point {
-                        channel: PinChannel::PitchOffset,
-                        frame: frame_at(tick)?,
-                        value: PitchValue::Offset(value),
-                    })
-                })
-                .collect()
-        }
-        PinPayload::PhonemeDurationV2(values) => values
-            .into_iter()
-            .map(|value| {
-                let start = start_of(&value.segment)
-                    .ok_or_else(|| ProjectionFailure::MissingStart(value.segment.clone()))?;
-                let first = frame_at(start.clone())?;
-                let last_tick = start + Coord::from_integer(value.duration_tick);
-                let last = frame_at(last_tick)?;
-                if last <= first {
-                    return Err(ProjectionFailure::Collapsed(value.segment));
-                }
-                Ok(FrameIntent::Duration {
-                    segment: value.segment,
-                    start: first.clone(),
-                    length: last - first,
-                })
-            })
-            .collect(),
-        other => Err(ProjectionFailure::Unsupported(other.schema())),
-    }
+    let spec = find_for_payload(channels, &effective).map_err(ProjectionFailure::Invalid)?;
+    (spec.project_frames)(&ctx, note_id, &effective)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -714,6 +937,7 @@ pub enum LoweredPayload {
     PitchCurve(Vec<LoweredCurvePoint>),
     PhonemeDuration(Vec<(BigInt, BigInt)>),
     ModelOutput(Box<OutputPin>),
+    ValuePoints(PinChannel, Vec<(BigInt, Coord)>),
 }
 
 impl LoweredPayload {
@@ -722,14 +946,58 @@ impl LoweredPayload {
     }
 }
 
+pub type BucketMap = Vec<(PinChannel, Vec<(String, LoweredPayload)>)>;
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LoweredPins {
-    pub pitch: Vec<(String, LoweredPayload)>,
-    pub pitch_offset: Vec<(String, LoweredPayload)>,
-    pub duration: Vec<(String, LoweredPayload)>,
+    pub buckets: BucketMap,
 }
 
-fn lower_duration_values(
+impl LoweredPins {
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    pub fn sort_buckets(&mut self) {
+        self.buckets.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+
+    pub fn sorted_buckets(mut buckets: BucketMap) -> BucketMap {
+        buckets.sort_by(|a, b| a.0.cmp(&b.0));
+        buckets
+    }
+
+    pub fn for_channel(&self, ch: &str) -> Vec<(String, LoweredPayload)> {
+        lookup_bucket(&self.buckets, ch)
+    }
+
+    pub fn pitch(&self) -> Vec<(String, LoweredPayload)> {
+        self.for_channel(pin_channel::PITCH)
+    }
+
+    pub fn pitch_offset(&self) -> Vec<(String, LoweredPayload)> {
+        self.for_channel(pin_channel::PITCH_OFFSET)
+    }
+
+    pub fn duration(&self) -> Vec<(String, LoweredPayload)> {
+        self.for_channel(pin_channel::DURATION)
+    }
+}
+
+pub fn base_support_keys() -> Vec<(BaseSchema, String)> {
+    vec![
+        (
+            base_schema::SCORE_REGION_V1.to_owned(),
+            SCORE_REGION_ANCHOR_KEY.to_owned(),
+        ),
+        (
+            base_schema::PHONEME_CORRESPONDENCE_V1.to_owned(),
+            PHONEME_CORRESPONDENCE_ANCHOR_KEY.to_owned(),
+        ),
+    ]
+}
+
+pub fn lower_duration_v2_values(
     note_id: &str,
     membership: &Membership,
     values: &[SegmentDuration],
@@ -757,110 +1025,107 @@ fn lower_duration_values(
     Ok(lowered)
 }
 
+pub fn lower_intent(
+    notes: &[PinNote],
+    memberships: &[Membership],
+    note_id: &str,
+    intent: &PinPayload,
+) -> Result<LoweredPayload, LifecycleError> {
+    lower_intent_with_channels(
+        notes,
+        memberships,
+        note_id,
+        intent,
+        &default_curve_channels(),
+    )
+}
+
+pub fn lower_intent_with_channels(
+    notes: &[PinNote],
+    _memberships: &[Membership],
+    note_id: &str,
+    intent: &PinPayload,
+    channels: &[SvsCurveSpec],
+) -> Result<LoweredPayload, LifecycleError> {
+    if intent.is_model_output() {
+        return Err(LifecycleError::OutputExtractionRequired);
+    }
+    let ctx = CurveChannelContext {
+        notes: notes.to_vec(),
+        ..Default::default()
+    };
+    let spec = find_for_payload(channels, intent)?;
+    (spec.lower)(&ctx, note_id, intent)
+}
+
 pub fn lower_one(
     notes: &[PinNote],
     memberships: &[Membership],
     pin: &ResolvedPin,
 ) -> Result<LoweredPayload, LifecycleError> {
-    if pin.descriptor.payload_schema != pin.payload.schema() {
-        return Err(LifecycleError::DescriptorMismatch(
-            pin.descriptor.payload_schema,
-        ));
-    }
-    match &pin.payload {
-        PinPayload::ModelOutputV1 {
-            channel,
-            payload,
-            feature,
-        } => Ok(LoweredPayload::ModelOutput(Box::new(OutputPin {
-            patch_id: Some(pin.patch_id.clone()),
-            channel: *channel,
-            base_digest: pin.base_digest.clone(),
-            payload: payload.clone(),
-            feature: feature.clone(),
-            anchor_version: pin.anchor_version,
-        }))),
-        PinPayload::ScorePitchV2(values) => {
-            let note = find_note(notes, &pin.note_id)
-                .ok_or_else(|| LifecycleError::UnknownNote(pin.note_id.clone()))?;
-            Ok(LoweredPayload::PitchPoints(lower_pitch_v2(
-                note.start_tick,
-                values,
-            )))
-        }
-        PinPayload::PitchOffsetV2(values) => {
-            let note = find_note(notes, &pin.note_id)
-                .ok_or_else(|| LifecycleError::UnknownNote(pin.note_id.clone()))?;
-            Ok(LoweredPayload::PitchOffsets(lower_pitch_v2(
-                note.start_tick,
-                values,
-            )))
-        }
-        PinPayload::PitchCurveV2(points) => {
-            let note = find_note(notes, &pin.note_id)
-                .ok_or_else(|| LifecycleError::UnknownNote(pin.note_id.clone()))?;
-            Ok(LoweredPayload::PitchCurve(
-                points
-                    .iter()
-                    .map(|point| LoweredCurvePoint {
-                        tick: BigInt::from(note.start_tick) + &point.offset_tick,
-                        value: point.value.clone(),
-                        handle_left: point.handle_left.clone(),
-                        handle_right: point.handle_right.clone(),
-                    })
-                    .collect(),
-            ))
-        }
-        PinPayload::PhonemeDurationV2(values) => {
-            let membership = find_membership(memberships, &pin.note_id)
-                .ok_or_else(|| LifecycleError::UnknownNote(pin.note_id.clone()))?;
-            Ok(LoweredPayload::PhonemeDuration(lower_duration_values(
-                &pin.note_id,
-                membership,
-                values,
-            )?))
-        }
-    }
+    lower_one_with_channels(notes, memberships, pin, &default_curve_channels())
 }
 
-fn put_channel_pin(
-    lowered: &mut LoweredPins,
-    channel: PinChannel,
-    note_id: &str,
-    payload: LoweredPayload,
-) -> Result<(), LifecycleError> {
-    let bucket = match channel {
-        PinChannel::Pitch => &mut lowered.pitch,
-        PinChannel::PitchOffset => &mut lowered.pitch_offset,
-        PinChannel::Duration => &mut lowered.duration,
-    };
-    let previous = bucket
-        .iter()
-        .find(|(id, _)| id == note_id)
-        .map(|(_, payload)| payload.clone());
-    if previous
-        .as_ref()
-        .is_some_and(|previous| previous.is_model_output() || payload.is_model_output())
-    {
-        return Err(LifecycleError::AmbiguousOutputPins(
-            channel,
-            note_id.to_owned(),
+pub fn lower_one_with_channels(
+    notes: &[PinNote],
+    _memberships: &[Membership],
+    pin: &ResolvedPin,
+    channels: &[SvsCurveSpec],
+) -> Result<LoweredPayload, LifecycleError> {
+    if pin.descriptor.payload_schema != pin.payload.schema() {
+        return Err(LifecycleError::DescriptorMismatch(
+            pin.descriptor.payload_schema.clone(),
         ));
     }
-    if let Some((_, current)) = bucket.iter_mut().find(|(id, _)| id == note_id) {
-        *current = payload;
-    } else {
-        bucket.push((note_id.to_owned(), payload));
-    }
-    Ok(())
+    let ctx = CurveChannelContext {
+        notes: notes.to_vec(),
+        patch_id: pin.patch_id.clone(),
+        base_digest: pin.base_digest.clone(),
+        anchor_version: pin.anchor_version,
+        ..Default::default()
+    };
+    let spec = resolve_spec(channels, &pin.channel)?;
+    (spec.lower)(&ctx, &pin.note_id, &pin.payload)
+}
+
+pub fn put_channel_pin(
+    acc: &LoweredPins,
+    channel: &str,
+    note_id: &str,
+    payload: LoweredPayload,
+) -> Result<LoweredPins, LifecycleError> {
+    put_channel_pin_with_channels(acc, channel, note_id, payload, &default_curve_channels())
+}
+
+pub fn put_channel_pin_with_channels(
+    acc: &LoweredPins,
+    channel: &str,
+    note_id: &str,
+    payload: LoweredPayload,
+    channels: &[SvsCurveSpec],
+) -> Result<LoweredPins, LifecycleError> {
+    let spec = resolve_spec(channels, channel)?;
+    let updated = (spec.merge_bucket)(&lookup_bucket(&acc.buckets, channel), note_id, &payload)?;
+    let mut buckets = assoc_put(&acc.buckets, channel.to_owned(), updated);
+    buckets.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(LoweredPins { buckets })
 }
 
 pub fn lower(resolved: &[ResolvedPin], notes: &[PinNote]) -> Result<LoweredPins, LifecycleError> {
+    lower_with_channels(resolved, notes, &default_curve_channels())
+}
+
+pub fn lower_with_channels(
+    resolved: &[ResolvedPin],
+    notes: &[PinNote],
+    channels: &[SvsCurveSpec],
+) -> Result<LoweredPins, LifecycleError> {
     let memberships = memberships_of(notes);
-    let mut lowered = LoweredPins::default();
+    let mut lowered = LoweredPins::empty();
     for pin in resolved {
-        let payload = lower_one(notes, &memberships, pin)?;
-        put_channel_pin(&mut lowered, pin.channel, &pin.note_id, payload)?;
+        let payload = lower_one_with_channels(notes, &memberships, pin, channels)?;
+        lowered =
+            put_channel_pin_with_channels(&lowered, &pin.channel, &pin.note_id, payload, channels)?;
     }
     Ok(lowered)
 }
@@ -891,20 +1156,39 @@ pub fn inspect_support(
     phonology_digest: Option<&str>,
     patch: &SvsPatch,
 ) -> Result<SupportEvidence, LifecycleError> {
-    let channel = patch.pin_channel().ok_or_else(|| {
-        LifecycleError::ChannelPayloadMismatch(PinChannel::Pitch, patch.payload.schema())
-    })?;
-    let descriptor = describe_payload(channel, &patch.payload)?;
-    let key = match descriptor.base_schema {
-        BaseSchema::ScoreRegionV1 => SCORE_REGION_ANCHOR_KEY,
-        BaseSchema::PhonemeCorrespondenceV1 => PHONEME_CORRESPONDENCE_ANCHOR_KEY,
-        BaseSchema::ModelOutputBaseV1 => {
-            return Err(LifecycleError::OutputExtractionRequired);
-        }
-    };
+    inspect_support_with_channels(
+        digest,
+        track_id,
+        notes,
+        voicebank_digest,
+        phonology_digest,
+        patch,
+        &default_curve_channels(),
+    )
+}
+
+pub fn inspect_support_with_channels(
+    digest: &BaseDigest<'_>,
+    track_id: &str,
+    notes: &[PinNote],
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    patch: &SvsPatch,
+    channels: &[SvsCurveSpec],
+) -> Result<SupportEvidence, LifecycleError> {
+    let channel = patch
+        .pin_channel()
+        .ok_or_else(|| LifecycleError::UnknownChannel(patch.channel.clone()))?;
+    let descriptor = describe_payload_with_channels(&channel, &patch.payload, channels)?;
+    if descriptor.base_schema == base_schema::MODEL_OUTPUT_BASE_V1 {
+        return Err(LifecycleError::OutputExtractionRequired);
+    }
+    let key = assoc_lookup(&base_support_keys(), &descriptor.base_schema)
+        .cloned()
+        .ok_or_else(|| LifecycleError::UnknownBaseSchema(descriptor.base_schema.clone()))?;
     if patch.anchor_version != SUPPORT_ANCHOR_VERSION {
         return Err(LifecycleError::AnchorFailed(
-            AnchorError::UnsupportedVersion(key.to_owned(), patch.anchor_version),
+            AnchorError::UnsupportedVersion(key, patch.anchor_version),
         ));
     }
     let base = derive_base(
@@ -920,8 +1204,8 @@ pub fn inspect_support(
     Ok(inspect_aligned(
         patch.note_id(),
         patch.note_id(),
-        expected.clone(),
-        observed.clone(),
+        expected,
+        observed,
         |expected, observed| expected == observed,
         || Ok(()),
     ))
@@ -935,6 +1219,28 @@ pub fn adjudicate_one(
     phonology_digest: Option<&str>,
     patch: &SvsPatch,
     extras: &SvsExtras,
+) -> Option<CheckIssue> {
+    adjudicate_one_with_channels(
+        digest,
+        track_id,
+        notes,
+        voicebank_digest,
+        phonology_digest,
+        patch,
+        extras,
+        &default_curve_channels(),
+    )
+}
+
+pub fn adjudicate_one_with_channels(
+    digest: &BaseDigest<'_>,
+    track_id: &str,
+    notes: &[PinNote],
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    patch: &SvsPatch,
+    extras: &SvsExtras,
+    channels: &[SvsCurveSpec],
 ) -> Option<CheckIssue> {
     let issue = |reason| {
         Some(CheckIssue {
@@ -952,13 +1258,14 @@ pub fn adjudicate_one(
     if !patch.semantics_implemented(extras) {
         return issue(LifecycleError::MissingPinSemantics);
     }
-    match inspect_support(
+    match inspect_support_with_channels(
         digest,
         track_id,
         notes,
         voicebank_digest,
         phonology_digest,
         patch,
+        channels,
     ) {
         Err(LifecycleError::UnknownNote(_)) => issue(LifecycleError::IdentityUnavailable),
         Err(reason) => issue(reason),
@@ -978,10 +1285,32 @@ pub fn adjudicate(
     patches: &[SvsPatch],
     extras: &SvsExtras,
 ) -> Vec<CheckIssue> {
+    adjudicate_with_channels(
+        digest,
+        track_id,
+        notes,
+        voicebank_digest,
+        phonology_digest,
+        patches,
+        extras,
+        &default_curve_channels(),
+    )
+}
+
+pub fn adjudicate_with_channels(
+    digest: &BaseDigest<'_>,
+    track_id: &str,
+    notes: &[PinNote],
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    patches: &[SvsPatch],
+    extras: &SvsExtras,
+    channels: &[SvsCurveSpec],
+) -> Vec<CheckIssue> {
     patches
         .iter()
         .filter_map(|patch| {
-            adjudicate_one(
+            adjudicate_one_with_channels(
                 digest,
                 track_id,
                 notes,
@@ -989,17 +1318,27 @@ pub fn adjudicate(
                 phonology_digest,
                 patch,
                 extras,
+                channels,
             )
         })
         .collect()
 }
 
-// 错误值直接保留完整检查证据，不为缩减 Err 尺寸而丢失定位字段。
-#[allow(clippy::result_large_err)]
 pub fn resolve_pins(
     track_id: &str,
     patches: &[SvsPatch],
     extras: &SvsExtras,
+) -> Result<Vec<ResolvedPin>, CheckIssue> {
+    resolve_pins_with_channels(track_id, patches, extras, &default_curve_channels())
+}
+
+// 错误值直接保留完整检查证据，不为缩减 Err 尺寸而丢失定位字段。
+#[allow(clippy::result_large_err)]
+pub fn resolve_pins_with_channels(
+    track_id: &str,
+    patches: &[SvsPatch],
+    extras: &SvsExtras,
+    channels: &[SvsCurveSpec],
 ) -> Result<Vec<ResolvedPin>, CheckIssue> {
     let mut resolved = Vec::with_capacity(patches.len());
     for patch in patches {
@@ -1014,13 +1353,11 @@ pub fn resolve_pins(
         if !patch.semantics_implemented(extras) {
             return Err(issue(LifecycleError::MissingPinSemantics));
         }
-        let channel = patch.pin_channel().ok_or_else(|| {
-            issue(LifecycleError::ChannelPayloadMismatch(
-                PinChannel::Pitch,
-                patch.payload.schema(),
-            ))
-        })?;
-        let descriptor = describe_payload(channel, &patch.payload).map_err(&issue)?;
+        let channel = patch
+            .pin_channel()
+            .ok_or_else(|| issue(LifecycleError::UnknownChannel(patch.channel.clone())))?;
+        let descriptor =
+            describe_payload_with_channels(&channel, &patch.payload, channels).map_err(&issue)?;
         resolved.push(ResolvedPin {
             patch_id: patch.pid(),
             channel,
@@ -1056,6 +1393,32 @@ pub fn checked_probe(
     space: &Space<String>,
     extras: &SvsExtras,
 ) -> CheckOutcome {
+    checked_probe_with_channels(
+        digest,
+        track_id,
+        notes,
+        voicebank_digest,
+        phonology_digest,
+        patches,
+        probe,
+        space,
+        extras,
+        &default_curve_channels(),
+    )
+}
+
+pub fn checked_probe_with_channels(
+    digest: &BaseDigest<'_>,
+    track_id: &str,
+    notes: &[PinNote],
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    patches: &[SvsPatch],
+    probe: &ProbeInput,
+    space: &Space<String>,
+    extras: &SvsExtras,
+    channels: &[SvsCurveSpec],
+) -> CheckOutcome {
     let static_issues = patches
         .iter()
         .filter(|patch| !patch.aligned_in(space))
@@ -1073,12 +1436,12 @@ pub fn checked_probe(
     if !static_issues.is_empty() {
         return CheckOutcome::Failed(static_issues);
     }
-    let resolved = match resolve_pins(track_id, patches, extras) {
+    let resolved = match resolve_pins_with_channels(track_id, patches, extras, channels) {
         Ok(resolved) => resolved,
         Err(issue) => return CheckOutcome::Failed(vec![issue]),
     };
     let identity = || {
-        adjudicate(
+        adjudicate_with_channels(
             digest,
             track_id,
             notes,
@@ -1086,9 +1449,10 @@ pub fn checked_probe(
             phonology_digest,
             patches,
             extras,
+            channels,
         )
     };
-    match lower(&resolved, notes) {
+    match lower_with_channels(&resolved, notes, channels) {
         Err(reason) => {
             let mut issues = vec![CheckIssue {
                 stage: CheckStage::Pin,
@@ -1131,7 +1495,25 @@ pub fn checked_probe_track(
     phonology_digest: Option<&str>,
     probe: &ProbeInput,
 ) -> CheckOutcome {
-    checked_probe(
+    checked_probe_track_with_channels(
+        digest,
+        track,
+        voicebank_digest,
+        phonology_digest,
+        probe,
+        &default_curve_channels(),
+    )
+}
+
+pub fn checked_probe_track_with_channels(
+    digest: &BaseDigest<'_>,
+    track: &SvsTrack,
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    probe: &ProbeInput,
+    channels: &[SvsCurveSpec],
+) -> CheckOutcome {
+    checked_probe_with_channels(
         digest,
         &track.id,
         &track_notes(track),
@@ -1141,6 +1523,7 @@ pub fn checked_probe_track(
         probe,
         &track.space,
         &track.extras,
+        channels,
     )
 }
 
@@ -1153,6 +1536,30 @@ pub fn project_patch<Ph>(
     warp: &Warp,
     start_of: &dyn Fn(&SegmentRef) -> Option<Coord>,
     patch_id: &str,
+) -> Result<Vec<FrameIntent>, ProjectionFailure> {
+    project_patch_with_channels(
+        digest,
+        track,
+        voicebank_digest,
+        phonology_digest,
+        note_phonemes,
+        warp,
+        start_of,
+        patch_id,
+        &default_curve_channels(),
+    )
+}
+
+pub fn project_patch_with_channels<Ph>(
+    digest: &BaseDigest<'_>,
+    track: &SvsTrack,
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    warp: &Warp,
+    start_of: &dyn Fn(&SegmentRef) -> Option<Coord>,
+    patch_id: &str,
+    channels: &[SvsCurveSpec],
 ) -> Result<Vec<FrameIntent>, ProjectionFailure> {
     let patch = track
         .patches
@@ -1167,7 +1574,7 @@ pub fn project_patch<Ph>(
         ));
     }
     let notes = track_notes(track);
-    if let Some(issue) = adjudicate_one(
+    if let Some(issue) = adjudicate_one_with_channels(
         digest,
         &track.id,
         &notes,
@@ -1175,16 +1582,18 @@ pub fn project_patch<Ph>(
         phonology_digest,
         patch,
         &track.extras,
+        channels,
     ) {
         return Err(ProjectionFailure::Invalid(issue.reason));
     }
-    project_intent(
+    project_intent_with_channels(
         warp,
         &notes,
         note_phonemes,
         start_of,
         &patch.note_id(),
         &patch.payload,
+        channels,
     )
 }
 
@@ -1253,6 +1662,32 @@ pub fn plan_repatch_one<Ph>(
     new_patch_id: &str,
     extras: &SvsExtras,
 ) -> Result<(SvsPatch, bool), LifecycleError> {
+    plan_repatch_one_with_channels(
+        digest,
+        track_id,
+        notes,
+        voicebank_digest,
+        phonology_digest,
+        note_phonemes,
+        patch,
+        new_patch_id,
+        extras,
+        &default_curve_channels(),
+    )
+}
+
+pub fn plan_repatch_one_with_channels<Ph>(
+    digest: &BaseDigest<'_>,
+    track_id: &str,
+    notes: &[PinNote],
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    patch: &SvsPatch,
+    new_patch_id: &str,
+    extras: &SvsExtras,
+    channels: &[SvsCurveSpec],
+) -> Result<(SvsPatch, bool), LifecycleError> {
     if patch.track_id != track_id {
         return Err(LifecycleError::WrongTrack {
             expected: track_id.to_owned(),
@@ -1262,12 +1697,17 @@ pub fn plan_repatch_one<Ph>(
     if !patch.semantics_implemented(extras) {
         return Err(LifecycleError::MissingPinSemantics);
     }
-    let channel = patch.pin_channel().ok_or_else(|| {
-        LifecycleError::ChannelPayloadMismatch(PinChannel::Pitch, patch.payload.schema())
-    })?;
-    let descriptor = describe_payload(channel, &patch.payload)?;
-    let (effective, redirected) =
-        expressible_or_redirect(notes, note_phonemes, &patch.note_id(), &patch.payload)?;
+    let channel = patch
+        .pin_channel()
+        .ok_or_else(|| LifecycleError::UnknownChannel(patch.channel.clone()))?;
+    let descriptor = describe_payload_with_channels(&channel, &patch.payload, channels)?;
+    let (effective, redirected) = expressible_or_redirect_with_channels(
+        notes,
+        note_phonemes,
+        &patch.note_id(),
+        &patch.payload,
+        channels,
+    )?;
     let fresh_base = derive_base(
         track_id,
         notes,
@@ -1292,9 +1732,33 @@ pub fn plan_repatch<Ph>(
     targets: &[(SvsPatch, String)],
     extras: &SvsExtras,
 ) -> RepatchPlan {
+    plan_repatch_with_channels(
+        digest,
+        track_id,
+        notes,
+        voicebank_digest,
+        phonology_digest,
+        note_phonemes,
+        targets,
+        extras,
+        &default_curve_channels(),
+    )
+}
+
+pub fn plan_repatch_with_channels<Ph>(
+    digest: &BaseDigest<'_>,
+    track_id: &str,
+    notes: &[PinNote],
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    targets: &[(SvsPatch, String)],
+    extras: &SvsExtras,
+    channels: &[SvsCurveSpec],
+) -> RepatchPlan {
     let mut plan = RepatchPlan::default();
     for (patch, new_patch_id) in targets {
-        match plan_repatch_one(
+        match plan_repatch_one_with_channels(
             digest,
             track_id,
             notes,
@@ -1304,6 +1768,7 @@ pub fn plan_repatch<Ph>(
             patch,
             new_patch_id,
             extras,
+            channels,
         ) {
             Ok((replacement, redirected)) => {
                 plan.discards.push(patch.pid());
@@ -1332,6 +1797,30 @@ pub fn prepare_repatch<Ph>(
     targets: &[(String, String)],
     pin: NodeId,
 ) -> Result<RepatchPlan, LifecycleError> {
+    prepare_repatch_with_channels(
+        digest,
+        history,
+        track_id,
+        voicebank_digest,
+        phonology_digest,
+        note_phonemes,
+        targets,
+        pin,
+        &default_curve_channels(),
+    )
+}
+
+pub fn prepare_repatch_with_channels<Ph>(
+    digest: &BaseDigest<'_>,
+    history: &SvsHistory,
+    track_id: &str,
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    targets: &[(String, String)],
+    pin: NodeId,
+    channels: &[SvsCurveSpec],
+) -> Result<RepatchPlan, LifecycleError> {
     if pin != history.cursor {
         return Err(LifecycleError::StalePin {
             expected: pin,
@@ -1349,7 +1838,7 @@ pub fn prepare_repatch<Ph>(
         .cloned()
         .zip(new_ids)
         .collect::<Vec<_>>();
-    Ok(plan_repatch(
+    Ok(plan_repatch_with_channels(
         digest,
         track_id,
         &track_notes(track),
@@ -1358,6 +1847,7 @@ pub fn prepare_repatch<Ph>(
         note_phonemes,
         &targets,
         &track.extras,
+        channels,
     ))
 }
 
@@ -1371,7 +1861,7 @@ pub fn run_repatch<Ph>(
     targets: &[(String, String)],
     pin: NodeId,
 ) -> Result<(SvsHistory, RepatchPlan), LifecycleError> {
-    let plan = prepare_repatch(
+    run_repatch_with_channels(
         digest,
         history,
         track_id,
@@ -1380,6 +1870,31 @@ pub fn run_repatch<Ph>(
         note_phonemes,
         targets,
         pin,
+        &default_curve_channels(),
+    )
+}
+
+pub fn run_repatch_with_channels<Ph>(
+    digest: &BaseDigest<'_>,
+    history: &SvsHistory,
+    track_id: &str,
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    targets: &[(String, String)],
+    pin: NodeId,
+    channels: &[SvsCurveSpec],
+) -> Result<(SvsHistory, RepatchPlan), LifecycleError> {
+    let plan = prepare_repatch_with_channels(
+        digest,
+        history,
+        track_id,
+        voicebank_digest,
+        phonology_digest,
+        note_phonemes,
+        targets,
+        pin,
+        channels,
     )?;
     if plan.discards.is_empty() && plan.attaches.is_empty() {
         return Ok((history.clone(), plan));
@@ -1416,6 +1931,34 @@ pub fn replace_pin<Ph>(
     new_payload: &PinPayload,
     pin: Option<NodeId>,
 ) -> Result<(SvsHistory, String, PayloadSchema), LifecycleError> {
+    replace_pin_with_channels(
+        digest,
+        history,
+        track_id,
+        voicebank_digest,
+        phonology_digest,
+        note_phonemes,
+        patch_id,
+        new_patch_id,
+        new_payload,
+        pin,
+        &default_curve_channels(),
+    )
+}
+
+pub fn replace_pin_with_channels<Ph>(
+    digest: &BaseDigest<'_>,
+    history: &SvsHistory,
+    track_id: &str,
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    patch_id: &str,
+    new_patch_id: &str,
+    new_payload: &PinPayload,
+    pin: Option<NodeId>,
+    channels: &[SvsCurveSpec],
+) -> Result<(SvsHistory, String, PayloadSchema), LifecycleError> {
     let track = history
         .present
         .fetch_track(track_id)
@@ -1425,13 +1968,16 @@ pub fn replace_pin<Ph>(
     if !old_patch.semantics_implemented(&track.extras) {
         return Err(LifecycleError::MissingPinSemantics);
     }
-    let channel = old_patch.pin_channel().ok_or_else(|| {
-        LifecycleError::ChannelPayloadMismatch(PinChannel::Pitch, old_patch.payload.schema())
-    })?;
-    let old_descriptor = describe_payload(channel, &old_patch.payload)?;
-    let new_descriptor = describe_payload(channel, new_payload)?;
-    if !can_replace(old_descriptor.payload_schema, new_descriptor.payload_schema) {
-        return if new_descriptor.payload_schema == PayloadSchema::ModelOutputV1 {
+    let channel = old_patch
+        .pin_channel()
+        .ok_or_else(|| LifecycleError::UnknownChannel(old_patch.channel.clone()))?;
+    let old_descriptor = describe_payload_with_channels(&channel, &old_patch.payload, channels)?;
+    let new_descriptor = describe_payload_with_channels(&channel, new_payload, channels)?;
+    if !can_replace(
+        &old_descriptor.payload_schema,
+        &new_descriptor.payload_schema,
+    ) {
+        return if new_descriptor.payload_schema == payload_schema::MODEL_OUTPUT_V1 {
             Err(LifecycleError::OutputExtractionRequired)
         } else {
             Err(LifecycleError::OutputBoundaryViolation(
@@ -1441,7 +1987,13 @@ pub fn replace_pin<Ph>(
         };
     }
     let notes = track_notes(track);
-    expressible(&notes, note_phonemes, &old_patch.note_id(), new_payload)?;
+    expressible_with_channels(
+        &notes,
+        note_phonemes,
+        &old_patch.note_id(),
+        new_payload,
+        channels,
+    )?;
     let fresh_base = derive_base(
         track_id,
         &notes,
@@ -1492,6 +2044,7 @@ mod tests {
             track::{Delta, SideChanges, TrackKind},
             workspace::default_patch_id_minter,
         },
+        pin::{describe, pitch_offset_descriptor},
         temporal::op::Op,
     };
 
@@ -1515,7 +2068,7 @@ mod tests {
         PinPayload::ScorePitchV2(vec![(BigInt::from(offset), Pitch::Midi(coord(60)))])
     }
 
-    fn patch(id: &str, channel: PinChannel, payload: PinPayload) -> SvsPatch {
+    fn patch(id: &str, channel: &str, payload: PinPayload) -> SvsPatch {
         mk_svs_patch(id, "vocal", "n1", channel, "old", payload, 0)
     }
 
@@ -1600,12 +2153,64 @@ mod tests {
 
     fn output_base() -> OutputBase {
         OutputBase {
-            channel: OutputChannel::Pitch,
+            channel: output_channel::PITCH.to_owned(),
             start_frame: BigInt::from(0),
             end_frame: BigInt::from(1),
             frame_rate: coord(100),
             segments: Vec::new(),
             values: PacketValues::Pitch(vec![coord(60)]),
+        }
+    }
+
+    fn detune_spec() -> SvsCurveSpec {
+        let channel = "detune_curve";
+        SvsCurveSpec {
+            id: channel.to_owned(),
+            matches: Arc::new(|p| matches!(p, PinPayload::PitchOffsetV2(_))),
+            describe: Arc::new(move |p| match p {
+                PinPayload::PitchOffsetV2(_) => Ok(Descriptor {
+                    payload_schema: p.schema(),
+                    base_schema: base_schema::SCORE_REGION_V1.to_owned(),
+                    carrier: crate::pin::carrier::SCORE.to_owned(),
+                }),
+                _ => Err(LifecycleError::ChannelPayloadMismatch(
+                    channel.to_owned(),
+                    p.schema(),
+                )),
+            }),
+            derive_base: Arc::new(|ctx, note_id, desc| {
+                derive_base_with(&default_base_providers(), ctx, note_id, desc)
+            }),
+            support_anchor_key: SCORE_REGION_ANCHOR_KEY.to_owned(),
+            expressible: Arc::new(|ctx, note_id, payload| match payload {
+                PinPayload::PitchOffsetV2(values) => {
+                    let note = find_note(&ctx.notes, note_id)
+                        .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))?;
+                    let span = BigInt::from(note.end_tick) - BigInt::from(note.start_tick);
+                    check_pitch_offsets(note_id, &span, values.iter().map(|(o, _)| o.clone()))
+                }
+                _ => Err(LifecycleError::ChannelPayloadMismatch(
+                    channel.to_owned(),
+                    payload.schema(),
+                )),
+            }),
+            redirect: Arc::new(|_, _, _| None),
+            lower: Arc::new(move |_, _, payload| match payload {
+                PinPayload::PitchOffsetV2(values) => Ok(LoweredPayload::ValuePoints(
+                    channel.to_owned(),
+                    values.clone(),
+                )),
+                _ => Err(LifecycleError::ChannelPayloadMismatch(
+                    channel.to_owned(),
+                    payload.schema(),
+                )),
+            }),
+            merge_bucket: Arc::new(|bucket, target, value| {
+                Ok(assoc_put(bucket, target.to_owned(), value.clone()))
+            }),
+            project_frames: Arc::new(|_, _, p| Err(ProjectionFailure::Unsupported(p.schema()))),
+            requires_probe: false,
+            is_model_output: Arc::new(PinPayload::is_model_output),
         }
     }
 
@@ -1617,75 +2222,75 @@ mod tests {
             PinPayload::PitchCurveV2(Vec::new()),
             PinPayload::PhonemeDurationV2(Vec::new()),
             PinPayload::ModelOutputV1 {
-                channel: OutputChannel::Pitch,
+                channel: output_channel::PITCH.to_owned(),
                 payload: OutputPayload::Pitch(Vec::new()),
                 feature: None,
             },
             PinPayload::ModelOutputV1 {
-                channel: OutputChannel::Duration,
+                channel: output_channel::DURATION.to_owned(),
                 payload: OutputPayload::Duration(Vec::new()),
                 feature: None,
             },
         ];
         for channel in [
-            PinChannel::Pitch,
-            PinChannel::PitchOffset,
-            PinChannel::Duration,
+            pin_channel::PITCH,
+            pin_channel::PITCH_OFFSET,
+            pin_channel::DURATION,
         ] {
             for payload in &payloads {
-                let accepted = matches!(
-                    (channel, payload),
-                    (PinChannel::Pitch, PinPayload::ScorePitchV2(_))
-                        | (PinChannel::PitchOffset, PinPayload::PitchOffsetV2(_))
-                        | (PinChannel::Pitch, PinPayload::PitchCurveV2(_))
-                        | (PinChannel::Duration, PinPayload::PhonemeDurationV2(_))
-                        | (
-                            PinChannel::Pitch,
-                            PinPayload::ModelOutputV1 {
-                                channel: OutputChannel::Pitch,
-                                payload: OutputPayload::Pitch(_),
-                                ..
-                            }
-                        )
-                        | (
-                            PinChannel::Duration,
-                            PinPayload::ModelOutputV1 {
-                                channel: OutputChannel::Duration,
-                                payload: OutputPayload::Duration(_),
-                                feature: None,
-                            }
-                        )
+                let accepted = match (channel, payload) {
+                    ("pitch", PinPayload::ScorePitchV2(_))
+                    | ("pitch_offset", PinPayload::PitchOffsetV2(_))
+                    | ("pitch", PinPayload::PitchCurveV2(_))
+                    | ("duration", PinPayload::PhonemeDurationV2(_)) => true,
+                    (
+                        "pitch",
+                        PinPayload::ModelOutputV1 {
+                            channel: out_ch,
+                            payload: OutputPayload::Pitch(_),
+                            ..
+                        },
+                    ) => out_ch == "pitch",
+                    (
+                        "duration",
+                        PinPayload::ModelOutputV1 {
+                            channel: out_ch,
+                            payload: OutputPayload::Duration(_),
+                            feature: None,
+                        },
+                    ) => out_ch == "duration",
+                    _ => false,
+                };
+                assert_eq!(
+                    describe_payload(channel, payload).is_ok(),
+                    accepted,
+                    "channel={channel} payload={payload:?}"
                 );
-                assert_eq!(describe_payload(channel, payload).is_ok(), accepted);
             }
         }
         let featured = PinPayload::ModelOutputV1 {
-            channel: OutputChannel::Pitch,
+            channel: output_channel::PITCH.to_owned(),
             payload: OutputPayload::Pitch(Vec::new()),
             feature: Some(Box::new((output_base(), coord(1)))),
         };
-        assert!(describe_payload(PinChannel::Pitch, &featured).is_ok());
-        let PinPayload::ModelOutputV1 {
-            payload, feature, ..
-        } = featured
-        else {
+        assert!(describe_payload(pin_channel::PITCH, &featured).is_ok());
+        let PinPayload::ModelOutputV1 { feature, .. } = featured else {
             unreachable!()
         };
         assert_eq!(
             describe_payload(
-                PinChannel::Duration,
+                pin_channel::DURATION,
                 &PinPayload::ModelOutputV1 {
-                    channel: OutputChannel::Duration,
+                    channel: output_channel::DURATION.to_owned(),
                     payload: OutputPayload::Duration(Vec::new()),
                     feature,
                 },
             ),
             Err(LifecycleError::ChannelPayloadMismatch(
-                PinChannel::Duration,
-                PayloadSchema::ModelOutputV1,
+                pin_channel::DURATION.to_owned(),
+                payload_schema::MODEL_OUTPUT_V1.to_owned(),
             ))
         );
-        assert_eq!(payload, OutputPayload::Pitch(Vec::new()));
     }
 
     #[test]
@@ -1697,7 +2302,7 @@ mod tests {
                 Some("vb"),
                 None,
                 "missing",
-                &describe(PayloadSchema::PhonemeDurationV2),
+                &describe(payload_schema::PHONEME_DURATION_V2).unwrap(),
             ),
             Err(LifecycleError::MissingPhonologyDigest("vocal".to_owned()))
         );
@@ -1721,7 +2326,7 @@ mod tests {
 
         let foreign = SvsPatch {
             track_id: "other".to_owned(),
-            ..patch("p", PinChannel::Pitch, score(999))
+            ..patch("p", pin_channel::PITCH, score(999))
         };
         let extras = SvsExtras {
             unimplemented: vec!["p".to_owned()],
@@ -1747,13 +2352,13 @@ mod tests {
 
         let resolved = ResolvedPin {
             patch_id: "p".to_owned(),
-            channel: PinChannel::Pitch,
+            channel: pin_channel::PITCH.to_owned(),
             note_id: "n1".to_owned(),
-            descriptor: describe(PayloadSchema::ScorePitchV2),
+            descriptor: describe(payload_schema::SCORE_PITCH_V2).unwrap(),
             base_digest: "old".to_owned(),
             anchor_version: 1,
             payload: PinPayload::ModelOutputV1 {
-                channel: OutputChannel::Pitch,
+                channel: output_channel::PITCH.to_owned(),
                 payload: OutputPayload::Pitch(Vec::new()),
                 feature: None,
             },
@@ -1761,7 +2366,7 @@ mod tests {
         assert_eq!(
             lower_one(&[note("n1", 0, 480, false)], &[], &resolved),
             Err(LifecycleError::DescriptorMismatch(
-                PayloadSchema::ScorePitchV2
+                payload_schema::SCORE_PITCH_V2.to_owned()
             ))
         );
     }
@@ -1808,8 +2413,8 @@ mod tests {
     fn repatch_commit_failure_is_atomic_even_after_all_plans_succeed() {
         let notes = [note("n1", 0, 480, false)];
         let patches = [
-            patch("p1", PinChannel::Pitch, score(0)),
-            patch("p2", PinChannel::Pitch, score(1)),
+            patch("p1", pin_channel::PITCH, score(0)),
+            patch("p2", pin_channel::PITCH, score(1)),
         ];
         let history = history(&notes, &patches);
         let original = history.clone();
@@ -1847,9 +2452,9 @@ mod tests {
     fn replacement_cannot_cross_from_a_model_output_source() {
         let output = patch(
             "out",
-            PinChannel::Pitch,
+            pin_channel::PITCH,
             PinPayload::ModelOutputV1 {
-                channel: OutputChannel::Pitch,
+                channel: output_channel::PITCH.to_owned(),
                 payload: OutputPayload::Pitch(Vec::new()),
                 feature: None,
             },
@@ -1869,8 +2474,8 @@ mod tests {
                 None,
             ),
             Err(LifecycleError::OutputBoundaryViolation(
-                PayloadSchema::ModelOutputV1,
-                PayloadSchema::ScorePitchV2,
+                payload_schema::MODEL_OUTPUT_V1.to_owned(),
+                payload_schema::SCORE_PITCH_V2.to_owned(),
             ))
         );
         assert_eq!(history.seq, 0);
@@ -1889,7 +2494,7 @@ mod tests {
             &[note("n1", 0, 480, false)],
             None,
             None,
-            &[patch("dead", PinChannel::Pitch, score(999))],
+            &[patch("dead", pin_channel::PITCH, score(999))],
             &ProbeInput {
                 model_errors: vec!["model failed".to_owned()],
             },
@@ -1919,7 +2524,7 @@ mod tests {
         };
         let old = SvsPatch {
             anchor_version: 99,
-            ..patch("p", PinChannel::Pitch, score(0))
+            ..patch("p", pin_channel::PITCH, score(0))
         };
         assert_eq!(
             inspect_support(
@@ -1935,5 +2540,111 @@ mod tests {
             ))
         );
         assert_eq!(calls.get(), 0);
+    }
+
+    #[test]
+    fn unregistered_channels_report_unknown_channel_everywhere() {
+        assert_eq!(
+            describe_payload(
+                "detune_curve",
+                &PinPayload::PitchOffsetV2(vec![(10.into(), coord(2))])
+            ),
+            Err(LifecycleError::UnknownChannel("detune_curve".to_owned()))
+        );
+        let p = patch("pd", "detune_curve", score(0));
+        assert_eq!(p.pin_channel(), Some("detune_curve".to_owned()));
+        let issue =
+            resolve_pins("vocal", std::slice::from_ref(&p), &SvsExtras::default()).unwrap_err();
+        assert_eq!(issue.channel.as_deref(), Some("detune_curve"));
+        assert_eq!(
+            issue.reason,
+            LifecycleError::UnknownChannel("detune_curve".to_owned())
+        );
+        assert_eq!(
+            inspect_support(&test_digest, "vocal", &[], None, None, &p),
+            Err(LifecycleError::UnknownChannel("detune_curve".to_owned()))
+        );
+    }
+
+    #[test]
+    fn custom_channel_lowers_into_sorted_value_points_bucket() {
+        let mut custom = vec![detune_spec()];
+        custom.extend(default_curve_channels());
+        let notes = [note("n1", 0, 480, false)];
+        let resolved = vec![ResolvedPin {
+            patch_id: "p-detune".to_owned(),
+            channel: "detune_curve".to_owned(),
+            note_id: "n1".to_owned(),
+            descriptor: pitch_offset_descriptor(),
+            base_digest: "b".to_owned(),
+            anchor_version: 1,
+            payload: PinPayload::PitchOffsetV2(vec![(BigInt::from(10), coord(2))]),
+        }];
+        let lp = lower_with_channels(&resolved, &notes, &custom).unwrap();
+        assert_eq!(lp.buckets.len(), 1);
+        assert_eq!(
+            lp.for_channel("detune_curve"),
+            vec![(
+                "n1".to_owned(),
+                LoweredPayload::ValuePoints(
+                    "detune_curve".to_owned(),
+                    vec![(BigInt::from(10), coord(2))]
+                )
+            )]
+        );
+        assert!(lp.pitch_offset().is_empty());
+
+        let pitch_first = vec![
+            ResolvedPin {
+                channel: pin_channel::PITCH.to_owned(),
+                descriptor: describe(payload_schema::SCORE_PITCH_V2).unwrap(),
+                payload: score(0),
+                ..resolved[0].clone()
+            },
+            resolved[0].clone(),
+        ];
+        let rev_custom = custom.clone();
+        let sorted_a = lower_with_channels(&pitch_first, &notes, &custom).unwrap();
+        let mut swapped = pitch_first.clone();
+        swapped.swap(0, 1);
+        let sorted_b = lower_with_channels(&swapped, &notes, &rev_custom).unwrap();
+        assert_eq!(sorted_a, sorted_b);
+        assert_eq!(
+            sorted_a
+                .buckets
+                .iter()
+                .map(|(ch, _)| ch.as_str())
+                .collect::<Vec<_>>(),
+            vec!["detune_curve", "pitch"]
+        );
+
+        let cross_channel = ResolvedPin {
+            channel: pin_channel::PITCH.to_owned(),
+            ..resolved[0].clone()
+        };
+        assert_eq!(
+            lower_one_with_channels(&notes, &[], &cross_channel, &custom),
+            Err(LifecycleError::ChannelPayloadMismatch(
+                pin_channel::PITCH.to_owned(),
+                payload_schema::PITCH_OFFSET_V2.to_owned(),
+            ))
+        );
+        assert_eq!(
+            lower_with_channels(&[cross_channel], &notes, &[]),
+            Err(LifecycleError::UnknownChannel(
+                pin_channel::PITCH.to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn duplicate_channel_registration_is_loud() {
+        let dup = vec![pitch_spec(), pitch_spec()];
+        assert_eq!(
+            describe_payload_with_channels(pin_channel::PITCH, &score(0), &dup),
+            Err(LifecycleError::DuplicateChannel(
+                pin_channel::PITCH.to_owned()
+            ))
+        );
     }
 }

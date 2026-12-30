@@ -482,6 +482,7 @@ pub fn run_gesture(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pin_lifecycle::pin_channel;
     use crate::{
         editing::{
             track::{DeadReason, TrackKind},
@@ -589,7 +590,7 @@ mod tests {
             id,
             track_id,
             note_id,
-            PinChannel::Pitch,
+            pin_channel::PITCH.to_owned(),
             base_digest,
             PinPayload::ScorePitchV2(vec![(BigInt::from(60), midi_pitch(70))]),
             at_version,
@@ -723,7 +724,7 @@ mod tests {
             GestureReport::Merge(MergeReport {
                 moved_pins: vec![MovedPin {
                     patch_id: "p_n2".to_owned(),
-                    channel: PinChannel::Pitch,
+                    channel: pin_channel::PITCH.to_owned(),
                     from_note_id: "n2".to_owned(),
                     note_id: "n1".to_owned(),
                 }],
@@ -756,7 +757,7 @@ mod tests {
         assert_eq!(issues[0].stage, CheckStage::Probe);
         assert_eq!(issues[0].patch_id.as_deref(), Some("p_n2"));
         assert_eq!(issues[0].note_id.as_deref(), Some("n1"));
-        assert_eq!(issues[0].channel, Some(PinChannel::Pitch));
+        assert_eq!(issues[0].channel, Some(pin_channel::PITCH.to_owned()));
         assert_eq!(issues[0].reason, LifecycleError::BaseChanged);
     }
 
