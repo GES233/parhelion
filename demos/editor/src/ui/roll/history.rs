@@ -1,13 +1,91 @@
 use super::*;
-use crate::note_strip::{NoteStrip, StripNote, TickSpan};
+use crate::note_strip::{NoteStrip, StripBar, StripNote, TickSpan};
+use graph_canvas_core::ForestLayout;
+use parhelion_app::{HistoryNodeView, HistoryPin, SvsSession};
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub(crate) struct HistoryTree {
+    nodes: Vec<HistoryNodeView>,
+    layout: Option<ForestLayout>,
+    thumbnails: HashMap<HistoryPin, Vec<StripBar>>,
+    offset: Vec2,
+    focused: Option<HistoryPin>,
+}
+
+impl HistoryTree {
+    pub(crate) fn sync(&mut self, session: &SvsSession) {
+        if self.nodes.first().map(|node| node.pin) == Some(session.root_pin())
+            && self.nodes.last().map(|node| node.pin) == Some(session.tip_pin())
+        {
+            return;
+        }
+        self.nodes = session.history_nodes();
+        self.nodes.sort_unstable_by_key(|node| node.pin);
+        self.layout = None;
+        self.focus_current();
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub(crate) fn node(&self, pin: u64) -> Option<&HistoryNodeView> {
+        self.index(HistoryPin::new(pin))
+            .map(|index| &self.nodes[index])
+    }
+
+    fn index(&self, pin: HistoryPin) -> Option<usize> {
+        self.nodes.binary_search_by_key(&pin, |node| node.pin).ok()
+    }
+
+    pub(crate) fn focus_current(&mut self) {
+        self.focused = None;
+    }
+
+    fn ensure_layout(&mut self) -> Result<(), HistoryPin> {
+        if self.layout.is_none() {
+            let parents = self
+                .nodes
+                .iter()
+                .map(|node| {
+                    node.parent
+                        .map(|pin| self.index(pin).ok_or(pin))
+                        .transpose()
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            self.layout =
+                Some(ForestLayout::build(&parents).map_err(|index| self.nodes[index].pin)?);
+        }
+        Ok(())
+    }
+}
+
+fn thumbnail(snap: &SessionSnapshot, size: Vec2) -> Vec<StripBar> {
+    let mut notes = Vec::new();
+    for (index, track) in snap.tracks.iter().enumerate() {
+        for note in &track.notes {
+            let color = if track.id != "lead" {
+                crate::track_accent(index).gamma_multiply(0.55)
+            } else if note.content.melisma_flag {
+                Color32::from_rgb(122, 198, 212)
+            } else {
+                NOTE_BORDER
+            };
+            notes.push(StripNote::new(
+                note.start_tick,
+                note.end_tick,
+                crate::pitch_support::midi_key(&note.content.pitch),
+                color,
+            ));
+        }
+    }
+    TickSpan::covering(&notes)
+        .map_or_else(Vec::new, |span| NoteStrip::new(&notes, span).layout(size))
+}
 
 impl Editor {
-    pub(super) fn draw_history_strip(
-        &mut self,
-        ui: &mut egui::Ui,
-        rect: Rect,
-        ctx: &egui::Context,
-    ) {
+    pub(super) fn draw_history_tree(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context) {
         let painter = ui.painter().clone();
         painter.rect_filled(rect, cr(6.0), Color32::from_rgb(24, 30, 43));
         painter.rect_stroke(
@@ -26,52 +104,140 @@ impl Editor {
             [header.left_bottom(), header.right_bottom()],
             Stroke::new(1.0, BORDER_SUBTLE),
         );
-        let nodes = self.controller.session.history_nodes();
+        let tree = &mut self.cache.history;
+        let session = &self.controller.session;
+        tree.sync(session);
         painter.text(
             Pos2::new(header.left() + 12.0, header.center().y),
             Align2::LEFT_CENTER,
-            format!("时光机 · 历史版本（共 {} 个版本）", nodes.len()),
+            format!("历史分支 · {} 个版本", tree.len()),
             semi_font(11.5),
             TEXT_PRIMARY,
         );
         painter.text(
-            Pos2::new(header.right() - 12.0, header.center().y),
+            Pos2::new(header.right() - 92.0, header.center().y),
             Align2::RIGHT_CENTER,
-            "点击卡片只读预览 · Esc 或上方按钮回到现在",
+            "拖动画布 · 点击预览 · Esc 返回",
             sans_font(10.5),
             TEXT_MUTED,
         );
 
-        let cursor_pin = self.controller.session.history_pin();
-        let avail_w = (rect.width() - 24.0).max(120.0);
-        let max_cards = ((avail_w + 10.0) / 86.0).floor().max(1.0) as usize;
-        let shown_count = nodes.len().min(max_cards);
-        let start_idx = if nodes.len() > shown_count {
-            let cursor_idx = nodes
-                .iter()
-                .position(|n| n.pin == cursor_pin)
-                .unwrap_or(nodes.len() - 1);
-            cursor_idx
-                .saturating_sub(shown_count / 2)
-                .min(nodes.len() - shown_count)
-        } else {
-            0
+        let viewport = Rect::from_min_max(header.left_bottom(), rect.right_bottom());
+        if viewport.height() < 40.0 {
+            return;
+        }
+        let focus = Rect::from_center_size(
+            Pos2::new(header.right() - 45.0, header.center().y),
+            Vec2::new(74.0, 22.0),
+        );
+        let locate = ui.interact(focus, ui.id().with("locate_history"), Sense::click());
+        painter.rect_filled(
+            focus,
+            cr(4.0),
+            if locate.hovered() {
+                ELEVATED_BORDER
+            } else {
+                PANEL_BG
+            },
+        );
+        text_center(&painter, focus, "定位当前", sans_font(11.0), HUMAN_GOLD);
+        if locate.clicked() {
+            tree.focus_current();
+        }
+        if let Err(pin) = tree.ensure_layout() {
+            text_center(
+                &painter,
+                viewport,
+                &format!("历史关系无效：#{pin}"),
+                sans_font(12.0),
+                CORAL,
+            );
+            return;
+        }
+        let cursor_pin = session.history_pin();
+        let Some(cursor) = tree.index(cursor_pin) else {
+            return;
         };
-        let shown: Vec<_> = nodes.iter().skip(start_idx).take(shown_count).collect();
-        let gap = 8.0f32;
-        let card_w = if shown.is_empty() {
-            80.0
-        } else {
-            ((avail_w - gap * shown.len().saturating_sub(1) as f32) / shown.len() as f32)
-                .clamp(64.0, 108.0)
-        };
-        let cards_h = (rect.bottom() - header.bottom() - 12.0).max(40.0);
-        let top = header.bottom() + 6.0;
-
-        for (i, node) in shown.iter().enumerate() {
-            let x0 = rect.left() + 12.0 + i as f32 * (card_w + gap);
-            let card =
-                Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x0 + card_w, top + cards_h));
+        let layout = tree.layout.as_ref().unwrap();
+        let (width, height) = layout.size();
+        let step = Vec2::new(126.0, 82.0);
+        let size = Vec2::new(width as f32 * step.x, height as f32 * step.y);
+        let limit = (size - viewport.size()).max(Vec2::ZERO);
+        let pan = ui.interact(viewport, ui.id().with("history_pan"), Sense::drag());
+        if tree.focused != Some(cursor_pin) {
+            let cell = layout.cell(cursor);
+            tree.offset = Vec2::new(
+                (cell.column as f32 + 0.5) * step.x,
+                (cell.row as f32 + 0.5) * step.y,
+            ) - viewport.size() * 0.5;
+            tree.focused = Some(cursor_pin);
+        } else if pan.dragged() {
+            tree.offset -= pan.drag_delta();
+        } else if pan.contains_pointer() {
+            let delta = ui.input(|input| input.smooth_scroll_delta);
+            tree.offset -= if limit.y == 0.0 {
+                Vec2::new(delta.x + delta.y, 0.0)
+            } else {
+                delta
+            };
+        }
+        tree.offset = tree.offset.clamp(Vec2::ZERO, limit);
+        let origin = viewport.min - tree.offset
+            + Vec2::new(0.0, (viewport.height() - size.y).max(0.0) * 0.5);
+        let columns = (tree.offset.x / step.x) as usize
+            ..(((tree.offset.x + viewport.width()) / step.x).ceil() as usize).min(width);
+        let rows = (tree.offset.y / step.y) as usize
+            ..(((tree.offset.y + viewport.height()) / step.y).ceil() as usize).min(height);
+        let painter = painter.with_clip_rect(viewport);
+        let wire = Stroke::new(1.5, SKY.gamma_multiply(0.75));
+        let center_y = |row: usize| origin.y + (row as f32 + 0.5) * step.y;
+        for column in columns.clone() {
+            let fork_x = origin.x + (column + 1) as f32 * step.x;
+            for &(top, bottom) in layout.forks(column, rows.clone()) {
+                painter.line_segment(
+                    [
+                        Pos2::new(fork_x, center_y(top)),
+                        Pos2::new(fork_x, center_y(bottom)),
+                    ],
+                    wire,
+                );
+                painter.circle_filled(Pos2::new(fork_x, center_y(top)), 2.7, SKY);
+            }
+        }
+        let mut requested = None;
+        tree.thumbnails.retain(|pin, _| {
+            tree.nodes
+                .binary_search_by_key(pin, |node| node.pin)
+                .is_ok_and(|index| {
+                    let cell = layout.cell(index);
+                    columns.contains(&cell.column) && rows.contains(&cell.row)
+                })
+        });
+        for index in layout.visible(columns, rows) {
+            let node = &tree.nodes[index];
+            let cell = layout.cell(index);
+            let center = Pos2::new(
+                origin.x + (cell.column as f32 + 0.5) * step.x,
+                center_y(cell.row),
+            );
+            let card = Rect::from_center_size(center, Vec2::new(102.0, 72.0));
+            if let Some(parent) = node.parent.and_then(|pin| tree.index(pin)) {
+                let reach = if layout.cell(parent).row == cell.row {
+                    24.0
+                } else {
+                    12.0
+                };
+                painter.line_segment(
+                    [
+                        card.left_center() - Vec2::new(reach, 0.0),
+                        card.left_center(),
+                    ],
+                    wire,
+                );
+            }
+            if !viewport.intersects(card) {
+                continue;
+            }
             let is_cursor = node.pin == cursor_pin;
             let is_preview = self
                 .preview_node
@@ -91,7 +257,7 @@ impl Editor {
             painter.text(
                 Pos2::new(card.left() + 6.0, card.top() + 9.0),
                 Align2::LEFT_CENTER,
-                format!("#{}", start_idx + i),
+                format!("#{}", node.pin),
                 mono_font(9.5),
                 TEXT_MUTED,
             );
@@ -107,60 +273,22 @@ impl Editor {
             }
 
             // 迷你卷帘缩略图：用该版本快照的真实音符走与侧栏相同的条带预览。
-            if cards_h >= 64.0 {
-                let thumb = Rect::from_min_max(
-                    Pos2::new(card.left() + 6.0, card.top() + 17.0),
-                    Pos2::new(
-                        card.right() - 6.0,
-                        card.top() + (cards_h * 0.52).min(cards_h - 28.0),
-                    ),
-                );
-                painter.rect_filled(thumb, cr(3.0), WELL_BG);
-                if let Ok(snap) = self.controller.session.snapshot_at(node.pin) {
-                    let mut strip_notes: Vec<StripNote> = Vec::new();
-                    for track in &snap.tracks {
-                        let accent = track_accent_for(&snap, &track.id);
-                        let is_lead = track.id == "lead";
-                        for n in &track.notes {
-                            let color = if !is_lead {
-                                accent.gamma_multiply(0.55)
-                            } else if n.content.melisma_flag {
-                                Color32::from_rgb(122, 198, 212)
-                            } else {
-                                NOTE_BORDER
-                            };
-                            strip_notes.push(StripNote::new(
-                                n.start_tick,
-                                n.end_tick,
-                                crate::pitch_support::midi_key(&n.content.pitch),
-                                color,
-                            ));
-                        }
-                    }
-                    if !strip_notes.is_empty() {
-                        if let Some(span) = TickSpan::covering(&strip_notes) {
-                            NoteStrip::new(&strip_notes, span).paint(&painter, thumb.shrink(2.0));
-                        }
-                        let lead_count = snap.track("lead").map_or(0, |t| t.notes.len());
-                        let cnt_txt = format!("{lead_count}音");
-                        let cf = sans_font(9.0);
-                        let cw = painter
-                            .layout_no_wrap(cnt_txt.clone(), cf.clone(), TEXT_SECONDARY)
-                            .size()
-                            .x
-                            + 6.0;
-                        let pr = Rect::from_min_max(
-                            Pos2::new(thumb.right() - cw - 1.5, thumb.bottom() - 12.5),
-                            Pos2::new(thumb.right() - 1.5, thumb.bottom() - 1.5),
-                        );
-                        painter.rect_filled(
-                            pr,
-                            cr(2.5),
-                            Color32::from_rgba_unmultiplied(14, 20, 30, 228),
-                        );
-                        text_center(&painter, pr, &cnt_txt, cf, TEXT_SECONDARY);
-                    }
-                }
+            let thumb = Rect::from_min_max(
+                Pos2::new(card.left() + 6.0, card.top() + 18.0),
+                Pos2::new(card.right() - 6.0, card.bottom() - 24.0),
+            );
+            painter.rect_filled(thumb, cr(3.0), WELL_BG);
+            let inner = thumb.shrink(2.0);
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                tree.thumbnails.entry(node.pin)
+                && let Ok(snap) = session.snapshot_at(node.pin)
+            {
+                entry.insert(thumbnail(&snap, inner.size()));
+            }
+            if let Some(bars) = tree.thumbnails.get(&node.pin) {
+                NoteStrip::paint_bars(&painter, inner, bars);
+            } else {
+                text_center(&painter, inner, "快照不可用", sans_font(10.0), CORAL);
             }
 
             // 操作名（裁剪在卡片内，绝不溢出压邻卡）
@@ -177,10 +305,11 @@ impl Editor {
                 if is_cursor { HUMAN_GOLD } else { TEXT_PRIMARY },
             );
 
+            let visible_card = card.intersect(viewport);
             self.ui_hit_rects
-                .insert(format!("hist_card_{}", node.pin.value()), card);
+                .insert(format!("hist_card_{}", node.pin.value()), visible_card);
             let hit = ui.interact(
-                card,
+                visible_card,
                 ui.id().with(("history_node", node.pin.value())),
                 Sense::click(),
             );
@@ -189,7 +318,7 @@ impl Editor {
 操作：{}
 状态：{}
 点击只读预览此版本，不改工程",
-                start_idx + i,
+                node.pin,
                 lbl,
                 if node.has_checkpoint {
                     "含检查点"
@@ -199,17 +328,84 @@ impl Editor {
             );
             let hit = hit.on_hover_text(tip);
             if hit.clicked() {
-                match self.controller.session.snapshot_at(node.pin) {
-                    Ok(snap) => {
-                        self.preview_node = Some((node.pin, snap));
-                        self.set_status(
-                            format!("只读预览「{lbl}」 · 工程未改动，可随时退出预览回到现在"),
-                            StatusKind::Info,
-                        );
-                    }
-                    Err(e) => self.flash(app_error_zh(&e), StatusKind::Error, ctx),
-                }
+                requested = Some((node.pin, lbl));
             }
         }
+        if let Some((pin, lbl)) = requested {
+            match self.controller.session.snapshot_at(pin) {
+                Ok(snap) => {
+                    self.preview_node = Some((pin, snap));
+                    self.set_status(
+                        format!("只读预览「{lbl}」 · 工程未改动，可随时退出预览回到现在"),
+                        StatusKind::Info,
+                    );
+                }
+                Err(e) => self.flash(app_error_zh(&e), StatusKind::Error, ctx),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sibling_cards_preview_without_moving_the_cursor() {
+        let ctx = egui::Context::default();
+        crate::theme::configure(&ctx);
+        let mut editor = Editor::with_audio_mode(true);
+        let session = &mut editor.controller.session;
+        let base = session.history_pin();
+        let first = session
+            .set_tempo_milli_bpm(base, 130_000)
+            .unwrap()
+            .history_pin;
+        session.jump_to(first, base).unwrap();
+        let second = session
+            .set_tempo_milli_bpm(base, 140_000)
+            .unwrap()
+            .history_pin;
+        let frame = |editor: &mut Editor, events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    editor.ui_hit_rects.clear();
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        editor.draw_history_tree(
+                            ui,
+                            Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(550.0, 200.0)),
+                            ctx,
+                        );
+                    });
+                },
+            );
+        };
+        frame(&mut editor, vec![]);
+        let pos = editor.ui_hit_rects[&format!("hist_card_{first}")].center();
+        let sibling = editor.ui_hit_rects[&format!("hist_card_{second}")].center();
+        assert_eq!(pos.x, sibling.x);
+        assert!(pos.y < sibling.y);
+        for pressed in [true, false] {
+            frame(
+                &mut editor,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert_eq!(editor.preview_node.as_ref().unwrap().0, first);
+        assert_eq!(editor.controller.session.history_pin(), second);
+        editor.load_scene(crate::DemoScene::Studio, &ctx);
+        assert!(editor.cache.history.thumbnails.is_empty());
     }
 }

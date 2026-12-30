@@ -138,6 +138,7 @@ impl Playback {
 }
 
 pub(crate) struct ProjectionCache {
+    pub history: roll::HistoryTree,
     pub score_cache_key: Option<(HistoryPin, String)>,
     pub check_cache: Option<parhelion_app::PinCheckReport>,
     pub phoneme_cache: HashMap<String, Vec<PhonemeToken>>,
@@ -152,6 +153,7 @@ pub(crate) struct ProjectionCache {
 impl ProjectionCache {
     pub(crate) fn new() -> Self {
         Self {
+            history: roll::HistoryTree::default(),
             score_cache_key: None,
             check_cache: None,
             phoneme_cache: HashMap::new(),
@@ -242,6 +244,10 @@ pub(crate) struct PanelState {
 }
 
 impl PanelState {
+    pub(crate) fn show_bottom(&self) -> bool {
+        self.history_open || self.bottom_lane != BottomLane::Hidden
+    }
+
     pub(crate) fn new() -> Self {
         Self {
             tool: ToolMode::Select,

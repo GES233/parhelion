@@ -31,9 +31,7 @@ impl Editor {
         self.view.auto_fit_view = true;
         self.view.top_pitch = 74;
         self.view.top_pitch_frac = 0.0;
-        self.cache.score_cache_key = None;
-        self.cache.curve_cache_key = None;
-        self.cache.receipt_key = None;
+        self.cache = ProjectionCache::new();
         self.panels.tool = ToolMode::Select;
         self.panels.inspector_tab = InspectorTab::Props;
 

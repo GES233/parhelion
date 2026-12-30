@@ -611,7 +611,7 @@ impl Editor {
             kv(
                 ui,
                 "历史版本数",
-                format!("{} 个", self.controller.session.history_nodes().len()),
+                format!("{} 个", self.cache.history.len()),
                 TEXT_SECONDARY,
             );
             kv(ui, "音符 ID", note.id.clone(), TEXT_SECONDARY);

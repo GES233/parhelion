@@ -42,27 +42,20 @@ impl Editor {
                     ui.separator();
 
                     // 撤销 / 重做（带人类可读下一步说明）
-                    let nodes = self.controller.session.history_nodes();
+                    let nodes = &self.cache.history;
                     let cursor_val = self.controller.session.history_pin().value();
                     let undo_tip = nodes
-                        .iter()
-                        .find(|n| n.pin.value() == cursor_val.saturating_sub(1))
+                        .node(cursor_val.saturating_sub(1))
                         .map(|n| format!("撤销回「{}」（Ctrl+Z）", history_label_zh(n.label.as_deref())))
                         .unwrap_or_else(|| "撤销（Ctrl+Z）".to_owned());
-                    let cur_node_label = nodes
-                        .iter()
-                        .find(|n| n.pin.value() == cursor_val)
-                        .and_then(|n| n.label.as_deref());
                     let redo_tip = if snapshot.can_redo {
                         let next_label = nodes
-                            .iter()
-                            .find(|n| n.pin.value() == cursor_val + 1)
+                            .node(cursor_val + 1)
                             .map(|n| history_label_zh(n.label.as_deref()));
                         format!("重做「{}」（Ctrl+Y）", next_label.unwrap_or("下一步"))
                     } else {
                         "没有可重做的记录".to_owned()
                     };
-                    let _ = cur_node_label;
                     if icons::icon_button(ui, Icon::Undo, &undo_tip, snapshot.can_undo && self.preview_node.is_none(), false)
                         .clicked()
                     {

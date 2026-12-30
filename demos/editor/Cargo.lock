@@ -1084,6 +1084,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "graph-canvas-core"
+version = "0.1.0"
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2092,6 +2096,7 @@ version = "0.1.0"
 dependencies = [
  "chimera",
  "eframe",
+ "graph-canvas-core",
  "image",
  "midly",
  "num-bigint",

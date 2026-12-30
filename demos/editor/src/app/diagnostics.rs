@@ -79,7 +79,7 @@ impl Editor {
         );
         let layout = crate::roll::compute_workspace_layout(
             area,
-            self.panels.bottom_lane,
+            self.panels.show_bottom(),
             self.view.lane_height,
         );
         let top = layout.roll_rect.top();

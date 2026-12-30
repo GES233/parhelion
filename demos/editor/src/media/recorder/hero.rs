@@ -575,7 +575,7 @@ impl HeroDirector {
     ) -> (TimelineGeom, f32, f32, Rect) {
         let ca = center_area_for(screen);
         let layout =
-            compute_workspace_layout(ca, editor.panels.bottom_lane, editor.view.lane_height);
+            compute_workspace_layout(ca, editor.panels.show_bottom(), editor.view.lane_height);
         let (vst, ppb, _tp) = Self::viewport_at(beat, at_t).unwrap_or((
             editor.view.view_start_tick,
             editor.view.px_per_beat,
@@ -1399,7 +1399,7 @@ impl HeroDirector {
 
         let layout = compute_workspace_layout(
             center_area_for(screen),
-            editor.panels.bottom_lane,
+            editor.panels.show_bottom(),
             editor.view.lane_height,
         );
         let roll_sig = (layout.roll_rect.min.y, layout.roll_rect.max.y, layout.row_h);

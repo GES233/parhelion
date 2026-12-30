@@ -1,4 +1,4 @@
-//! 钢琴卷帘、共享时间轴泳道（标尺 / 音高偏移 / 发音音素）与历史时光机胶片带。
+//! 钢琴卷帘、共享时间轴泳道（标尺 / 音高偏移 / 发音音素）与历史分支抽屉。
 //!
 //! 横向坐标共享 `TimelineGeom`，竖直网格按像素取整，细分网格过密时隐藏防 Moiré。
 //! 拖动只在松手提交一次 `session` 原子用例；提交使用拖动开始时或本帧开始时的
@@ -239,7 +239,7 @@ pub struct WorkspaceLayout {
 /// 中央工作区唯一布局计算：draw_center_workspace 与 debug_ui_state / 脚本光标共用，绝不漂移。
 pub fn compute_workspace_layout(
     area: Rect,
-    bottom_lane: BottomLane,
+    show_bottom: bool,
     lane_height: f32,
 ) -> WorkspaceLayout {
     let toolbar = Rect::from_min_max(
@@ -247,11 +247,7 @@ pub fn compute_workspace_layout(
         Pos2::new(area.right(), area.top() + 34.0),
     );
     let top = toolbar.bottom();
-    let bottom_h = if bottom_lane == BottomLane::Hidden {
-        30.0
-    } else {
-        30.0 + lane_height
-    };
+    let bottom_h = 30.0 + if show_bottom { lane_height } else { 0.0 };
     let ruler_rect = Rect::from_min_max(
         Pos2::new(area.left(), top),
         Pos2::new(area.right(), top + RULER_H),
@@ -286,16 +282,14 @@ impl Editor {
         let area = ui.available_rect_before_wrap();
         ui.painter().rect_filled(area, 0.0, WELL_BG);
 
-        // 几何恒等：工具栏固定 34px，底部泳道只由 bottom_lane/lane_height 决定。
-        // 预检横幅、历史预览横幅、时光机抽屉一律做成覆盖浮层，绝不改变 roll_rect 或 row_h。
-        let layout = compute_workspace_layout(area, self.panels.bottom_lane, self.view.lane_height);
+        let layout =
+            compute_workspace_layout(area, self.panels.show_bottom(), self.view.lane_height);
         let toolbar = layout.toolbar;
         self.draw_roll_toolbar(ui, toolbar, ctx);
         let ruler_rect = layout.ruler_rect;
         let roll_rect = layout.roll_rect;
         let lane_header = layout.lane_header;
         let lane_body = layout.lane_body;
-        let history_rect = lane_body;
 
         let display_snap = self.display_snapshot();
         let track_id = self.editing.track.clone();
@@ -376,23 +370,18 @@ impl Editor {
             check_ref,
             &display_curves,
         );
-        self.draw_bottom_lane(
-            ui,
-            lane_header,
-            lane_body,
-            &geom,
-            ctx,
-            track_notes_slice,
-            check_ref,
-        );
         if self.panels.history_open {
-            // 时光机抽屉覆盖在底部参数泳道区域上（覆盖浮层，不挤压 roll_rect）。
-            ui.painter().rect_filled(
-                history_rect.translate(Vec2::new(0.0, -2.0)),
-                0.0,
-                Color32::from_rgba_unmultiplied(0, 0, 0, 80),
+            self.draw_history_tree(ui, lane_header.union(lane_body), ctx);
+        } else {
+            self.draw_bottom_lane(
+                ui,
+                lane_header,
+                lane_body,
+                &geom,
+                ctx,
+                track_notes_slice,
+                check_ref,
             );
-            self.draw_history_strip(ui, history_rect, ctx);
         }
 
         self.handle_roll_scroll_and_zoom(ui, roll_rect, &geom, ctx);
@@ -430,6 +419,7 @@ impl Editor {
 mod canvas;
 mod duration;
 mod history;
+pub(crate) use history::HistoryTree;
 mod interaction;
 mod overlays;
 mod parameters;

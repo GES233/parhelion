@@ -286,10 +286,10 @@ impl Editor {
         let Some((pin, snap)) = self.preview_node.clone() else {
             return;
         };
-        let nodes = self.controller.session.history_nodes();
-        let label = nodes
-            .iter()
-            .find(|n| n.pin == pin)
+        let label = self
+            .cache
+            .history
+            .node(pin.value())
             .and_then(|n| n.label.clone());
         well_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());

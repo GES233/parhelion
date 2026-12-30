@@ -243,7 +243,7 @@ impl CaptureRunner {
                         );
                         let wl = crate::roll::compute_workspace_layout(
                             center_area,
-                            editor.panels.bottom_lane,
+                            editor.panels.show_bottom(),
                             editor.view.lane_height,
                         );
                         self.entries.push(json!({

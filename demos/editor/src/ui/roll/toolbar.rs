@@ -24,11 +24,9 @@ impl Editor {
             StrokeKind::Inside,
         );
         let label = self
-            .controller
-            .session
-            .history_nodes()
-            .into_iter()
-            .find(|n| n.pin == pin)
+            .cache
+            .history
+            .node(pin.value())
             .map(|n| history_label_zh(n.label.as_deref()))
             .unwrap_or("历史节点");
         let text_rect = Rect::from_min_max(
@@ -219,20 +217,23 @@ impl Editor {
                 if compact {
                     "历史".to_owned()
                 } else {
-                    format!("历史 ({})", self.controller.session.history_nodes().len())
+                    format!("历史 ({})", self.cache.history.len())
                 },
                 self.panels.history_open,
                 true,
                 false,
             )
             .on_hover_text(format!(
-                "打开/收起时光机胶片抽屉（共 {} 个历史版本）",
-                self.controller.session.history_nodes().len()
+                "打开/收起历史分支（共 {} 个版本）",
+                self.cache.history.len()
             ));
             self.ui_hit_rects
                 .insert("history_btn".to_owned(), hbtn.rect);
             if hbtn.clicked() {
                 self.panels.history_open = !self.panels.history_open;
+                if self.panels.history_open {
+                    self.cache.history.focus_current();
+                }
             }
             if button_styled(ui, "诊断", self.panels.developer_mode, true, false)
                 .on_hover_text("显示手调摘要短码、版本编号与原始校验计数（开发者诊断）")

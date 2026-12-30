@@ -134,8 +134,12 @@ impl<'a> NoteStrip<'a> {
 
     /// 在 `rect` 内裁剪并绘制音符条。
     pub fn paint(&self, painter: &egui::Painter, rect: Rect) {
+        Self::paint_bars(painter, rect, &self.layout(rect.size()));
+    }
+
+    pub fn paint_bars(painter: &egui::Painter, rect: Rect, bars: &[StripBar]) {
         let tp = painter.with_clip_rect(rect);
-        for bar in self.layout(rect.size()) {
+        for bar in bars {
             tp.rect_filled(
                 bar.rect.translate(rect.min.to_vec2()),
                 CornerRadius::same(1),
