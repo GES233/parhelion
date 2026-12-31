@@ -1,15 +1,15 @@
 # Parhelion Studio · 幻日调声台（独立 UI / 宿主原型）
 
+独立的 egui 桌面程序，直接调用 `parhelion-app` 的窄用例 API，并显式传入 `PinHost`
+宿主端口（稳定 digest 来自 `parhelion-host`，mint ID 使用 workspace 作用域铸造器）。
+GUI、音频、TTS 与工程文件依赖都在独立 workspace / 工具脚本中，不进入内核 workspace，
+也不改变纯内核的依赖边界。
+
 打开 `.mid` / `.midi` 会先显示可选音轨。各轨共用时间轴，音符块宽度表示时长，
 高度位置表示轨内相对音高。点击复选框或预览图选轨；首条选中轨作为主旋律。
 预览显示单音化后的结果及截短、跳过数量；多个速度事件仍只采用最后读取的速度。
 确认导入会替换当前工程，取消或 Esc 不会。首次保存默认另存为同名 JSON；
 另存为 MIDI 只导出音符等信息，不会更改工程保存路径。
-
-独立的 egui 桌面程序，直接调用 `parhelion-app` 的窄用例 API，并显式传入 `PinHost`
-宿主端口（稳定 digest 来自 `parhelion-host`，mint ID 使用 workspace 作用域铸造器）。
-GUI、音频、TTS 与工程文件依赖都在独立 workspace / 工具脚本中，不进入内核 workspace，
-也不改变纯内核的依赖边界。
 
 ```powershell
 # 首次运行需要下载 GUI 依赖；依赖已缓存时可加 --offline
@@ -37,7 +37,7 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   不写 History；支持多轨独奏、再点取消，播放中切换立即按当前位置重播）；点 `···`、右键或双击轨道行
   编辑名称。删除需再次确认，至少保留一条声乐轨。改名和删除均可撤销、重做，历史预览只读；
 - 音符编辑：点选 / Shift 或 Ctrl 加选、空白处左键拖动框选、`Ctrl+A` 全选本轨、中键或 `Alt`+左键
-  拖动平移画布；拖动音符改音高或横移时实时限制在相邻音符边界内（不再拖到重叠后松手才报错，
+  拖动平移画布；拖动音符改音高或横移时实时限制在相邻音符边界内（
   多选一起拖动时整组共享同一位移、画全组 ghost，且一次拖动只落一条历史边），拖动左右边缘改时值
   同样钳制边界；双击音符歌词原位改词（中文输入法 Preedit/Commit 序列守卫、显式音素 IPA/拼音查看）、
   双击空白插入音符、Delete 删除、`M` 合并相邻音符、`S` 切换点选切点的拆分工具（「对半拆」按钮在音符中点直接拆）；
@@ -59,7 +59,7 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   痊愈后有真 A/B 对比；
 - 右侧属性面板：音高数值、`-1/+1` 与连音延续即时生效（数值拖动松手一次写入），歌词在回车或失焦时提交，
   显式音素可手动应用；音素时长用可点选的音素标签直接切换目标段，以毫秒拖动、松手生效（旁显对应拍数），
-  不再用 tick 输入或循环「换音素」按钮；头部不再展示内部音符 ID；
+  按对应拍数换算毫秒；头部不展示内部音符 ID；
 - 历史分支：点「历史」查看版本派生关系，拖动画布浏览，点「定位当前」回到编辑位置。
   同一父版本派生的分支分行展示，历史窗口压缩后允许多个起点。点击卡片只读预览快照（左栏同步快照音符数与手调
   统计、右栏显示版本差异与 A/B 试听），`Esc` 或顶部主按钮优先退出预览；`Ctrl+Z` /
@@ -96,8 +96,7 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 `Esc` 取消预检/退出预览/切回选择、`Ctrl+Z` 撤销、`Ctrl+Y` 或 `Ctrl+Shift+Z` 重做、`Ctrl+S` 保存、
 `Ctrl+滚轮` 缩放；鼠标支持左键框选、`Ctrl`/`Shift` 点选加选、中键或 `Alt`+左键拖动平移；
 文本框与 IME 候选态下快捷键自动隔离（内联改词框内 `Ctrl+A` 仍为全选文字）。轨道独奏只走轨道行的
-`S` 图形按钮。顶栏「另存为」为文字按钮，不再与「保存」混用软盘图标；状态栏不再常驻 DAG 阶段字样。
-
+`S` 图形按钮。
 ## 离线与确定性检查模式（仅命令行显式启用）
 
 请先预建输出目录（本机仓库 `target/` 继承 `DENY (DC)` ACL，子进程不便新建子目录）：
@@ -157,7 +156,7 @@ python -X utf8 tools/check_flicker.py --mp4 <输出.mp4> --work-dir <工作目�
 ```powershell
 cd demos/editor
 rustup run 1.91.0 cargo fmt --all --check
-rustup run 1.91.0 cargo test --release --offline --bin parhelion-studio
+rustup run 1.91.0 cargo test --release --offline
 rustup run 1.91.0 cargo clippy --offline --all-targets -- -D warnings
 python -X utf8 tools/interactive_play_test.py   # 需先 release build；后台事件注入约 1 分钟，磁盘模型断言走 v6 生产解码
 ```

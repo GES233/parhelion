@@ -207,7 +207,7 @@ pub fn expressible_on_channel<Ph>(
 5. **`crates/app` 单测**（加在 `pins.rs` 测试模块）：
    - 自定义通道 `"demo/detune"` + 内置 `"pitch_offset"` 挂同一音符 → 一次 `upsert_pins` 落 1 条历史边 → `inspect_workspace_pins` 返回两笔 pin 且 `channel` 正确、`lowered_curve("demo/detune")` 有值且 `lowered_pitch_offsets` 不被混入 → 两步 `undo` 还原 → `archive`/`from_archive` 恢复后 patch 原样保留 → `rescale_pitch_pins_into_notes` 对自定义 pin id 显式报错 → 自定义曲线超音符 tick 点得到 `PinStatus::Inapplicable` 且不影响内置 `pitch_offset` 的 `Effective`。
 
-验收：根 workspace 三条验收命令全过；`README.md`、`AGENTS.md`（§1 的 178 及分项计数）、`docs/porting.md` 中对应计数更新（先 grep `178`、`157` 找齐位置）。
+验收：根 workspace 三条验收命令全过；若向量基线计数变化，同步 `conformance/vectors/README.md` 与 `AGENTS.md` §1（文档不再硬编码各 crate 单元测试分项计数）。
 
 ### 阶段 3：UI 元数据注册表与底部自定义曲线泳道（`demos/editor`）
 
@@ -322,11 +322,9 @@ pub fn sample_scalar_curve_frames(
 - [ ] 自定义双通道共用 `PitchOffsetV2` 载体端到端验证：挂载/替换/删除互不串扰、`DuplicateChannel` 不触发、`lowered_curve` 桶正确、对账预览/应用可用、超范围状态与音高重排隔离、撤销/重做与工程 JSON v6 存取往返通过。
 - [ ] `--gallery` 实际运行退出码 0，16 张图齐全且抽查像素与默认基线一致。
 - [ ] `demos/editor/Cargo.lock` 未被改动，`conformance/vectors/neumecore.json` 未被改动，`git status` 无临时截图/日志目录（验证输出目录在 `target/captures/` 下属 gitignore，跑完清理或留着均可，不要 `git add`）。
-- [ ] 计数文档同步（先 grep 旧数字找全所有位置）：
-  - 根 `AGENTS.md`：§1「178 项 Rust 单元测试（内核 157、宿主 8、应用 13）」按新增后的实际测试数更新（`cargo test --workspace --offline` 输出里各 crate `test result: ok. N passed` 相加核对）；§5 若提及下一步计划，更新为 P3 已完成状态并删掉指向本文的「待施工」描述（或标注已完成）。
-  - 根 `README.md`、`docs/porting.md`：grep `178` / `157` / `695` / `721` 核对，只改本次确实变化的计数（721 向量数不变）。
-  - 根 `AGENTS.md` §5（约第 153 行）：「当前编辑器 72 项及独立画布布局 2 项测试」按 `cargo test -p parhelion-editor-demo --locked --offline` 的实际通过数更新。
-  - `demos/editor/README.md`：如提及 72 项测试计数，同步更新；新增「自定义曲线通道」小节说明泳道注册与引擎消费关系。
+- [ ] 文档状态同步：
+  - 根 `AGENTS.md` §5：把 P3 状态更新为已完成，删掉「待施工 / 在分支上继续施工 / 新会话按本文接手」的指引，指向已落地的通道 API 与 `docs/application.md`；若 NeumeCore 向量基线变化，同步 `conformance/vectors/README.md`（721 向量数预期不变）。
+  - `docs/application.md` 与 `demos/editor/README.md`：补充「自定义曲线通道」说明（通道命名空间 `"<引擎>/<名称>"`、spec 注册、UI 泳道与引擎消费关系）。
 
 ## 5. 建议提交切分（本地 commit，用户未要求 push 前不要 push）
 

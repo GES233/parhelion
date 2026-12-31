@@ -35,6 +35,8 @@ fn demo() -> Result<(), parhelion_app::AppError> {
 
 ## 乐谱手势、时值与速度
 
+- `add_vocal_track` / `rename_vocal_track` / `remove_vocal_track` 管理声乐轨（改名只改显示名，删除可撤销重做；demo UI 另行限制至少保留一条轨）；
+- `set_generation_graph(expected, track_id, target)` 设置或清除指定人声轨绑定的 `(graph_id, revision)`，走普通历史边；图内容与资源由宿主管理；
 - `insert_note` / `update_note` / `update_notes` 编辑音符内容；`retime_notes` 一次原子
   调整横移、时值或音高，跨轨合并成一批提交；`delete_notes` 批量删除音符。
 - `split_note`、`merge_notes`、`drag_note_across` 执行结构手势；`preview_gesture`
@@ -82,8 +84,8 @@ fn demo() -> Result<(), parhelion_app::AppError> {
 - `history_nodes` 返回节点 `pin`（`HistoryPin`）、`parent`、中文/原始标签映射用原始 `label`
   与 checkpoint 标记；`snapshot_at(pin)` 只读物化任意节点快照且不移动游标；`jump_to`
   把当前游标移动到指定节点（不新增历史边）。
-- 只读预览时 UI 可用 `preview_node` 显示 `snapshot_at` 快照；真正编辑或写入前必须先回到
-  当前游标，不能在旧快照上直接写入。
+- 只读预览用 `snapshot_at` 取得快照（demo UI 将所选预览节点保存在自身 `preview_node` 状态中，
+  该字段不是 `SvsSession` 方法）；真正写入必须针对当前游标，不能在旧快照上直接写入。
 - 宿主持久化使用 `archive() -> SessionArchive` 和 `SvsSession::from_archive`；档案包含
   保留窗口内的全部节点、父边、已解析命令、checkpoint、游标及窗口参数。恢复逐分支验证
   工作区和重放一致性，失败不发布会话；不需要 `PinHost`，不调用声库、不重签或丢弃手调。
@@ -97,4 +99,3 @@ fn demo() -> Result<(), parhelion_app::AppError> {
   v6 还锁定默认图及节点依赖，未发布旧格式不做迁移）；`parhelion-app` 不读写文件系统，也不依赖 JSON。
 - 音频合成、声卡播放、Chimera 模型调用与 UI 均不属于 `parhelion-app`；demo 通过显式端口与
   独立宿主 crate 组合这些能力。
-- 删除整条声乐轨不在当前应用层契约内。
