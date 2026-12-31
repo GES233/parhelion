@@ -237,10 +237,8 @@ impl CaptureRunner {
                         editor.refresh_caches();
                         let check = editor.cache.check_cache.clone().unwrap_or_default();
                         let screen = ctx.screen_rect();
-                        let center_area = eframe::egui::Rect::from_min_max(
-                            eframe::egui::Pos2::new(214.0, 56.0),
-                            eframe::egui::Pos2::new(screen.right() - 340.0, screen.bottom() - 62.0),
-                        );
+                        let center_area =
+                            crate::ui::chrome::compute_chrome_layout(screen, true).center;
                         let wl = crate::roll::compute_workspace_layout(
                             center_area,
                             editor.panels.show_bottom(),

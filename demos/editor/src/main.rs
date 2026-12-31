@@ -49,6 +49,8 @@ pub const KEY_GUTTER: f32 = 56.0;
 pub const RULER_H: f32 = 34.0;
 pub const LOW_PITCH: i64 = 36;
 pub const HIGH_PITCH: i64 = 88;
+pub const MIN_EDIT_PITCH: i64 = 24;
+pub const MAX_EDIT_PITCH: i64 = 108;
 pub const VISIBLE_PITCH_ROWS: i64 = 19;
 /// 横向缩放的唯一范围与百分比基准，工具栏、滚轮与适应视图共用。
 pub const PX_PER_BEAT_DEFAULT: f32 = 76.0;
@@ -464,6 +466,16 @@ pub struct Editor {
     recorder: Recorder,
 }
 
+fn studio_pin_host(mint_id: &'static (dyn Fn(u64, u64) -> String + 'static)) -> PinHost<'static> {
+    PinHost {
+        digest: &parhelion_host::pin_base_digest,
+        voicebank_digest: adapter::dependencies::voicebank_digest(),
+        phonology_digest: adapter::dependencies::phonology_digest(),
+        phonemes: &phonetics::kernel_phonemes,
+        mint_id,
+    }
+}
+
 fn static_mint_port() -> &'static (dyn Fn(u64, u64) -> String + 'static) {
     let minter =
         WorkspaceScopedMinter::new("parhelion-studio-demo").expect("non-empty workspace id");
@@ -510,16 +522,7 @@ impl Editor {
 
     fn with_audio_mode(offline: bool) -> Self {
         let host_mint = static_mint_port();
-        let session = scene_session(
-            DemoScene::Studio,
-            &PinHost {
-                digest: &parhelion_host::pin_base_digest,
-                voicebank_digest: adapter::dependencies::voicebank_digest(),
-                phonology_digest: adapter::dependencies::phonology_digest(),
-                phonemes: &phonetics::kernel_phonemes,
-                mint_id: host_mint,
-            },
-        );
+        let session = scene_session(DemoScene::Studio, &studio_pin_host(host_mint));
         let initial_pin = session.history_pin();
         let mut editor = Self {
             panels: PanelState::new(),
@@ -553,13 +556,7 @@ impl Editor {
     }
 
     pub fn pin_host(&self) -> PinHost<'static> {
-        PinHost {
-            digest: &parhelion_host::pin_base_digest,
-            voicebank_digest: adapter::dependencies::voicebank_digest(),
-            phonology_digest: adapter::dependencies::phonology_digest(),
-            phonemes: &phonetics::kernel_phonemes,
-            mint_id: self.host_mint,
-        }
+        studio_pin_host(self.host_mint)
     }
 
     pub fn now_seconds(&self, ctx: &egui::Context) -> f64 {
@@ -722,32 +719,13 @@ impl eframe::App for Editor {
             .frame(frame_fill(CHROME_BG, 0, 0))
             .show(ctx, |root| {
                 let screen = root.max_rect();
-                let top_h = 56.0;
                 let is_seq_capture = self.is_sequence_capture();
-                let status_h = if is_seq_capture { 62.0 } else { 26.0 };
-                let left_w = 214.0;
-                let right_w = 340.0;
-                let body_top = top_h;
-                let body_bottom = screen.bottom() - status_h;
-
-                let top_rect =
-                    Rect::from_min_max(screen.left_top(), Pos2::new(screen.right(), top_h));
-                let status_rect = Rect::from_min_max(
-                    Pos2::new(screen.left(), body_bottom),
-                    screen.right_bottom(),
-                );
-                let left_rect = Rect::from_min_max(
-                    Pos2::new(screen.left(), body_top),
-                    Pos2::new(screen.left() + left_w, body_bottom),
-                );
-                let right_rect = Rect::from_min_max(
-                    Pos2::new(screen.right() - right_w, body_top),
-                    Pos2::new(screen.right(), body_bottom),
-                );
-                let center_rect = Rect::from_min_max(
-                    Pos2::new(left_rect.right(), body_top),
-                    Pos2::new(right_rect.left(), body_bottom),
-                );
+                let chrome = crate::ui::chrome::compute_chrome_layout(screen, is_seq_capture);
+                let top_rect = chrome.top;
+                let status_rect = chrome.status;
+                let left_rect = chrome.left;
+                let right_rect = chrome.right;
+                let center_rect = chrome.center;
 
                 self.draw_top_bar(root, top_rect, ctx, &snapshot);
                 if !is_seq_capture {

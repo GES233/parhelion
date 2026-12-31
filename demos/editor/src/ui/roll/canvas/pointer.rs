@@ -410,26 +410,14 @@ impl Editor {
                     if let Some(pos) = ui.input(|i| i.pointer.interact_pos())
                         && let Some(note) = track_notes.iter().find(|n| n.id == stroke.note_id)
                     {
-                        let span = (note.end_tick - note.start_tick) as i64;
-                        let off = (geom.x_to_tick(pos.x) as i64 - note.start_tick as i64)
-                            .clamp(0, span - 1);
+                        let off = crate::roll::local_note_offset(geom.x_to_tick(pos.x), note);
                         let base_m = curves
                             .base_at(geom.x_to_tick(pos.x))
                             .unwrap_or(crate::pitch_support::semitone_f32(&note.content.pitch));
                         let cur_m = top_pitch - (pos.y - roll_top - row_h * 0.5) / row_h;
                         let val_milli = (((cur_m - base_m) * 1000.0 / 50.0).round() * 50.0)
                             .clamp(-7000.0, 7000.0) as i64;
-                        if stroke
-                            .points
-                            .last()
-                            .is_none_or(|last| (last.offset_tick - off).abs() >= 6)
-                        {
-                            stroke
-                                .points
-                                .push(LocalPoint::from_offset_milli(off, val_milli));
-                        } else if let Some(last) = stroke.points.last_mut() {
-                            *last = LocalPoint::from_offset_milli(last.offset_tick, val_milli);
-                        }
+                        crate::roll::push_stroke_sample(&mut stroke.points, off, val_milli);
                     }
                     self.drags.curve_stroke = Some(stroke);
                 } else if let Some(note) = track_notes.iter().find(|n| n.id == stroke.note_id) {
@@ -459,9 +447,9 @@ impl Editor {
                 if let Some(cur) = ui.input(|i| i.pointer.interact_pos()) {
                     self.view.view_start_tick =
                         (start_tick - ((cur.x - origin.x) / geom.px_per_tick) as f64).max(-120.0);
-                    self.view.top_pitch = (start_pitch
-                        + ((cur.y - origin.y) / row_h).round() as i64)
-                        .clamp(LOW_PITCH + 10, 92);
+                    self.view.top_pitch = crate::roll::clamp_view_top_pitch(
+                        start_pitch + ((cur.y - origin.y) / row_h).round() as i64,
+                    );
                     self.view.top_pitch_frac = 0.0;
                 }
             } else {

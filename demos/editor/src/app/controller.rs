@@ -84,6 +84,24 @@ impl SessionController {
 }
 
 /// 编排 `SvsSession`、宿主端口与可插拔声学 DAG Adapter 的无头控制器。
+fn with_minted_pin_host<R>(
+    vb_digest: Option<String>,
+    ph_digest: Option<String>,
+    minter: &WorkspaceScopedMinter,
+    f: impl FnOnce(&PinHost<'_>) -> R,
+) -> R {
+    let phonemes = |content: &NoteContent| kernel_phonemes(content);
+    let mint_id = |seq: u64, idx: u64| minter.mint(seq, idx);
+    let host = PinHost {
+        digest: &parhelion_host::pin_base_digest,
+        voicebank_digest: vb_digest.as_deref(),
+        phonology_digest: ph_digest.as_deref(),
+        phonemes: &phonemes,
+        mint_id: &mint_id,
+    };
+    f(&host)
+}
+
 pub struct EditorController {
     core: SessionController,
     minter: WorkspaceScopedMinter,
@@ -299,17 +317,7 @@ impl EditorController {
         let adapter = self.active_adapter()?;
         let vb_digest = adapter.voicebank_digest();
         let ph_digest = adapter.phonology_digest();
-        let minter = &self.minter;
-        let phonemes = |content: &NoteContent| kernel_phonemes(content);
-        let mint_id = |seq: u64, idx: u64| minter.mint(seq, idx);
-        let host = PinHost {
-            digest: &parhelion_host::pin_base_digest,
-            voicebank_digest: vb_digest.as_deref(),
-            phonology_digest: ph_digest.as_deref(),
-            phonemes: &phonemes,
-            mint_id: &mint_id,
-        };
-        Ok(f(&host))
+        Ok(with_minted_pin_host(vb_digest, ph_digest, &self.minter, f))
     }
 
     pub fn inspect_active_track_pins(&self) -> Result<PinCheckReport, AppError> {
@@ -320,21 +328,15 @@ impl EditorController {
     pub fn upsert_pin(&mut self, note_id: &str, draft: PinDraft) -> Result<EditOutcome, AppError> {
         let expected = self.ensure_writable()?;
         let track_id = self.state.active_track_id.clone();
-        let adapter = self.active_adapter()?;
-        let vb_digest = adapter.voicebank_digest();
-        let ph_digest = adapter.phonology_digest();
-        let phonemes = |content: &NoteContent| kernel_phonemes(content);
-        let mint_id = |seq: u64, idx: u64| self.minter.mint(seq, idx);
-        let host = PinHost {
-            digest: &parhelion_host::pin_base_digest,
-            voicebank_digest: vb_digest.as_deref(),
-            phonology_digest: ph_digest.as_deref(),
-            phonemes: &phonemes,
-            mint_id: &mint_id,
+        let (vb_digest, ph_digest) = {
+            let adapter = self.active_adapter()?;
+            (adapter.voicebank_digest(), adapter.phonology_digest())
         };
-        self.core
-            .session
-            .upsert_pin(expected, &track_id, note_id, draft, &host)
+        with_minted_pin_host(vb_digest, ph_digest, &self.minter, |host| {
+            self.core
+                .session
+                .upsert_pin(expected, &track_id, note_id, draft, host)
+        })
     }
 
     pub fn preview_repatch(&self, selected_old_ids: &[String]) -> Result<RepatchPreview, AppError> {
@@ -353,21 +355,15 @@ impl EditorController {
     ) -> Result<RepatchOutcome, AppError> {
         let expected = self.ensure_writable()?;
         let track_id = self.state.active_track_id.clone();
-        let adapter = self.active_adapter()?;
-        let vb_digest = adapter.voicebank_digest();
-        let ph_digest = adapter.phonology_digest();
-        let phonemes = |content: &NoteContent| kernel_phonemes(content);
-        let mint_id = |seq: u64, idx: u64| self.minter.mint(seq, idx);
-        let host = PinHost {
-            digest: &parhelion_host::pin_base_digest,
-            voicebank_digest: vb_digest.as_deref(),
-            phonology_digest: ph_digest.as_deref(),
-            phonemes: &phonemes,
-            mint_id: &mint_id,
+        let (vb_digest, ph_digest) = {
+            let adapter = self.active_adapter()?;
+            (adapter.voicebank_digest(), adapter.phonology_digest())
         };
-        self.core
-            .session
-            .apply_repatch(expected, &track_id, selected_old_ids, &host)
+        with_minted_pin_host(vb_digest, ph_digest, &self.minter, |host| {
+            self.core
+                .session
+                .apply_repatch(expected, &track_id, selected_old_ids, host)
+        })
     }
 
     /// 将当前轨的音符、已准入手调、工程速度与引擎额外参数组装为引擎无关的 [`RenderRequest`]。

@@ -55,23 +55,7 @@ impl Editor {
             );
         }
 
-        let tick_start = geom.x_to_tick(geom.left).floor() as i64;
-        let tick_end = geom.x_to_tick(geom.right).ceil() as i64;
-        let b0 = (tick_start.max(0) / 480) * 480;
-        for t in (b0..=tick_end.max(0)).step_by(480usize) {
-            let x = geom.tick_to_x(t as f64).round();
-            dp.line_segment(
-                [Pos2::new(x, body.top()), Pos2::new(x, body.bottom())],
-                Stroke::new(
-                    1.0,
-                    if t % 1920 == 0 {
-                        GRID_BAR.gamma_multiply(0.8)
-                    } else {
-                        GRID_BEAT.gamma_multiply(0.55)
-                    },
-                ),
-            );
-        }
+        crate::roll::draw_beat_grid_lines(&dp, body, geom);
 
         let mut boundary_hits: Vec<BoundaryHit> = Vec::new();
         let mut all_callouts: Vec<(f32, String, Color32)> = Vec::new();
@@ -130,11 +114,7 @@ impl Editor {
             });
             let dot_reserve = if dot_col.is_some() { 12.0 } else { 0.0 };
             if lc_right - lc_left > 8.0 {
-                let ltext = if note.content.melisma_flag {
-                    "–".to_owned()
-                } else {
-                    note.content.lyric.as_deref().unwrap_or("—").to_owned()
-                };
+                let ltext = note_lyric_text(note);
                 dp.with_clip_rect(Rect::from_min_max(
                     Pos2::new(lc_left, lyric_row.top()),
                     Pos2::new(
@@ -197,8 +177,8 @@ impl Editor {
                     spans_f.push((
                         s as f64,
                         e as f64,
-                        (span / 3).max(12),
-                        (span * 4).max(span + 16),
+                        (span / 3).max(1),
+                        (span * 4).max(span + 1),
                     ));
                 }
             }
@@ -351,8 +331,10 @@ impl Editor {
             }
 
             if self.preview_node.is_none() {
-                let min_d = blk.min_dur_tick.clamp(12, 7600);
-                let max_d = blk.max_dur_tick.clamp(min_d, 7680);
+                let (min_d, max_d) = crate::pipeline::token_duration_limits_ticks(
+                    blk.min_dur_tick,
+                    blk.max_dur_tick,
+                );
                 let cur_d = (blk.e_tick - blk.s_tick).round() as i64;
                 boundary_hits.push(BoundaryHit {
                     x: bx0_raw,
@@ -655,8 +637,10 @@ impl Editor {
                     .iter()
                     .any(|h| (h.x - hx).abs() < 1.0 && (h.y - main_row.center().y).abs() < 2.0)
                 {
-                    let min_d = blk.min_dur_tick.clamp(12, 7600);
-                    let max_d = blk.max_dur_tick.clamp(min_d, 7680);
+                    let (min_d, max_d) = crate::pipeline::token_duration_limits_ticks(
+                        blk.min_dur_tick,
+                        blk.max_dur_tick,
+                    );
                     let cur_d = (blk.e_tick - blk.s_tick).round() as i64;
                     boundary_hits.push(BoundaryHit {
                         x: hx,
@@ -833,8 +817,10 @@ impl Editor {
                         cur_tick - drag.fixed_abs_tick
                     };
                     let snapped = ((raw_d / 4.0).round() as i64) * 4;
-                    let lo = drag.min_dur_tick.max(12);
-                    let hi = drag.max_dur_tick.max(lo);
+                    let (lo, hi) = crate::pipeline::token_duration_limits_ticks(
+                        drag.min_dur_tick,
+                        drag.max_dur_tick,
+                    );
                     drag.duration_tick = snapped.clamp(lo, hi);
                 }
                 let other_edge_tick = if drag.drag_left_edge {

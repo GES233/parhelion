@@ -247,11 +247,7 @@ impl Editor {
         });
         ui.horizontal_wrapped(|ui| {
             for token in &preview_tokens {
-                let label = if self.panels.phoneme_ipa_mode {
-                    token.ipa_label()
-                } else {
-                    token.pinyin_label()
-                };
+                let label = token.label(self.panels.phoneme_ipa_mode);
                 let w = (ui
                     .painter()
                     .layout_no_wrap(label.clone(), mono_font(11.0), TEXT_PRIMARY)
@@ -361,7 +357,7 @@ impl Editor {
             let pitch_drag = ui.add_enabled(
                 note_commit_enabled,
                 egui::DragValue::new(&mut edited)
-                    .range(36..=96)
+                    .range(crate::MIN_EDIT_PITCH..=crate::MAX_EDIT_PITCH)
                     .speed(0.3)
                     .max_decimals(0),
             );
@@ -371,13 +367,17 @@ impl Editor {
             let mut pitch_commit =
                 pitch_drag.drag_stopped() || (pitch_drag.changed() && !pitch_drag.dragged());
             if pitch_drag.changed() {
-                draft.pitch = parhelion::pitch::Pitch::from(edited.clamp(36, 96));
+                draft.pitch = parhelion::pitch::Pitch::from(
+                    edited.clamp(crate::MIN_EDIT_PITCH, crate::MAX_EDIT_PITCH),
+                );
             }
             if minus.clicked() {
-                draft.pitch = parhelion::pitch::Pitch::from((current - 1).max(36));
+                draft.pitch =
+                    parhelion::pitch::Pitch::from((current - 1).max(crate::MIN_EDIT_PITCH));
                 pitch_commit = true;
             } else if plus.clicked() {
-                draft.pitch = parhelion::pitch::Pitch::from((current + 1).min(96));
+                draft.pitch =
+                    parhelion::pitch::Pitch::from((current + 1).min(crate::MAX_EDIT_PITCH));
                 pitch_commit = true;
             }
             pitch_drag.on_hover_text("拖动松手即生效（一次拖动 1 步撤销），也可输入后回车");
@@ -538,11 +538,7 @@ impl Editor {
         ui.horizontal_wrapped(|ui| {
             for (idx, token) in preview_tokens.iter().enumerate() {
                 let selected = draft.duration_index as usize == idx;
-                let label = if self.panels.phoneme_ipa_mode {
-                    token.ipa_label()
-                } else {
-                    token.pinyin_label()
-                };
+                let label = token.label(self.panels.phoneme_ipa_mode);
                 let w = (ui
                     .painter()
                     .layout_no_wrap(label.clone(), mono_font(11.0), TEXT_PRIMARY)
@@ -585,11 +581,7 @@ impl Editor {
                 if resp.clicked() {
                     picked_token = Some(idx);
                 }
-                let role_name = match token.role {
-                    phonetics::SegmentRole::Onset => "前发声声母",
-                    phonetics::SegmentRole::Nucleus => "韵母",
-                    phonetics::SegmentRole::Coda => "韵尾",
-                };
+                let role_name = token.role.duration_label_zh();
                 resp.on_hover_text(format!("{role_name} · 点击选择后调整时长"));
             }
         });
@@ -603,16 +595,8 @@ impl Editor {
         let dur_tok_label = preview_tokens
             .get(draft.duration_index as usize)
             .map(|t| {
-                let role = match t.role {
-                    phonetics::SegmentRole::Onset => "前发声声母",
-                    phonetics::SegmentRole::Nucleus => "韵母",
-                    phonetics::SegmentRole::Coda => "韵尾",
-                };
-                let lbl = if self.panels.phoneme_ipa_mode {
-                    t.ipa_label()
-                } else {
-                    t.pinyin_label()
-                };
+                let role = t.role.duration_label_zh();
+                let lbl = t.label(self.panels.phoneme_ipa_mode);
                 format!("当前：{role} · {lbl}")
             })
             .unwrap_or_else(|| format!("当前：第 {} 个音素", draft.duration_index));
@@ -632,8 +616,13 @@ impl Editor {
         }
         ui.horizontal(|ui| {
             let ms_per_tick = tick_ms_at(self.project_bpm());
-            let min_ms = (12.0 * ms_per_tick).ceil() as i64;
-            let max_ms = (720.0 * ms_per_tick).floor() as i64;
+            let (min_d, max_d) = self.duration_limits_for(
+                &draft.note_id,
+                draft.duration_index as usize,
+                draft.duration_value,
+            );
+            let min_ms = ((min_d as f64 * ms_per_tick).ceil() as i64).max(1);
+            let max_ms = ((max_d as f64 * ms_per_tick).floor() as i64).max(min_ms);
             let mut dur_ms = (draft.duration_value as f64 * ms_per_tick).round() as i64;
             let dur_resp = ui.add_enabled(
                 note_commit_enabled,
@@ -643,8 +632,8 @@ impl Editor {
                     .suffix(" ms"),
             );
             if dur_resp.changed() {
-                draft.duration_value =
-                    (dur_ms as f64 / ms_per_tick).round().clamp(12.0, 720.0) as i64;
+                draft.duration_value = (dur_ms as f64 / ms_per_tick).round() as i64;
+                draft.duration_value = draft.duration_value.clamp(min_d, max_d);
             }
             let dur_commit = dur_resp.drag_stopped() || (dur_resp.changed() && !dur_resp.dragged());
             ui.label(rich(
@@ -701,11 +690,10 @@ impl Editor {
             }
         }
         self.cache
-            .token_dur_map
+            .token_timing_map
             .get(note_id)
-            .and_then(|vals| vals.get(index).copied())
-            .map(|v| v.round() as i64)
-            .filter(|v| *v > 0)
+            .and_then(|ts| ts.get(index))
+            .map(crate::pipeline::planned_duration_ticks)
             .unwrap_or(fallback)
     }
 

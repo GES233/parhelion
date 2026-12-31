@@ -49,11 +49,7 @@ impl Editor {
                                     phonetics::SegmentRole::Nucleus => "韵母",
                                     phonetics::SegmentRole::Coda => "韵尾",
                                 };
-                                let lbl = if self.panels.phoneme_ipa_mode {
-                                    t.ipa_label()
-                                } else {
-                                    t.pinyin_label()
-                                };
+                                let lbl = t.label(self.panels.phoneme_ipa_mode);
                                 format!("{role} {lbl}")
                             })
                             .unwrap_or_else(|| format!("第 {} 音素", d.index));

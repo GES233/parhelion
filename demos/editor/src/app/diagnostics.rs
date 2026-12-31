@@ -72,11 +72,7 @@ impl Editor {
     pub fn debug_ui_state(&self, ctx: &egui::Context) -> serde_json::Value {
         let screen = ctx.screen_rect();
         let is_seq = self.is_sequence_capture();
-        let status_h = if is_seq { 62.0 } else { 26.0 };
-        let area = Rect::from_min_max(
-            Pos2::new(214.0, 56.0),
-            Pos2::new(screen.right() - 340.0, screen.bottom() - status_h),
-        );
+        let area = crate::ui::chrome::compute_chrome_layout(screen, is_seq).center;
         let layout = crate::roll::compute_workspace_layout(
             area,
             self.panels.show_bottom(),

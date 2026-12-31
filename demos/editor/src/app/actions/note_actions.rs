@@ -42,7 +42,12 @@ impl Editor {
         let Some(draft) = self.editing.draft.clone() else {
             return;
         };
-        let duration_tick = draft.duration_value.clamp(12, 720);
+        let (min_d, max_d) = self.duration_limits_for(
+            &draft.note_id,
+            draft.duration_index as usize,
+            draft.duration_value,
+        );
+        let duration_tick = draft.duration_value.clamp(min_d, max_d);
         let draft_pin = draft.opened_pin;
         let result = self.controller.session.upsert_pin(
             draft_pin,
@@ -84,11 +89,7 @@ impl Editor {
                     let toks: Vec<MemberPhonemeLabels> = phonetics::note_tokens(n)
                         .into_iter()
                         .map(|t| {
-                            let role = match t.role {
-                                phonetics::SegmentRole::Onset => "声母",
-                                phonetics::SegmentRole::Nucleus => "韵母",
-                                phonetics::SegmentRole::Coda => "韵尾",
-                            };
+                            let role = t.role.label_zh();
                             (t.ipa_label(), t.pinyin_label(), role.to_owned())
                         })
                         .collect();
@@ -318,8 +319,8 @@ impl Editor {
                     new_start + span,
                     crate::pitch_support::clamp_semitones(
                         &crate::pitch_support::transpose_semitones(&note.content.pitch, dpitch),
-                        LOW_PITCH,
-                        HIGH_PITCH,
+                        crate::MIN_EDIT_PITCH,
+                        crate::MAX_EDIT_PITCH,
                     ),
                 ));
             }

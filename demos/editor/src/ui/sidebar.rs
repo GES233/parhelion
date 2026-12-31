@@ -400,11 +400,12 @@ impl Editor {
                 });
             });
             ui.add_space(6.0);
-            for (glyph, col, label, count) in [
-                (Glyph::Keep, GOOD_GREEN_LEFT, "生效中 · 参与试听", eff),
-                (Glyph::Pending, SAND, "待确认 · 暂停发声", review),
-                (Glyph::Degrade, CORAL, "超范围 · 暂停发声", inapp),
+            for (glyph, col, status, count) in [
+                (Glyph::Keep, GOOD_GREEN_LEFT, PinStatus::Effective, eff),
+                (Glyph::Pending, SAND, PinStatus::NeedsReview, review),
+                (Glyph::Degrade, CORAL, PinStatus::Inapplicable, inapp),
             ] {
+                let label = crate::ui::theme::pin_status_full_label(status);
                 ui.horizontal(|ui| {
                     ui.add_space(14.0);
                     let (r, _) =

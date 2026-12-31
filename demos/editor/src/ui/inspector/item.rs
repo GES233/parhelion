@@ -70,12 +70,7 @@ impl Editor {
             // 第二行：左方案（蓝/橙/红几何图标+文字），右当前状态胶囊（几何图标+状态字），一眼区分「方案 vs 现状」。
             let cur_status = pin_view.as_ref().map(|p| p.status).unwrap_or(PinStatus::NeedsReview);
             let (sglyph, scol, _slbl) = pin_status_style(cur_status);
-            let full_stext = match cur_status {
-                PinStatus::Effective => "生效中 · 参与试听",
-                PinStatus::NeedsReview => "待确认 · 暂停发声",
-                PinStatus::Inapplicable => "超范围 · 暂停发声",
-                PinStatus::Paused => "随整轨暂停",
-            };
+            let full_stext = crate::ui::theme::pin_status_full_label(cur_status);
             ui.horizontal(|ui| {
                 let (gr, _) = ui.allocate_exact_size(Vec2::new(18.0, 20.0), Sense::hover());
                 draw_glyph(ui.painter(), gr.center(), 3.8, glyph, accent);
@@ -96,7 +91,7 @@ impl Editor {
                 let why = pv
                     .reasons
                     .iter()
-                    .map(|r| reason_short_zh(r, bpm))
+                    .map(reason_short_zh)
                     .collect::<Vec<_>>()
                     .join("；");
                 ui.add(egui::Label::new(rich(format!("原因：{why}"), 11.0, TEXT_SECONDARY)).wrap());
@@ -139,11 +134,7 @@ impl Editor {
                                 .get(&item.note_id)
                                 .and_then(|ts| ts.get(d.index as usize))
                                 .map(|t| {
-                                    if self.panels.phoneme_ipa_mode {
-                                        t.ipa_label()
-                                    } else {
-                                        t.pinyin_label()
-                                    }
+                                    t.label(self.panels.phoneme_ipa_mode)
                                 })
                                 .unwrap_or_else(|| format!("#{}", d.index));
                             let ms = d.duration_tick as f64 * tick_ms_at(bpm);
@@ -166,12 +157,8 @@ impl Editor {
                         let (after_label, after_role) = tokens_after
                             .get(a.index as usize)
                             .map(|t| {
-                                let role = match t.role {
-                                    phonetics::SegmentRole::Onset => "声母",
-                                    phonetics::SegmentRole::Nucleus => "韵母",
-                                    phonetics::SegmentRole::Coda => "韵尾",
-                                };
-                                let lbl = if self.panels.phoneme_ipa_mode { t.ipa_label() } else { t.pinyin_label() };
+                                let role = t.role.label_zh();
+                                let lbl = t.label(self.panels.phoneme_ipa_mode);
                                 (lbl, role)
                             })
                             .unwrap_or_else(|| (format!("#{}", a.index), "音素"));
@@ -343,7 +330,7 @@ impl Editor {
                 }
                 RepatchAction::Degrade => {
                     if let Some(reason) = &item.reason {
-                        ui.add(egui::Label::new(rich(reason_text_zh(reason, bpm), 12.0, TEXT_PRIMARY)).wrap());
+                        ui.add(egui::Label::new(rich(reason_text_zh(reason), 12.0, TEXT_PRIMARY)).wrap());
                     }
                     if self.panels.developer_mode {
                         ui.label(rich_mono(

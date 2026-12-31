@@ -8,6 +8,24 @@ use eframe::egui::{
     Vec2,
 };
 
+pub(crate) fn pin_status_short_label(status: parhelion_app::PinStatus) -> &'static str {
+    match status {
+        parhelion_app::PinStatus::Effective => "生效中",
+        parhelion_app::PinStatus::NeedsReview => "待确认",
+        parhelion_app::PinStatus::Inapplicable => "放不下",
+        parhelion_app::PinStatus::Paused => "暂停",
+    }
+}
+
+pub(crate) fn pin_status_full_label(status: parhelion_app::PinStatus) -> &'static str {
+    match status {
+        parhelion_app::PinStatus::Effective => "生效中 · 参与试听",
+        parhelion_app::PinStatus::NeedsReview => "待确认 · 暂停发声",
+        parhelion_app::PinStatus::Inapplicable => "超范围 · 暂停发声",
+        parhelion_app::PinStatus::Paused => "随整轨暂停",
+    }
+}
+
 pub const CHROME_BG: Color32 = Color32::from_rgb(13, 16, 23);
 pub const PANEL_BG: Color32 = Color32::from_rgb(18, 22, 32);
 pub const WELL_BG: Color32 = Color32::from_rgb(10, 13, 19);
@@ -559,6 +577,7 @@ pub fn history_label_zh(raw: Option<&str>) -> &'static str {
         Some("rename_vocal_track") => "重命名声乐轨",
         Some("remove_vocal_track") => "删除声乐轨",
         Some("update_notes") => "编辑歌词 / 音高",
+        Some("SetGenerationGraph") => "图绑定修改",
         _ => "工程编辑",
     }
 }

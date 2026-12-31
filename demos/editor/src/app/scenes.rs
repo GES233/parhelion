@@ -1,6 +1,26 @@
 use crate::*;
 
 impl Editor {
+    pub(crate) fn reset_transient_session_state(&mut self) {
+        self.preview_node = None;
+        self.editing.pending_gesture = None;
+        self.editing.inline_lyric = None;
+        self.drags = DragState::new();
+        self.receipt.conflict_reference = None;
+        self.receipt.member_labels_before.clear();
+        self.receipt.last_repatch_done = None;
+        self.receipt.last_degraded_run = None;
+        self.receipt.explain_anim = None;
+        self.receipt.receipt_unchecked.clear();
+        self.playback.solo_tracks.clear();
+        self.playback.bpm_draft = None;
+        self.playback.cursor_tick = 0;
+        self.playback.was_playing = false;
+        self.view.view_start_tick = 0.0;
+        self.view.auto_fit_view = true;
+        self.cache = ProjectionCache::new();
+    }
+
     pub fn load_scene(&mut self, scene: DemoScene, ctx: &egui::Context) {
         self.playback.player.clear_project();
         self.files.generated = project::generated::GeneratedArchive::default();
@@ -10,31 +30,13 @@ impl Editor {
         self.controller.track_graphs.clear();
         self.scene = scene;
         self.editing.track = "lead".to_owned();
-        self.preview_node = None;
-        self.editing.pending_gesture = None;
-        self.receipt.conflict_reference = None;
-        self.receipt.member_labels_before.clear();
+        self.reset_transient_session_state();
         self.guide.card_spotlight.clear();
         self.guide.hud = OverlayHud::default();
-        self.drags.note_drag = None;
-        self.drags.marquee = None;
-        self.playback.solo_tracks.clear();
-        self.playback.bpm_draft = None;
-        self.drags.param_drag = None;
-        self.drags.curve_stroke = None;
-        self.editing.inline_lyric = None;
-        self.receipt.last_repatch_done = None;
-        self.receipt.last_degraded_run = None;
-        self.receipt.explain_anim = None;
-        self.receipt.receipt_unchecked.clear();
         self.displayed_pin = self.controller.session.history_pin();
         self.files.saved_history_pin = Some(self.displayed_pin);
-        self.view.view_start_tick = 0.0;
-        self.playback.cursor_tick = 0;
-        self.view.auto_fit_view = true;
         self.view.top_pitch = 74;
         self.view.top_pitch_frac = 0.0;
-        self.cache = ProjectionCache::new();
         self.panels.tool = ToolMode::Select;
         self.panels.inspector_tab = InspectorTab::Props;
 

@@ -275,23 +275,7 @@ impl Editor {
         }
 
         // 竖向只留拍线与小节线，不画密麻 1/16 方格纸。
-        let tick_start = geom.x_to_tick(geom.left).floor() as i64;
-        let tick_end = geom.x_to_tick(geom.right).ceil() as i64;
-        let b0 = (tick_start.max(0) / 480) * 480;
-        for t in (b0..=tick_end.max(0)).step_by(480usize) {
-            let x = geom.tick_to_x(t as f64).round();
-            bp.line_segment(
-                [Pos2::new(x, body.top()), Pos2::new(x, body.bottom())],
-                Stroke::new(
-                    1.0,
-                    if t % 1920 == 0 {
-                        GRID_BAR.gamma_multiply(0.8)
-                    } else {
-                        GRID_BEAT.gamma_multiply(0.55)
-                    },
-                ),
-            );
-        }
+        crate::roll::draw_beat_grid_lines(&bp, body, geom);
 
         for note in notes {
             let x0 = geom.tick_to_x(note.start_tick as f64);
@@ -562,8 +546,7 @@ impl Editor {
                 .iter()
                 .find(|n| tick >= n.start_tick as f64 && tick < n.end_tick as f64)
             {
-                let span = (note.end_tick - note.start_tick) as i64;
-                let off = (tick as i64 - note.start_tick as i64).clamp(0, span - 1);
+                let off = crate::roll::local_note_offset(tick, note);
                 let val_milli = (y_to_val(pos.y) * 1000.0 / 50.0).round() as i64;
                 let mut pts = self.existing_pitch_points_for(&note.id, check);
                 pts.retain(|p| (p.offset_tick - off).abs() > 3);
@@ -605,8 +588,7 @@ impl Editor {
                     .iter()
                     .find(|n| tick >= n.start_tick as f64 && tick < n.end_tick as f64)
                 {
-                    let span = (note.end_tick - note.start_tick) as i64;
-                    let off = (tick as i64 - note.start_tick as i64).clamp(0, span - 1);
+                    let off = crate::roll::local_note_offset(tick, note);
                     let val_milli = (y_to_val(origin.y) * 1000.0 / 50.0).round() as i64;
                     self.drags.curve_stroke = Some(CurveStroke {
                         track_id: self.editing.track.clone(),
@@ -664,23 +646,11 @@ impl Editor {
                     if let Some(pos) = ui.input(|i| i.pointer.interact_pos())
                         && let Some(note) = notes.iter().find(|n| n.id == stroke.note_id)
                     {
-                        let span = (note.end_tick - note.start_tick) as i64;
-                        let off = (geom.x_to_tick(pos.x) as i64 - note.start_tick as i64)
-                            .clamp(0, span - 1);
+                        let off = crate::roll::local_note_offset(geom.x_to_tick(pos.x), note);
                         let val_milli = (y_to_val(pos.y) * 1000.0 / 50.0)
                             .round()
                             .clamp(-3500.0, 3500.0) as i64;
-                        if stroke
-                            .points
-                            .last()
-                            .is_none_or(|last| (last.offset_tick - off).abs() >= 6)
-                        {
-                            stroke
-                                .points
-                                .push(LocalPoint::from_offset_milli(off, val_milli));
-                        } else if let Some(last) = stroke.points.last_mut() {
-                            last.value = crate::pitch_support::offset_value_milli(val_milli);
-                        }
+                        crate::roll::push_stroke_sample(&mut stroke.points, off, val_milli);
                     }
                     self.drags.curve_stroke = Some(stroke);
                 } else if let Some(note) = notes.iter().find(|n| n.id == stroke.note_id) {

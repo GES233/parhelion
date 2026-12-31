@@ -53,6 +53,18 @@ pub struct TokenTiming {
     pub max_dur_tick: i64,
 }
 
+/// 时长上下限只保证正数下限与下界不超上界（内核约束 `duration_tick > 0`），范围由模型可动边界决定。
+pub fn token_duration_limits_ticks(min_dur_tick: i64, max_dur_tick: i64) -> (i64, i64) {
+    let lo = min_dur_tick.max(1);
+    (lo, max_dur_tick.max(lo))
+}
+
+/// 从真实声学 tick 区间读取当前 token 时长（不把秒数当 tick），并钳在模型可动范围内。
+pub fn planned_duration_ticks(timing: &TokenTiming) -> i64 {
+    let (lo, hi) = token_duration_limits_ticks(timing.min_dur_tick, timing.max_dur_tick);
+    ((timing.t1_tick - timing.t0_tick).round() as i64).clamp(lo, hi)
+}
+
 /// 分段音高曲线：`segments` 每个元素对应一个音符，只在该音符 `[start_sec, end_sec]` 内有效，
 /// 休止符与末音之后返回 `None`（断线，不跨休止插值）。`segments == None` 表示引擎原生手势 F0。
 #[derive(Clone, Debug)]
@@ -497,39 +509,32 @@ impl LinearWarp {
     }
 }
 
-/// 供音素时长泳道使用的实测规划 token 时长（秒），与 `plan_song` 同一规划器与时长覆盖。
-pub fn planned_token_durations(
-    notes: &[NoteView],
-    tpqn: u64,
-    bpm: f64,
-    body: VoiceBody,
-    duration_overrides: &[(String, u64, i64)],
-) -> Result<Vec<(String, Vec<f64>)>, String> {
-    let mut sorted: Vec<&NoteView> = notes.iter().filter(|n| n.end_tick > n.start_tick).collect();
-    sorted.sort_by_key(|n| (n.start_tick, n.id.clone()));
-    if sorted.is_empty() {
-        return Ok(Vec::new());
-    }
-    let art = plan_articulation_parts(tpqn, bpm, body, 0, duration_overrides, &sorted)?;
-    Ok(art.note_token_durations)
+#[derive(Default)]
+pub struct PlannedTokens {
+    /// 实测规划 token 时长（秒），供 fallback 权重使用。
+    pub durations_sec: Vec<(String, Vec<f64>)>,
+    /// 与渲染图同一扭曲下的真实声学 tick 区间与可动上下限（tick）。
+    pub timings: Vec<(String, Vec<TokenTiming>)>,
 }
 
-/// 供音素时长泳道与前发声绘制的真实 token 声学时间区间（乐谱 tick）与拖拽上下限。
-/// 与渲染图共用规划器和时长扭曲。
-pub fn planned_token_timings(
+/// 一次 `plan_articulation_parts` 同时产出秒数时长与 tick 区间，供泳道、检查器与投影缓存共用。
+pub fn planned_tokens(
     notes: &[NoteView],
     tpqn: u64,
     bpm: f64,
     body: VoiceBody,
     duration_overrides: &[(String, u64, i64)],
-) -> Result<Vec<(String, Vec<TokenTiming>)>, String> {
+) -> Result<PlannedTokens, String> {
     let mut sorted: Vec<&NoteView> = notes.iter().filter(|n| n.end_tick > n.start_tick).collect();
     sorted.sort_by_key(|n| (n.start_tick, n.id.clone()));
     if sorted.is_empty() {
-        return Ok(Vec::new());
+        return Ok(PlannedTokens::default());
     }
     let art = plan_articulation_parts(tpqn, bpm, body, 0, duration_overrides, &sorted)?;
-    Ok(art.note_token_timings)
+    Ok(PlannedTokens {
+        durations_sec: art.note_token_durations,
+        timings: art.note_token_timings,
+    })
 }
 
 #[derive(PartialEq, Eq)]
@@ -904,14 +909,15 @@ mod tests {
         let mut notes = studio_notes();
         let beat_sec = 60.0 / 112.0;
         // 1) 声母 ch（index 0）
-        let durs = planned_token_durations(
+        let durs = planned_tokens(
             &notes,
             480,
             112.0,
             VoiceBody::Female,
             &[("n_chuang".to_owned(), 0, 96)],
         )
-        .unwrap();
+        .unwrap()
+        .durations_sec;
         let chuang = durs.iter().find(|(id, _)| id == "n_chuang").unwrap();
         let tokens = crate::phonetics::note_tokens(&notes[3]);
         assert_eq!(
@@ -931,14 +937,15 @@ mod tests {
 
         // 2) 韵母 nucleus（index == onset.len()）与 melisma 韵母（index 0）
         let onset_len = syllable_for_note(&notes[3].content).onset.len();
-        let durs_nuc = planned_token_durations(
+        let durs_nuc = planned_tokens(
             &notes,
             480,
             112.0,
             VoiceBody::Female,
             &[("n_chuang".to_owned(), onset_len as u64, 200)],
         )
-        .unwrap();
+        .unwrap()
+        .durations_sec;
         let chuang_nuc = &durs_nuc.iter().find(|(id, _)| id == "n_chuang").unwrap().1;
         let want_nuc = 200.0 / 480.0 * beat_sec;
         eprintln!("chuang nucleus durations={chuang_nuc:?}, target={want_nuc:.4}");
@@ -950,14 +957,15 @@ mod tests {
         );
 
         notes[4].content.melisma_flag = true; // 「边」改为连音延续
-        let durs_mel = planned_token_durations(
+        let durs_mel = planned_tokens(
             &notes,
             480,
             112.0,
             VoiceBody::Female,
             &[("n_bian".to_owned(), 0, 120)],
         )
-        .unwrap();
+        .unwrap()
+        .durations_sec;
         let bian = &durs_mel.iter().find(|(id, _)| id == "n_bian").unwrap().1;
         let want_mel = 120.0 / 480.0 * beat_sec;
         eprintln!("melisma durations={bian:?}, target={want_mel:.4}");
@@ -1071,11 +1079,12 @@ mod tests {
             chuang_beat
         );
 
-        // planned_token_timings 与音符拍点关系：声母 token 0 的区间在字首拍点之前。
+        // planned_tokens 的 timings 与音符拍点关系：声母 token 0 的区间在字首拍点之前。
         let notes = studio_notes();
         let tmap: std::collections::HashMap<_, _> =
-            planned_token_timings(&notes, 480, 112.0, VoiceBody::Female, &[])
+            planned_tokens(&notes, 480, 112.0, VoiceBody::Female, &[])
                 .unwrap()
+                .timings
                 .into_iter()
                 .collect();
         let chuang_n = notes.iter().find(|n| n.id == "n_chuang").unwrap();
@@ -1092,8 +1101,9 @@ mod tests {
         let before = &tmap["n_chuang"];
         let ov = vec![("n_chuang".to_owned(), 0u64, 150i64)];
         let after_map: std::collections::HashMap<_, _> =
-            planned_token_timings(&notes, 480, 112.0, VoiceBody::Female, &ov)
+            planned_tokens(&notes, 480, 112.0, VoiceBody::Female, &ov)
                 .unwrap()
+                .timings
                 .into_iter()
                 .collect();
         let after = &after_map["n_chuang"];
@@ -1138,5 +1148,43 @@ mod tests {
                 "knots strictly increasing"
             );
         }
+    }
+
+    #[test]
+    fn token_limits_keep_model_bounds_without_fixed_720_or_7680_cap() {
+        assert_eq!(super::token_duration_limits_ticks(0, 500), (1, 500));
+        assert_eq!(super::token_duration_limits_ticks(2, 20000), (2, 20000));
+        assert_eq!(super::token_duration_limits_ticks(100, 40), (100, 100));
+    }
+
+    #[test]
+    fn planned_tokens_runs_once_and_reads_duration_in_ticks_not_seconds() {
+        assert_eq!(
+            super::planned_duration_ticks(&super::TokenTiming {
+                index: 0,
+                t0_tick: 100.0,
+                t1_tick: 580.0,
+                min_dur_tick: 1,
+                max_dur_tick: 20000,
+            }),
+            480
+        );
+        let notes = studio_notes();
+        let planned =
+            super::planned_tokens(&notes, 480, 112.0, super::VoiceBody::Female, &[]).unwrap();
+        assert!(!planned.timings.is_empty());
+        assert_eq!(planned.durations_sec.len(), planned.timings.len());
+        for ((id_d, secs), (id_t, ticks)) in
+            planned.durations_sec.iter().zip(planned.timings.iter())
+        {
+            assert_eq!(id_d, id_t);
+            assert_eq!(secs.len(), ticks.len());
+        }
+        assert!(
+            super::planned_tokens(&[], 480, 112.0, super::VoiceBody::Female, &[])
+                .unwrap()
+                .timings
+                .is_empty()
+        );
     }
 }

@@ -208,11 +208,7 @@ fn smooth01(x: f64) -> f64 {
 }
 
 fn center_area_for(screen: Rect) -> Rect {
-    // 与 Editor::update 中 sequence 模式 status_h=62、left_w=214、right_w=340、top_h=56 一致。
-    Rect::from_min_max(
-        Pos2::new(214.0, 56.0),
-        Pos2::new(screen.right() - 340.0, screen.bottom() - 62.0),
-    )
+    crate::ui::chrome::compute_chrome_layout(screen, true).center
 }
 
 impl HeroDirector {
@@ -1604,8 +1600,8 @@ impl HeroDirector {
                             let geom =
                                 TimelineGeom::new(ca.left() + KEY_GUTTER, ca.right(), vst, ppb);
                             let orig_d = fixed_b - orig_a;
-                            let lo = min_d.clamp(12, 7600).max(12);
-                            let hi = max_d.clamp(min_d.clamp(12, 7600), 7680).max(lo);
+                            let (lo, hi) =
+                                crate::pipeline::token_duration_limits_ticks(min_d, max_d);
                             let mut chosen = None;
                             for dx in [-12.0f32, -16.0, -20.0, -24.0] {
                                 let end_pos = Pos2::new(start_pos.x + dx, start_pos.y);

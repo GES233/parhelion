@@ -505,12 +505,14 @@ pub(super) fn project(
                     let beat_sec = beat_sec_for_ticks;
                     let min_tick = ((min_s / beat_sec) * tpqn as f64).ceil() as i64 + 1;
                     let max_tick = ((max_s / beat_sec) * tpqn as f64).floor() as i64 - 1;
+                    let (min_dur_tick, max_dur_tick) =
+                        crate::pipeline::token_duration_limits_ticks(min_tick, max_tick);
                     TokenTiming {
                         index: idx as u64,
                         t0_tick: t0,
                         t1_tick: t1.max(t0 + 1.0),
-                        min_dur_tick: min_tick.clamp(12, 7680),
-                        max_dur_tick: max_tick.clamp(min_tick.max(12), 7680),
+                        min_dur_tick,
+                        max_dur_tick,
                     }
                 })
                 .collect();

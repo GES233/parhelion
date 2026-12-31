@@ -14,9 +14,9 @@ use parhelion_app::{
 
 use crate::{
     BottomLane, BoundaryHit, CurveStroke, DragNoteOrigin, DurationBoundaryDrag, Editor, HIGH_PITCH,
-    InlineLyric, InspectorTab, KEY_GUTTER, LOW_PITCH, NoteDragKind, NoteDragState,
-    PX_PER_BEAT_DEFAULT, PX_PER_BEAT_MAX, PX_PER_BEAT_MIN, ParamPointDrag, RULER_H, StatusKind,
-    TimelineGeom, ToolMode, app_error_zh, curve, history_label_zh,
+    InlineLyric, InspectorTab, KEY_GUTTER, LOW_PITCH, MAX_EDIT_PITCH, MIN_EDIT_PITCH, NoteDragKind,
+    NoteDragState, PX_PER_BEAT_DEFAULT, PX_PER_BEAT_MAX, PX_PER_BEAT_MIN, ParamPointDrag, RULER_H,
+    StatusKind, TimelineGeom, ToolMode, app_error_zh, curve, history_label_zh,
     icons::{self, Icon},
     phonetics::{self, SegmentRole},
     pipeline::LEAD_IN_SEC,
@@ -36,7 +36,7 @@ fn is_black_key(pitch: i64) -> bool {
 }
 
 /// 卷帘内唯一的歌词文本规则：连音延续画短横，缺词画占位横线，绝不为参考音符加前缀符号。
-fn note_lyric_text(note: &NoteView) -> String {
+pub(crate) fn note_lyric_text(note: &NoteView) -> String {
     if note.content.melisma_flag {
         "–".to_owned()
     } else {
@@ -46,6 +46,49 @@ fn note_lyric_text(note: &NoteView) -> String {
             .filter(|s| !s.is_empty())
             .unwrap_or("—")
             .to_owned()
+    }
+}
+
+pub(crate) fn roll_row_height(roll_height: f32) -> f32 {
+    (roll_height / 18.0).clamp(15.0, 32.0)
+}
+
+pub(crate) fn clamp_view_top_pitch(top: i64) -> i64 {
+    top.clamp(LOW_PITCH + 8, HIGH_PITCH + 6)
+}
+
+pub(crate) fn draw_beat_grid_lines(painter: &egui::Painter, body: Rect, geom: &TimelineGeom) {
+    let tick_start = geom.x_to_tick(geom.left).floor() as i64;
+    let tick_end = geom.x_to_tick(geom.right).ceil() as i64;
+    let b0 = (tick_start.max(0) / 480) * 480;
+    for t in (b0..=tick_end.max(0)).step_by(480usize) {
+        let x = geom.tick_to_x(t as f64).round();
+        painter.line_segment(
+            [Pos2::new(x, body.top()), Pos2::new(x, body.bottom())],
+            Stroke::new(
+                1.0,
+                if t % 1920 == 0 {
+                    GRID_BAR.gamma_multiply(0.8)
+                } else {
+                    GRID_BEAT.gamma_multiply(0.55)
+                },
+            ),
+        );
+    }
+}
+
+pub(crate) fn local_note_offset(tick: f64, note: &NoteView) -> i64 {
+    (tick as i64 - note.start_tick as i64).clamp(0, (note.end_tick - note.start_tick) as i64 - 1)
+}
+
+pub(crate) fn push_stroke_sample(points: &mut Vec<LocalPoint>, off: i64, val_milli: i64) {
+    if points
+        .last()
+        .is_none_or(|last| (last.offset_tick - off).abs() >= 6)
+    {
+        points.push(LocalPoint::from_offset_milli(off, val_milli));
+    } else if let Some(last) = points.last_mut() {
+        *last = LocalPoint::from_offset_milli(last.offset_tick, val_milli);
     }
 }
 
@@ -146,8 +189,8 @@ pub(crate) fn compute_note_drag_preview(
                         end: e,
                         pitch: crate::pitch_support::clamp_semitones(
                             &crate::pitch_support::transpose_semitones(&o.pitch, dpitch),
-                            LOW_PITCH,
-                            HIGH_PITCH,
+                            MIN_EDIT_PITCH,
+                            MAX_EDIT_PITCH,
                         ),
                     }
                 })
@@ -375,7 +418,7 @@ pub fn compute_workspace_layout(
         Pos2::new(area.left(), lane_header.bottom()),
         Pos2::new(area.right(), area.bottom()),
     );
-    let row_h = (roll_rect.height() / 18.0).clamp(15.0, 32.0);
+    let row_h = roll_row_height(roll_rect.height());
     WorkspaceLayout {
         toolbar,
         ruler_rect,
@@ -978,5 +1021,19 @@ mod tests {
         assert_eq!(note_lyric_text(&note(None, false)), "—");
         assert_eq!(note_lyric_text(&note(Some(""), false)), "—");
         assert_eq!(note_lyric_text(&note(Some("云"), true)), "–");
+    }
+
+    #[test]
+    fn view_and_stroke_helpers_are_single_source() {
+        assert_eq!(super::clamp_view_top_pitch(10), LOW_PITCH + 8);
+        assert_eq!(super::clamp_view_top_pitch(200), HIGH_PITCH + 6);
+        assert_eq!(super::clamp_view_top_pitch(60), 60);
+        let mut pts = Vec::new();
+        super::push_stroke_sample(&mut pts, 0, 100);
+        super::push_stroke_sample(&mut pts, 2, 200);
+        assert_eq!(pts.len(), 1);
+        assert_eq!(crate::pitch_support::local_milli(&pts[0]), 200);
+        super::push_stroke_sample(&mut pts, 20, 300);
+        assert_eq!(pts.len(), 2);
     }
 }

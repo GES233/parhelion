@@ -495,11 +495,7 @@ impl Editor {
                 }
                 let sp = &spans[i];
                 if onset_label.is_empty() {
-                    onset_label = if pre_ipa_mode {
-                        tok.ipa_label()
-                    } else {
-                        tok.pinyin_label()
-                    };
+                    onset_label = tok.label(pre_ipa_mode);
                 }
                 pre_s = pre_s.min(sp.t0_tick);
                 pre_e = pre_e.max(sp.t1_tick);
@@ -670,11 +666,7 @@ impl Editor {
                     let (phon_label, is_pre) = tokens
                         .get(a.index as usize)
                         .map(|t| {
-                            let lbl = if self.panels.phoneme_ipa_mode {
-                                t.ipa_label()
-                            } else {
-                                t.pinyin_label()
-                            };
+                            let lbl = t.label(self.panels.phoneme_ipa_mode);
                             (lbl, t.role == SegmentRole::Onset)
                         })
                         .unwrap_or_else(|| (format!("#{}", a.index), false));

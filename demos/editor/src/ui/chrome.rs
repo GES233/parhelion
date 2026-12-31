@@ -1,5 +1,40 @@
 use crate::*;
 
+pub(crate) struct ChromeLayout {
+    pub top: Rect,
+    pub status: Rect,
+    pub left: Rect,
+    pub right: Rect,
+    pub center: Rect,
+}
+
+pub(crate) fn compute_chrome_layout(screen: Rect, sequence_capture: bool) -> ChromeLayout {
+    let top_h = 56.0;
+    let status_h = if sequence_capture { 62.0 } else { 26.0 };
+    let left_w = 214.0;
+    let right_w = 340.0;
+    let body_top = top_h;
+    let body_bottom = screen.bottom() - status_h;
+    let left = Rect::from_min_max(
+        Pos2::new(screen.left(), body_top),
+        Pos2::new(screen.left() + left_w, body_bottom),
+    );
+    let right = Rect::from_min_max(
+        Pos2::new(screen.right() - right_w, body_top),
+        Pos2::new(screen.right(), body_bottom),
+    );
+    ChromeLayout {
+        top: Rect::from_min_max(screen.left_top(), Pos2::new(screen.right(), top_h)),
+        status: Rect::from_min_max(Pos2::new(screen.left(), body_bottom), screen.right_bottom()),
+        center: Rect::from_min_max(
+            Pos2::new(left.right(), body_top),
+            Pos2::new(right.left(), body_bottom),
+        ),
+        left,
+        right,
+    }
+}
+
 impl Editor {
     pub(crate) fn draw_top_bar(
         &mut self,
@@ -427,4 +462,21 @@ pub(crate) fn pill_label(ui: &mut egui::Ui, text: &str, color: Color32, solid: b
         StrokeKind::Inside,
     );
     text_center(ui.painter(), rect, text, sans_font(10.5), color);
+}
+
+#[cfg(test)]
+mod layout_tests {
+    #[test]
+    fn chrome_layout_matches_fixed_desktop_skeleton() {
+        let screen = eframe::egui::Rect::from_min_max(
+            eframe::egui::Pos2::ZERO,
+            eframe::egui::Pos2::new(1600.0, 900.0),
+        );
+        let seq = super::compute_chrome_layout(screen, true);
+        assert_eq!((seq.top.bottom(), seq.status.top()), (56.0, 838.0));
+        assert_eq!((seq.left.right(), seq.right.left()), (214.0, 1260.0));
+        assert_eq!(seq.center.width(), 1046.0);
+        let normal = super::compute_chrome_layout(screen, false);
+        assert_eq!(normal.status.top(), 874.0);
+    }
 }

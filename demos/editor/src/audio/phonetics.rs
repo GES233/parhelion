@@ -25,6 +25,24 @@ pub enum SegmentRole {
     Coda,
 }
 
+impl SegmentRole {
+    pub fn label_zh(self) -> &'static str {
+        match self {
+            Self::Onset => "声母",
+            Self::Nucleus => "韵母",
+            Self::Coda => "韵尾",
+        }
+    }
+
+    pub fn duration_label_zh(self) -> &'static str {
+        match self {
+            Self::Onset => "前发声声母",
+            Self::Nucleus => "韵母",
+            Self::Coda => "韵尾",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PhonemeToken {
     pub code: String,
@@ -254,6 +272,14 @@ fn base_voice_lag_for(base: &Syllable, first: &Segment) -> Option<f64> {
 
 impl PhonemeToken {
     /// IPA 模式标签：去掉非音素性的 U+0320 标记，保留精确 IPA（含送气 ʰ）。
+    pub fn label(&self, ipa_mode: bool) -> String {
+        if ipa_mode {
+            self.ipa_label()
+        } else {
+            self.pinyin_label()
+        }
+    }
+
     pub fn ipa_label(&self) -> String {
         self.code.replace('\u{320}', "")
     }

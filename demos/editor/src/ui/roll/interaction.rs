@@ -140,7 +140,7 @@ impl Editor {
         if scroll == Vec2::ZERO {
             return;
         }
-        let row_h = (roll_rect.height() / 18.0).clamp(15.0, 32.0);
+        let row_h = crate::roll::roll_row_height(roll_rect.height());
         if ui.input(|i| i.modifiers.ctrl) {
             let anchor_tick = geom.x_to_tick(pos.x);
             let factor = (1.0 + scroll.y * 0.0018).clamp(0.5, 2.0);
@@ -160,7 +160,8 @@ impl Editor {
                 (self.view.view_start_tick - (sx / geom.px_per_tick) as f64).max(-120.0);
         } else {
             let delta_rows = (scroll.y / row_h).round() as i64;
-            self.view.top_pitch = (self.view.top_pitch + delta_rows).clamp(LOW_PITCH + 8, 94);
+            self.view.top_pitch =
+                crate::roll::clamp_view_top_pitch(self.view.top_pitch + delta_rows);
             self.view.top_pitch_frac = 0.0;
         }
         ui.ctx().request_repaint();
@@ -189,7 +190,7 @@ impl Editor {
             self.editing.inline_lyric = Some(inline);
             return;
         };
-        let row_h = (roll_rect.height() / 18.0).clamp(15.0, 32.0);
+        let row_h = crate::roll::roll_row_height(roll_rect.height());
         let r = note_rect(&note, geom, roll_rect.top(), self.top_pitch_f(), row_h);
         let area_x = r.left().max(geom.left + 4.0).min(geom.right - 210.0);
         let area_y = (r.bottom() + 6.0)

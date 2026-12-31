@@ -11,29 +11,21 @@ impl Editor {
         self.playback.player.clear_project();
         self.files.generated = project::generated::GeneratedArchive::default();
         self.files.generated_dirty = false;
-        self.playback.cursor_tick = 0;
-        self.playback.was_playing = false;
-        self.playback.solo_tracks.clear();
-        self.playback.bpm_draft = None;
+        self.reset_transient_session_state();
         self.controller.session = session;
         self.controller.track_graphs.clear();
         self.displayed_pin = self.controller.session.history_pin();
-        self.preview_node = None;
         self.editing = EditingState {
             track,
             ..EditingState::new()
         };
-        self.drags = DragState::new();
         self.receipt = ReceiptState::new();
-        self.cache = ProjectionCache::new();
         self.files.file_modal = None;
         self.files.midi_preview = None;
         self.files.project_path = path;
         self.files.saved_history_pin = saved.then_some(self.displayed_pin);
         self.files.saved_flash_at = None;
         self.scene = DemoScene::Studio;
-        self.view.view_start_tick = 0.0;
-        self.view.auto_fit_view = true;
         self.select_first_note_or_clear();
         self.refresh_caches();
     }

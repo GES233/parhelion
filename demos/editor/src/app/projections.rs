@@ -1,6 +1,15 @@
 use crate::*;
 
 impl Editor {
+    pub fn duration_limits_for(&self, note_id: &str, index: usize, fallback: i64) -> (i64, i64) {
+        self.cache
+            .token_timing_map
+            .get(note_id)
+            .and_then(|ts| ts.get(index))
+            .map(|t| crate::pipeline::token_duration_limits_ticks(t.min_dur_tick, t.max_dur_tick))
+            .unwrap_or((1, fallback.max(1)))
+    }
+
     pub fn project_bpm_milli(&self) -> u64 {
         self.controller
             .session
@@ -140,26 +149,16 @@ impl Editor {
                     .iter()
                     .flat_map(|(nid, vals)| vals.iter().map(|(idx, d)| (nid.clone(), *idx, *d)))
                     .collect();
-                self.cache.token_dur_map = crate::pipeline::planned_token_durations(
+                let planned = crate::pipeline::planned_tokens(
                     &track.notes,
                     snapshot.timeline.tpqn,
                     self.project_bpm(),
                     self.playback.voice_body,
                     &dur_overrides,
                 )
-                .unwrap_or_default()
-                .into_iter()
-                .collect();
-                self.cache.token_timing_map = crate::pipeline::planned_token_timings(
-                    &track.notes,
-                    snapshot.timeline.tpqn,
-                    self.project_bpm(),
-                    self.playback.voice_body,
-                    &dur_overrides,
-                )
-                .unwrap_or_default()
-                .into_iter()
-                .collect();
+                .unwrap_or_default();
+                self.cache.token_dur_map = planned.durations_sec.into_iter().collect();
+                self.cache.token_timing_map = planned.timings.into_iter().collect();
             }
             self.cache.curve_cache_key = Some(curve_key);
         }
@@ -244,11 +243,7 @@ impl Editor {
         let (Some(b), Some(a)) = (&item.duration_before, &item.duration_after) else {
             return false;
         };
-        let role_name = |r| match r {
-            phonetics::SegmentRole::Onset => "声母",
-            phonetics::SegmentRole::Nucleus => "韵母",
-            phonetics::SegmentRole::Coda => "韵尾",
-        };
+        let role_name = phonetics::SegmentRole::label_zh;
         let after_role = self
             .cache
             .phoneme_cache

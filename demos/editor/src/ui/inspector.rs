@@ -26,7 +26,7 @@ fn tick_ms_at(bpm: f64) -> f64 {
     60_000.0 / (bpm.max(1.0) * 480.0)
 }
 
-fn reason_short_zh(reason: &PinIssueReason, _bpm: f64) -> String {
+fn reason_short_zh(reason: &PinIssueReason) -> String {
     match reason {
         PinIssueReason::PitchOutOfRange { .. } => "超出当前绑定音符长度（未截断）".to_owned(),
         PinIssueReason::SegmentRefMismatch => "引用的成员归属变了，需更新指向".to_owned(),
@@ -43,7 +43,7 @@ fn reason_short_zh(reason: &PinIssueReason, _bpm: f64) -> String {
     }
 }
 
-fn reason_text_zh(reason: &PinIssueReason, _bpm: f64) -> String {
+fn reason_text_zh(reason: &PinIssueReason) -> String {
     match reason {
         PinIssueReason::PitchOutOfRange { .. } => {
             "手调只绑左半；超出的点落在右半延续音里。\n不截断，先整笔暂停。".to_owned()
@@ -69,11 +69,12 @@ fn reason_text_zh(reason: &PinIssueReason, _bpm: f64) -> String {
 }
 
 fn pin_status_style(status: PinStatus) -> (Glyph, Color32, &'static str) {
+    let label = crate::ui::theme::pin_status_short_label(status);
     match status {
-        PinStatus::Effective => (Glyph::Keep, GOOD_GREEN, "生效中"),
-        PinStatus::NeedsReview => (Glyph::Pending, SAND, "待确认"),
-        PinStatus::Inapplicable => (Glyph::Degrade, CORAL, "放不下"),
-        PinStatus::Paused => (Glyph::Paused, SAND, "暂停"),
+        PinStatus::Effective => (Glyph::Keep, GOOD_GREEN, label),
+        PinStatus::NeedsReview => (Glyph::Pending, SAND, label),
+        PinStatus::Inapplicable => (Glyph::Degrade, CORAL, label),
+        PinStatus::Paused => (Glyph::Paused, SAND, label),
     }
 }
 
@@ -341,11 +342,7 @@ impl Editor {
                 let tpqn = snap.timeline.tpqn.max(1) as f64;
                 for n in tr.notes.iter().take(10) {
                     ui.horizontal(|ui| {
-                        let lyric = if n.content.melisma_flag {
-                            "–".to_owned()
-                        } else {
-                            n.content.lyric.clone().unwrap_or_else(|| "—".to_owned())
-                        };
+                        let lyric = crate::roll::note_lyric_text(n);
                         let lyric_w = 34.0f32;
                         ui.allocate_ui(Vec2::new(lyric_w, 18.0), |ui| {
                             ui.label(rich(lyric, 12.5, TEXT_PRIMARY));
