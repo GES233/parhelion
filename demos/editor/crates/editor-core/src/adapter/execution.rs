@@ -177,7 +177,7 @@ impl<Value: Artifact> Plan<'_, Value> {
         self.cached(score, cancel, &mut Cache::new())
     }
 
-    pub(crate) fn cached(
+    pub fn cached(
         &self,
         score: &Value,
         cancel: &AtomicBool,

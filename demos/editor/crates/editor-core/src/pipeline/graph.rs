@@ -86,7 +86,7 @@ impl PipelineCache {
 }
 
 #[derive(PartialEq, Eq, Clone)]
-pub(crate) enum Controls {
+pub enum Controls {
     Body(VoiceBody),
     Engine(PitchEngineKind),
     Duration(Vec<(String, u64, i64)>),
@@ -96,33 +96,30 @@ pub(crate) enum Controls {
     ),
 }
 
-pub(crate) struct Timing {
-    pub(crate) native: Arc<Vec<phrase::RawPhrase>>,
-    pub(crate) phrases: Vec<phrase::PhraseTimeline>,
+pub struct Timing {
+    pub native: Arc<Vec<phrase::RawPhrase>>,
+    pub phrases: Vec<phrase::PhraseTimeline>,
 }
 
 impl Timing {
-    pub(crate) fn new(
-        native: Arc<Vec<phrase::RawPhrase>>,
-        phrases: Vec<phrase::PhraseTimeline>,
-    ) -> Self {
+    pub fn new(native: Arc<Vec<phrase::RawPhrase>>, phrases: Vec<phrase::PhraseTimeline>) -> Self {
         Self { native, phrases }
     }
 }
 
-pub(crate) struct Timeline {
-    pub(crate) score: Arc<PreparedScore>,
-    pub(crate) timing: Arc<Timing>,
-    pub(crate) end: f64,
+pub struct Timeline {
+    pub score: Arc<PreparedScore>,
+    pub timing: Arc<Timing>,
+    pub end: f64,
 }
 
 impl Timeline {
-    pub(crate) fn new(score: Arc<PreparedScore>, timing: Arc<Timing>, end: f64) -> Self {
+    pub fn new(score: Arc<PreparedScore>, timing: Arc<Timing>, end: f64) -> Self {
         Self { score, timing, end }
     }
 }
 
-pub(crate) enum Data {
+pub enum Data {
     Score(Arc<PreparedScore>),
     Controls(Controls),
     Phones(Vec<Vec<Syllable>>),
@@ -137,7 +134,7 @@ pub(crate) enum Data {
 }
 
 #[derive(Clone)]
-pub(crate) struct Value(pub(crate) Arc<Data>);
+pub struct Value(pub Arc<Data>);
 
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
@@ -156,7 +153,7 @@ impl PartialEq for Value {
 impl Eq for Value {}
 
 impl PreparedScore {
-    pub(crate) fn notes(&self) -> Vec<&NoteView> {
+    pub fn notes(&self) -> Vec<&NoteView> {
         self.clipped.iter().collect()
     }
 }
@@ -180,7 +177,7 @@ pub fn run_pipeline(
     run_pipeline_with_adapters(job, default_adapter_registry(), cache, cancel)
 }
 
-pub(crate) fn run_pipeline_with_adapters(
+pub fn run_pipeline_with_adapters(
     job: &RenderJob,
     adapters: &AdapterRegistry,
     mut cache: PipelineCache,

@@ -22,6 +22,10 @@ impl StereoPcm {
         self.left.len().min(self.right.len())
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub fn duration_sec(&self) -> f64 {
         self.len() as f64 / SR
     }

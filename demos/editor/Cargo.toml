@@ -11,14 +11,15 @@ path = "src/main.rs"
 
 # 独立 workspace：GUI 依赖不进入内核的常规构建。
 [workspace]
-members = ["crates/graph-canvas-core"]
-default-members = [".", "crates/graph-canvas-core"]
+members = ["crates/editor-core", "crates/graph-canvas-core"]
+default-members = [".", "crates/editor-core", "crates/graph-canvas-core"]
 
 [features]
 default = ["demo-harness"]
-demo-harness = ["dep:image"]
+demo-harness = ["dep:image", "editor-core/demo-harness"]
 
 [dependencies]
+editor-core = { path = "crates/editor-core" }
 graph-canvas-core = { path = "crates/graph-canvas-core" }
 chimera = { git = "https://github.com/jamesondh/chimera-vocal-synth" }
 eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }

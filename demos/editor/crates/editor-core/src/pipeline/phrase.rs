@@ -128,7 +128,7 @@ struct PhraseArtic {
     token_limits_sec: Vec<Vec<(f64, f64)>>,
 }
 
-pub(crate) struct RawPhrase {
+pub struct RawPhrase {
     gestures: Vec<Gesture>,
     end_sec: f64,
     bounds: Vec<Vec<Option<(f64, f64)>>>,
@@ -266,7 +266,7 @@ fn predict_phrase(
 }
 
 #[derive(Clone)]
-pub(crate) struct PhraseTimeline {
+pub struct PhraseTimeline {
     warp: LinearWarp,
     bounds: Vec<Vec<Option<(f64, f64)>>>,
 }
@@ -418,10 +418,7 @@ fn articulate(raw: &RawPhrase, timeline: PhraseTimeline) -> PhraseArtic {
 }
 
 /// 按与旧 `phonemize` 完全相同的分句规则把与音符一一对应的音节组装成乐句。
-pub(crate) fn group_resolved_phrases(
-    sorted: &[&NoteView],
-    syllables: &[Syllable],
-) -> Vec<Vec<Syllable>> {
+pub fn group_resolved_phrases(sorted: &[&NoteView], syllables: &[Syllable]) -> Vec<Vec<Syllable>> {
     debug_assert_eq!(sorted.len(), syllables.len());
     let mut phrases = Vec::new();
     let mut current: Vec<Syllable> = Vec::new();
@@ -441,7 +438,7 @@ pub(crate) fn group_resolved_phrases(
     phrases
 }
 
-pub(crate) fn phonemize(sorted: &[&NoteView]) -> Vec<Vec<Syllable>> {
+pub fn phonemize(sorted: &[&NoteView]) -> Vec<Vec<Syllable>> {
     chimera::init();
     let owned: Vec<NoteView> = sorted.iter().map(|n| (*n).clone()).collect();
     let g2p = crate::phonetics::g2p_track(&owned);
@@ -454,7 +451,7 @@ pub(crate) fn phonemize(sorted: &[&NoteView]) -> Vec<Vec<Syllable>> {
     group_resolved_phrases(sorted, &syllables)
 }
 
-pub(crate) fn predict(
+pub fn predict(
     sorted: &[&NoteView],
     phones: &[Vec<Syllable>],
     tempo: &RenderTempoMap,
@@ -476,7 +473,7 @@ pub(crate) fn predict(
     Ok(predictions)
 }
 
-pub(crate) fn intervene(
+pub fn intervene(
     predictions: &[RawPhrase],
     overrides: &[(String, u64, i64)],
 ) -> Vec<PhraseTimeline> {
@@ -486,7 +483,7 @@ pub(crate) fn intervene(
         .collect()
 }
 
-pub(crate) fn project(
+pub fn project(
     predictions: &[RawPhrase],
     timelines: &[PhraseTimeline],
     first_midi: f64,
@@ -548,7 +545,7 @@ pub(crate) fn project(
     })
 }
 
-pub(crate) fn end_time(raw: &[RawPhrase], timelines: &[PhraseTimeline]) -> f64 {
+pub fn end_time(raw: &[RawPhrase], timelines: &[PhraseTimeline]) -> f64 {
     raw.iter()
         .zip(timelines)
         .fold(0.0, |end, (phrase, timing)| {
@@ -556,7 +553,7 @@ pub(crate) fn end_time(raw: &[RawPhrase], timelines: &[PhraseTimeline]) -> f64 {
         })
 }
 
-pub(crate) fn plan_articulation_parts(
+pub fn plan_articulation_parts(
     tempo: &RenderTempoMap,
     body: VoiceBody,
     overrides: &[(String, u64, i64)],

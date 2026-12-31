@@ -10,13 +10,13 @@ use crate::pipeline::{Controls, Data, Timeline, Timing, Value, phrase, voice};
 use crate::synth::VoiceBody;
 
 #[derive(Clone)]
-pub(crate) struct Operator {
+pub struct Operator {
     kind: String,
     schema: super::StageNodeSpec,
     controls: Option<Controls>,
 }
 
-pub(crate) fn build_registry(
+pub fn build_registry(
     job: &crate::pipeline::RenderJob,
     template: &DagSpec,
     registry: &mut Registry<Value>,
@@ -91,10 +91,7 @@ fn voice_body_param(node: &StageNodeSpec, fallback: VoiceBody) -> Result<VoiceBo
     }
 }
 
-pub(crate) fn validate_stage_spec(
-    schema: &StageNodeSpec,
-    node: &StageNodeSpec,
-) -> Result<(), String> {
+pub fn validate_stage_spec(schema: &StageNodeSpec, node: &StageNodeSpec) -> Result<(), String> {
     if node.inputs != schema.inputs || node.outputs != schema.outputs {
         return Err(format!("端口或参数不符合 {}", node.kind));
     }

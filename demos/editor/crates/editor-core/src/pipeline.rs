@@ -13,13 +13,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::curve::PitchIntervention;
 use crate::tempo::{RenderTempoMap, i64_tick};
-pub(crate) mod phrase;
-pub(crate) mod voice;
+pub mod phrase;
+pub mod voice;
 use crate::phonetics::{SegmentRole, syllable_for_note, tokens_for_syllable};
 use crate::synth::{SAMPLE_RATE, VoiceBody};
 use phrase::plan_articulation_parts;
-pub(crate) mod graph;
-pub(crate) use graph::{Controls, Data, Timeline, Timing, Value};
+pub mod graph;
+pub use graph::{Controls, Data, Timeline, Timing, Value};
 pub use graph::{PipelineCache, run_pipeline};
 
 const FS: f64 = SAMPLE_RATE as f64;
@@ -546,18 +546,18 @@ pub fn planned_tokens(
 }
 
 #[derive(PartialEq, Eq)]
-pub(crate) struct Clock {
-    pub(crate) tempo: RenderTempoMap,
+pub struct Clock {
+    pub tempo: RenderTempoMap,
 }
 
-pub(crate) struct PreparedScore {
-    pub(crate) clock: Clock,
-    pub(crate) all_notes: Vec<NoteView>,
-    pub(crate) clipped: Vec<NoteView>,
-    pub(crate) timeline_notes: Vec<TimelineNote>,
+pub struct PreparedScore {
+    pub clock: Clock,
+    pub all_notes: Vec<NoteView>,
+    pub clipped: Vec<NoteView>,
+    pub timeline_notes: Vec<TimelineNote>,
 }
 
-pub(crate) fn prepare_score(job: &RenderJob) -> Result<PreparedScore, String> {
+pub fn prepare_score(job: &RenderJob) -> Result<PreparedScore, String> {
     if job.notes.is_empty() {
         return Err("没有可渲染的音符".into());
     }

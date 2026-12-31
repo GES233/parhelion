@@ -394,7 +394,7 @@ fn duration_overrides_change_realized_durations_for_onset_nucleus_and_melisma() 
 fn preutterance_segments_lead_beat_and_vowel_lands_on_beat() {
     chimera::init();
     let mk_syl = |lyric: &str, pitch: i64| {
-        let mut c = crate::phonetics::syllable_for_note(&crate::NoteContent {
+        let mut c = crate::phonetics::syllable_for_note(&parhelion_app::NoteContent {
             lyric: Some(lyric.to_owned()),
             pitch: pitch.into(),
             explicit_phonemes: None,

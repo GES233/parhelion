@@ -2,7 +2,7 @@ use parhelion_app::{TempoMap, TimelineSnapshot};
 
 use crate::pipeline::LEAD_IN_SEC;
 
-pub(crate) fn i64_tick(tick: u64) -> i64 {
+pub fn i64_tick(tick: u64) -> i64 {
     tick.min(i64::MAX as u64) as i64
 }
 

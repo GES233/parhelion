@@ -9,7 +9,7 @@
 //! 3. 最终统一汇流输出为定采样率 PCM 波形（[`WaveformOutput`]），交给通用的混音与播放层。
 
 pub mod chimera;
-pub(crate) mod chimera_stages;
+pub mod chimera_stages;
 pub mod dependencies;
 pub mod execution;
 pub mod graph;

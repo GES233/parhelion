@@ -74,18 +74,18 @@ enum AudioCmd {
     Stop,
 }
 
-struct MultiRenderOut {
-    generated: Vec<crate::project::generated::Candidate>,
-    interleaved: Vec<f32>,
-    peaks: Vec<f32>,
-    duration_sec: f64,
-    summary: String,
-    caches: HashMap<String, PipelineCache>,
+pub struct MultiRenderOut {
+    pub generated: Vec<crate::project::generated::Candidate>,
+    pub interleaved: Vec<f32>,
+    pub peaks: Vec<f32>,
+    pub duration_sec: f64,
+    pub summary: String,
+    pub caches: HashMap<String, PipelineCache>,
 }
 
-struct PendingRender {
-    rx: Receiver<Result<MultiRenderOut, String>>,
-    cancel: Arc<AtomicBool>,
+pub struct PendingRender {
+    pub rx: Receiver<Result<MultiRenderOut, String>>,
+    pub cancel: Arc<AtomicBool>,
 }
 
 /// 交错立体声 Source：`index` 按单个 sample 递增，每完成一对声道计一个 frame。
@@ -136,12 +136,12 @@ pub struct AudioPlayer {
     audio_err_rx: Option<Receiver<String>>,
     playing: Arc<AtomicBool>,
     played_samples: Arc<AtomicU64>,
-    last_samples: Option<Vec<f32>>,
+    pub last_samples: Option<Vec<f32>>,
     last_peaks: Vec<f32>,
     last_duration_sec: f64,
     last_start_tick: u64,
     archived_playback: bool,
-    pending: Option<PendingRender>,
+    pub pending: Option<PendingRender>,
     caches: HashMap<String, PipelineCache>,
 }
 
@@ -528,9 +528,6 @@ pub fn write_wav_pcm16_channels(
     }
     std::fs::write(path, buf).map_err(|error| format!("写入 WAV 失败：{error}"))
 }
-
-#[cfg(test)]
-mod g5_7_tests;
 
 #[cfg(test)]
 mod generated_tests;

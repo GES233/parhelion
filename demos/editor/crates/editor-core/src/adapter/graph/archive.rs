@@ -3,7 +3,7 @@ use parhelion_app::GenerationGraphRef;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub(crate) mod pin_kinds {
+pub mod pin_kinds {
     use parhelion_app::PinKind;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -183,7 +183,7 @@ impl GraphArchive {
 }
 
 #[cfg(test)]
-pub(crate) fn test_archive() -> GraphArchive {
+pub fn test_archive() -> GraphArchive {
     use crate::adapter::{AcousticAdapter, chimera::ChimeraAdapter};
     GraphArchive::new(
         7,

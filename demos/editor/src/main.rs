@@ -1,18 +1,14 @@
 #![forbid(unsafe_code)]
 
-mod adapter;
 mod app;
-mod audio;
 mod media;
-mod pitch_support;
-mod project;
-mod tempo;
 mod ui;
+
+pub(crate) use editor_core::{adapter, audio, pipeline, pitch_support, project, tempo};
 
 use app::controller;
 use app::state::*;
 use audio::{curve, phonetics, synth};
-use media::pipeline;
 use project::midi;
 use ui::chrome::pill_label;
 use ui::state::*;

@@ -458,7 +458,6 @@ pub fn note_tokens_by_id(
         .collect()
 }
 
-#[cfg(test)]
 pub fn kernel_phonemes(content: &NoteContent) -> Option<Vec<String>> {
     let syl = syllable_for_note(content);
     let tokens = tokens_for_syllable(&syl, content.melisma_flag);
@@ -470,7 +469,6 @@ pub fn kernel_phonemes(content: &NoteContent) -> Option<Vec<String>> {
 }
 
 /// 测试用：把旧的逐音符音素闭包包装成 `PinHost.phonemes` 轨道级 probe 闭包。
-#[cfg(test)]
 pub fn probe_from_per_note<'a>(
     f: &'a (dyn Fn(&NoteContent) -> Option<Vec<String>> + Send + Sync),
 ) -> parhelion_app::TrackPhonemeProbeFn<'a> {

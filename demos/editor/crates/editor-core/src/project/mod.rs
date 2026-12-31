@@ -4,7 +4,7 @@
 
 pub mod generated;
 mod history;
-pub(crate) mod midi;
+pub mod midi;
 
 use crate::adapter::graph::archive::{GraphArchive, SavedGraph};
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,7 +52,6 @@ pub fn save_project(
     })
 }
 
-#[cfg(test)]
 pub fn encode_project(
     session: &SvsSession,
     graphs: &TrackGraphs,

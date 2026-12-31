@@ -1,7 +1,6 @@
 //! Combined G5 acceptance. Synthetic providers avoid a sound card, model files and timing races.
 //! Only the worker transport is controlled here; graph execution, history, UI context isolation,
 //! project IO and durable archive playback use their production implementations.
-use super::*;
 use crate::{
     Editor, StatusKind,
     adapter::{
@@ -9,10 +8,18 @@ use crate::{
         execution::{Artifact, Identity, Registry, Stage, Target},
         graph::Edit,
     },
+    audio::synth::{AudioPlayer, MultiRenderOut, PendingRender, SAMPLE_RATE},
+    pipeline::RenderJob,
     project::generated::{Candidate, Fact, Source as GeneratedSource},
 };
 use parhelion_app::{
     HistoryPin, LocalPoint, NewNote, NoteContent, PinDraft, SessionSnapshot, SvsSession,
+};
+use std::collections::HashMap;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Sender},
 };
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 

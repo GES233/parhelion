@@ -87,7 +87,7 @@ impl Fact {
             Self::Audio { .. } => "单轨音频",
         }
     }
-    pub(crate) fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         let valid = match self {
             Self::Phones { note_ids, phrases } => {
                 note_ids.len() == phrases.iter().map(Vec::len).sum::<usize>()
@@ -258,8 +258,7 @@ impl GeneratedArchive {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn test_candidate() -> Candidate {
+pub fn test_candidate() -> Candidate {
     let graph = ChimeraAdapter::new().dag_spec();
     Candidate {
         source: Source {
