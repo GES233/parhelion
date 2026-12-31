@@ -688,3 +688,184 @@ fn variable_tempo_maps_note_seconds_and_duration_pin_ticks_after_change() {
         "audio duration should lengthen by ~1/6s across 120->90 change, got {diff}"
     );
 }
+
+#[test]
+fn non_chimera_g2p_stage_executes_via_adapter_registry_without_central_match() {
+    use crate::adapter::execution::{Identity, Registry, Stage};
+    use crate::adapter::{
+        AcousticAdapter, DagEdge, DagSpec, ExtraInputSpec, PortSpec, PortType, RenderRequest,
+        StageNodeSpec, WaveformOutput,
+    };
+    use crate::pipeline::graph::run_pipeline_with_adapters;
+    use crate::pipeline::{RenderJob, Value};
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    struct MockG2pStage;
+    impl Stage<Value> for MockG2pStage {
+        fn identity(&self) -> Identity {
+            Identity {
+                version: "mock-g2p.v1".into(),
+                resources: BTreeMap::from([("lexicon".into(), "mock-v1".into())]),
+            }
+        }
+        fn validate(&self, node: &StageNodeSpec) -> Result<(), String> {
+            if node.inputs.len() == 1 && node.outputs.len() == 1 {
+                Ok(())
+            } else {
+                Err("mock g2p ports mismatch".into())
+            }
+        }
+        fn run(
+            &self,
+            _node: &StageNodeSpec,
+            inputs: &BTreeMap<&str, &Value>,
+            _cancel: &AtomicBool,
+        ) -> Result<BTreeMap<String, Value>, String> {
+            let Some(Data::Score(score)) = inputs.get("score").map(|v| &*v.0) else {
+                return Err("missing score".into());
+            };
+            let syl =
+                chimera::phonetics::mandarin::pinyin_syllable("a1", "啊").ok_or("valid pinyin")?;
+            let syllables: Vec<_> = score.clipped.iter().map(|_| syl.clone()).collect();
+            Ok(BTreeMap::from([(
+                "phones".into(),
+                Value(Arc::new(Data::Phones(vec![syllables]))),
+            )]))
+        }
+    }
+
+    struct MockPcmStage;
+    impl Stage<Value> for MockPcmStage {
+        fn identity(&self) -> Identity {
+            Identity {
+                version: "mock-pcm.v1".into(),
+                resources: BTreeMap::from([("synth".into(), "mock-v1".into())]),
+            }
+        }
+        fn validate(&self, _node: &StageNodeSpec) -> Result<(), String> {
+            Ok(())
+        }
+        fn run(
+            &self,
+            _node: &StageNodeSpec,
+            _inputs: &BTreeMap<&str, &Value>,
+            _cancel: &AtomicBool,
+        ) -> Result<BTreeMap<String, Value>, String> {
+            Ok(BTreeMap::from([(
+                "pcm".into(),
+                Value(Arc::new(Data::Pcm(vec![0.25; 512]))),
+            )]))
+        }
+    }
+
+    struct MockAdapter;
+    impl AcousticAdapter for MockAdapter {
+        fn id(&self) -> &'static str {
+            "mock.g2p_engine"
+        }
+        fn display_name(&self) -> &'static str {
+            "Mock G2P 引擎"
+        }
+        fn dag_spec(&self) -> DagSpec {
+            DagSpec {
+                stages: vec![
+                    StageNodeSpec {
+                        id: "g2p".into(),
+                        kind: "mock.lyrics_to_phonemes".into(),
+                        dependency: self
+                            .installed_dependency("mock.lyrics_to_phonemes")
+                            .unwrap(),
+                        params: Default::default(),
+                        label: "Mock G2P".into(),
+                        inputs: vec![PortSpec::score_input()],
+                        outputs: vec![PortSpec::required("phones", PortType::Phonemes)],
+                        supported_pins: vec![],
+                    },
+                    StageNodeSpec {
+                        id: "pcm".into(),
+                        kind: "mock.phonemes_to_pcm".into(),
+                        dependency: self.installed_dependency("mock.phonemes_to_pcm").unwrap(),
+                        params: Default::default(),
+                        label: "Mock PCM".into(),
+                        inputs: vec![PortSpec::required("phones", PortType::Phonemes)],
+                        outputs: vec![PortSpec::required("pcm", PortType::Waveform)],
+                        supported_pins: vec![],
+                    },
+                ],
+                edges: vec![DagEdge {
+                    from_stage: "g2p".into(),
+                    from_port: "phones".into(),
+                    to_stage: "pcm".into(),
+                    to_port: "phones".into(),
+                }],
+                terminal_stage: "pcm".into(),
+                terminal_port: "pcm".into(),
+            }
+        }
+        fn extra_inputs(&self) -> Vec<ExtraInputSpec> {
+            vec![]
+        }
+        fn voicebank_digest(&self) -> Option<String> {
+            None
+        }
+        fn phonology_digest(&self) -> Option<String> {
+            Some("mock-ph".into())
+        }
+        fn render_waveform(
+            &self,
+            _r: &RenderRequest,
+            _c: &AtomicBool,
+        ) -> Result<WaveformOutput, String> {
+            Err("unused".into())
+        }
+        fn register_stages(&self, _job: &RenderJob, registry: &mut Registry<Value>) {
+            registry.insert("mock.lyrics_to_phonemes".into(), Box::new(MockG2pStage));
+            registry.insert("mock.phonemes_to_pcm".into(), Box::new(MockPcmStage));
+        }
+        fn installed_dependency(&self, kind: &str) -> Result<Option<Identity>, String> {
+            match kind {
+                "mock.lyrics_to_phonemes" => Ok(Some(Identity {
+                    version: "mock-g2p.v1".into(),
+                    resources: BTreeMap::from([("lexicon".into(), "mock-v1".into())]),
+                })),
+                "mock.phonemes_to_pcm" => Ok(Some(Identity {
+                    version: "mock-pcm.v1".into(),
+                    resources: BTreeMap::from([("synth".into(), "mock-v1".into())]),
+                })),
+                _ => Ok(None),
+            }
+        }
+    }
+
+    let mut adapters = crate::adapter::AdapterRegistry::new();
+    adapters
+        .register(Arc::new(crate::adapter::chimera::ChimeraAdapter::new()))
+        .unwrap();
+    adapters.register(Arc::new(MockAdapter)).unwrap();
+
+    let graph = Arc::new(MockAdapter).dag_spec().instantiate().unwrap();
+    let mut job = base_job();
+    job.graph = Some(graph);
+    job.notes = vec![sample_notes()[0].clone()];
+    let out =
+        run_pipeline_with_adapters(&job, &adapters, Default::default(), &AtomicBool::new(false))
+            .unwrap();
+    assert_eq!(out.samples, vec![0.25; 512]);
+
+    // 未注册算子 kind 明确失败
+    let mut unknown = MockAdapter.dag_spec();
+    unknown.stages[0].kind = "mock.uninstalled_g2p".into();
+    let mut bad_job = base_job();
+    bad_job.graph = Some(unknown.instantiate().unwrap());
+    assert!(
+        run_pipeline_with_adapters(
+            &bad_job,
+            &adapters,
+            Default::default(),
+            &AtomicBool::new(false)
+        )
+        .is_err()
+    );
+}

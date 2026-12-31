@@ -58,6 +58,7 @@ impl Editor {
         let mut jobs = Vec::new();
         for tid in &track_ids {
             let Some(tr) = snap.track(tid) else { continue };
+            let body = self.controller.voice_body_for(tr, self.playback.voice_body);
             if base_only {
                 jobs.push((
                     tid.clone(),
@@ -67,7 +68,7 @@ impl Editor {
                         tpqn,
                         bpm,
                         tempo: tempo.clone(),
-                        body: self.playback.voice_body,
+                        body,
                         pitch_engine: self.playback.pitch_engine,
                         pitch_offsets: Vec::new(),
                         score_pitches: Vec::new(),
@@ -92,7 +93,7 @@ impl Editor {
                         &check,
                         tpqn,
                         bpm,
-                        self.playback.voice_body,
+                        body,
                         self.playback.pitch_engine,
                         start_tick,
                     )

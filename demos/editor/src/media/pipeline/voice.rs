@@ -1,13 +1,13 @@
 use super::*;
 
-pub(super) struct PitchControl {
+pub(crate) struct PitchControl {
     curve: PitchCurve,
     pins: PitchIntervention,
     strip_vibrato: bool,
 }
 
 impl PitchControl {
-    pub(super) fn new(base: &PitchCurve, pins: PitchIntervention, strip_vibrato: bool) -> Self {
+    pub(crate) fn new(base: &PitchCurve, pins: PitchIntervention, strip_vibrato: bool) -> Self {
         Self {
             curve: pins.apply(base),
             pins,
@@ -30,7 +30,7 @@ fn strip_pitch_gestures(gestures: &[Gesture], strip_vibrato: bool) -> Vec<Gestur
         .collect()
 }
 
-pub(super) fn synthesize(
+pub(crate) fn synthesize(
     body: VoiceBody,
     artic: &ArticPlan,
     pitch: &PitchControl,

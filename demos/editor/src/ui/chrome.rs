@@ -301,12 +301,30 @@ impl Editor {
                         }
 
                         ui.separator();
-                        // 音色与基底唱法
-                        combo_box(ui, "top_voice_body", self.playback.voice_body.label(), 58.0, |ui| {
-                            for body in VoiceBody::ALL {
-                                ui.selectable_value(&mut self.playback.voice_body, body, body.label());
-                            }
-                        });
+                        // 音色与基底唱法：都走当前轨图参数/节点修改（G1 图历史，一次手势一条边）
+                        let voice_body_change = {
+                            let displayed = self.preview_node.as_ref().map_or(snapshot, |(_, preview)| preview);
+                            displayed.track(&self.editing.track).and_then(|track| {
+                                let current_body = self.controller.voice_body_for(track, self.playback.voice_body);
+                                let mut selected_body = current_body;
+                                ui.add_enabled_ui(self.preview_node.is_none(), |ui| {
+                                    combo_box(ui, "top_voice_body", current_body.label(), 58.0, |ui| {
+                                        for body in VoiceBody::ALL {
+                                            ui.selectable_value(&mut selected_body, body, body.label());
+                                        }
+                                    });
+                                });
+                                if selected_body != current_body {
+                                    Some((displayed.history_pin, track.id.clone(), selected_body))
+                                } else {
+                                    None
+                                }
+                            })
+                        };
+                        if let Some((pin, track_id, body)) = voice_body_change {
+                            let result = self.controller.set_track_voice_body(pin, &track_id, body);
+                            self.report_edit(result, "已更换当前轨的声道体格（一次编辑记 1 步历史）", ctx);
+                        }
                         let displayed = self.preview_node.as_ref().map_or(snapshot, |(_, preview)| preview);
                         if let Some(track) = displayed.track(&self.editing.track) {
                             match self.controller.pitch_node(track, self.playback.pitch_engine) {

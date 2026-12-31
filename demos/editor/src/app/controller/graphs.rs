@@ -83,7 +83,21 @@ impl SessionController {
         let track = snapshot.track(id).ok_or_else(|| AppError::TrackNotFound {
             track_id: id.into(),
         })?;
-        self.graph_for(track).map_err(AppError::Rejected)?;
+        let mut candidate = self
+            .graph_for(track)
+            .map_err(AppError::Rejected)?
+            .unwrap_or_else(|| {
+                ChimeraAdapter::new()
+                    .dag_spec()
+                    .instantiate()
+                    .expect("default chimera graph instantiates")
+            });
+        candidate
+            .commit(edits.clone())
+            .map_err(AppError::Rejected)?;
+        self.adapters
+            .validate_node_params(candidate.spec())
+            .map_err(AppError::Rejected)?;
         let parent = track
             .generation_graph
             .map_or(0, |reference| reference.revision);
@@ -151,12 +165,132 @@ impl SessionController {
         };
         Ok((node.clone(), engine))
     }
+
+    pub(crate) fn set_node_parameters(
+        &mut self,
+        expected: HistoryPin,
+        track_id: &str,
+        updates: Vec<(String, String, Option<crate::adapter::ExtraValue>)>,
+    ) -> Result<EditOutcome, AppError> {
+        let edits = updates
+            .into_iter()
+            .map(|(stage, key, value)| Edit::Parameter { stage, key, value })
+            .collect();
+        self.edit_graph(expected, track_id, edits)
+    }
+
+    pub(crate) fn voice_body_for(
+        &self,
+        track: &TrackView,
+        fallback: crate::synth::VoiceBody,
+    ) -> crate::synth::VoiceBody {
+        let Ok(Some(graph)) = self.graph_for(track) else {
+            return fallback;
+        };
+        for node_id in ["duration_predict", "vocal_tract_render"] {
+            if let Some(node) = graph.spec().stages.iter().find(|node| node.id == node_id)
+                && let Some(crate::adapter::ExtraValue::Enum(name)) = node.params.get("voice_body")
+                && let Some(body) = crate::synth::VoiceBody::ALL
+                    .into_iter()
+                    .find(|body| body.chimera_name() == name.as_str())
+            {
+                return body;
+            }
+        }
+        fallback
+    }
+
+    pub(crate) fn set_track_voice_body(
+        &mut self,
+        expected: HistoryPin,
+        track_id: &str,
+        body: crate::synth::VoiceBody,
+    ) -> Result<EditOutcome, AppError> {
+        let value = Some(crate::adapter::ExtraValue::Enum(
+            body.chimera_name().to_owned(),
+        ));
+        self.set_node_parameters(
+            expected,
+            track_id,
+            vec![
+                (
+                    "duration_predict".into(),
+                    "voice_body".into(),
+                    value.clone(),
+                ),
+                ("vocal_tract_render".into(), "voice_body".into(), value),
+            ],
+        )
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use parhelion_app::{NewNote, PinDraft, PinHost, SvsSession};
+
+    #[test]
+    fn node_parameter_gesture_unifies_voice_body_history_and_rejects_invalid_params() {
+        use crate::adapter::ExtraValue;
+        use crate::synth::VoiceBody;
+
+        let session = SvsSession::new("params-gesture", "lead", 480).unwrap();
+        let mut ctrl = SessionController::new(session).unwrap();
+        let base_pin = ctrl.session.history_pin();
+        let track = ctrl.session.snapshot().tracks[0].clone();
+        assert_eq!(
+            ctrl.voice_body_for(&track, VoiceBody::Female),
+            VoiceBody::Female
+        );
+
+        let bad_value = ctrl.set_node_parameters(
+            base_pin,
+            "lead",
+            vec![(
+                "duration_predict".into(),
+                "voice_body".into(),
+                Some(ExtraValue::Enum("giant".into())),
+            )],
+        );
+        assert!(bad_value.is_err());
+        assert_eq!(ctrl.session.history_pin(), base_pin);
+
+        let bad_key = ctrl.set_node_parameters(
+            base_pin,
+            "lead",
+            vec![(
+                "phonemize".into(),
+                "unknown_param".into(),
+                Some(ExtraValue::Bool(true)),
+            )],
+        );
+        assert!(bad_key.is_err());
+        assert_eq!(ctrl.session.history_pin(), base_pin);
+
+        let out = ctrl
+            .set_track_voice_body(base_pin, "lead", VoiceBody::Male)
+            .unwrap();
+        assert!(out.changed);
+        let track_after = ctrl.session.snapshot().tracks[0].clone();
+        assert_eq!(
+            ctrl.voice_body_for(&track_after, VoiceBody::Female),
+            VoiceBody::Male
+        );
+
+        let noop = ctrl
+            .set_track_voice_body(out.history_pin, "lead", VoiceBody::Male)
+            .unwrap();
+        assert!(!noop.changed);
+        assert_eq!(noop.history_pin, out.history_pin);
+
+        let undone = ctrl.session.undo(out.history_pin).unwrap();
+        let track_undo = ctrl.session.snapshot().tracks[0].clone();
+        assert_eq!(
+            ctrl.voice_body_for(&track_undo, VoiceBody::Female),
+            VoiceBody::Female
+        );
+        assert!(undone.changed);
+    }
     use parhelion_host::WorkspaceScopedMinter;
 
     #[test]

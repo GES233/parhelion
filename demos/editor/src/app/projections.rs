@@ -171,6 +171,12 @@ impl Editor {
     pub fn refresh_caches(&mut self) {
         self.cache.history.sync(&self.controller.session);
         let snapshot = self.controller.session.snapshot();
+        if let Some(track) = snapshot.track(&self.editing.track) {
+            let body = self
+                .controller
+                .voice_body_for(track, self.playback.voice_body);
+            self.playback.voice_body = body;
+        }
         let score_key = (snapshot.history_pin, self.editing.track.clone());
         if self.cache.score_cache_key.as_ref() != Some(&score_key) {
             let host = self.pin_host();

@@ -197,6 +197,43 @@ impl AcousticAdapter for ChimeraAdapter {
         ]
     }
 
+    fn register_stages(
+        &self,
+        job: &crate::pipeline::RenderJob,
+        registry: &mut crate::adapter::execution::Registry<crate::pipeline::Value>,
+    ) {
+        super::chimera_stages::build_registry(job, &self.dag_spec(), registry);
+    }
+
+    fn installed_dependency(
+        &self,
+        kind: &str,
+    ) -> Result<Option<crate::adapter::execution::Identity>, String> {
+        let known = self.dag_spec().stages.iter().any(|s| s.kind == kind)
+            || matches!(
+                kind,
+                "chimera.stepped" | "chimera.default" | "chimera.portamento"
+            );
+        if known {
+            super::dependencies::installed(kind).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn validate_node_spec(&self, node: &super::StageNodeSpec) -> Result<bool, String> {
+        let schema = self
+            .dag_spec()
+            .stages
+            .into_iter()
+            .find(|stage| stage.kind == node.kind);
+        let Some(schema) = schema else {
+            return Ok(false);
+        };
+        super::chimera_stages::validate_stage_spec(&schema, node)?;
+        Ok(true)
+    }
+
     fn voicebank_digest(&self) -> Option<String> {
         super::dependencies::voicebank_digest().map(str::to_owned)
     }

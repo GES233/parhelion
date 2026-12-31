@@ -122,6 +122,10 @@ impl GraphArchive {
         })
     }
 
+    pub fn provider(&self) -> &str {
+        &self.saved.template.provider
+    }
+
     pub fn reference(&self) -> GenerationGraphRef {
         GenerationGraphRef {
             graph_id: self.saved.graph_id,

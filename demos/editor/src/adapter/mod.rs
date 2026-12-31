@@ -9,6 +9,7 @@
 //! 3. 最终统一汇流输出为定采样率 PCM 波形（[`WaveformOutput`]），交给通用的混音与播放层。
 
 pub mod chimera;
+pub(crate) mod chimera_stages;
 pub mod dependencies;
 pub mod execution;
 pub mod graph;
@@ -372,6 +373,22 @@ pub trait AcousticAdapter: Send + Sync {
     fn supported_curve_channels(&self) -> Vec<String> {
         Vec::new()
     }
+
+    fn register_stages(
+        &self,
+        _job: &crate::pipeline::RenderJob,
+        _registry: &mut execution::Registry<crate::pipeline::Value>,
+    ) {
+    }
+
+    fn installed_dependency(&self, _kind: &str) -> Result<Option<execution::Identity>, String> {
+        Ok(None)
+    }
+
+    fn validate_node_spec(&self, _node: &StageNodeSpec) -> Result<bool, String> {
+        Ok(false)
+    }
+
     fn render_waveform(
         &self,
         request: &RenderRequest,
@@ -398,6 +415,47 @@ impl AdapterRegistry {
 
     pub fn get(&self, id: &str) -> Option<Arc<dyn AcousticAdapter>> {
         self.adapters.get(id).cloned()
+    }
+
+    pub fn build_stage_registry(
+        &self,
+        job: &crate::pipeline::RenderJob,
+    ) -> Result<execution::Registry<crate::pipeline::Value>, String> {
+        let mut out = execution::Registry::new();
+        for adapter in self.adapters.values() {
+            let mut part = execution::Registry::new();
+            adapter.register_stages(job, &mut part);
+            for (kind, stage) in part {
+                if out.insert(kind.clone(), stage).is_some() {
+                    return Err(format!("多个引擎重复注册节点 kind: {kind}"));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn installed_dependency(&self, kind: &str) -> Result<Option<execution::Identity>, String> {
+        let mut found = None;
+        for adapter in self.adapters.values() {
+            if let Some(identity) = adapter.installed_dependency(kind)? {
+                if found.is_some() {
+                    return Err(format!("多个引擎声明了节点依赖 kind: {kind}"));
+                }
+                found = Some(identity);
+            }
+        }
+        Ok(found)
+    }
+
+    pub fn validate_node_params(&self, spec: &DagSpec) -> Result<(), String> {
+        for node in &spec.stages {
+            for adapter in self.adapters.values() {
+                if adapter.validate_node_spec(node)? {
+                    break;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn ids(&self) -> Vec<&'static str> {

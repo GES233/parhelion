@@ -1,9 +1,7 @@
 use super::*;
-use crate::adapter::execution::{
-    Artifact, Failure, Identity, Registry, Stage, Target, runtime::Cache,
-};
-use crate::adapter::{AcousticAdapter, DagSpec, PortType, StageNodeSpec, chimera::ChimeraAdapter};
-use std::collections::BTreeMap;
+use crate::adapter::execution::{Artifact, Failure, Target, runtime::Cache};
+use crate::adapter::{AcousticAdapter, AdapterRegistry, PortType, chimera::ChimeraAdapter};
+use std::sync::OnceLock;
 
 #[derive(Clone, Default)]
 pub struct PipelineCache {
@@ -88,7 +86,7 @@ impl PipelineCache {
 }
 
 #[derive(PartialEq, Eq, Clone)]
-enum Controls {
+pub(crate) enum Controls {
     Body(VoiceBody),
     Engine(PitchEngineKind),
     Duration(Vec<(String, u64, i64)>),
@@ -98,18 +96,33 @@ enum Controls {
     ),
 }
 
-struct Timing {
-    native: Arc<Vec<phrase::RawPhrase>>,
-    phrases: Vec<phrase::PhraseTimeline>,
+pub(crate) struct Timing {
+    pub(crate) native: Arc<Vec<phrase::RawPhrase>>,
+    pub(crate) phrases: Vec<phrase::PhraseTimeline>,
 }
 
-struct Timeline {
-    score: Arc<PreparedScore>,
-    timing: Arc<Timing>,
-    end: f64,
+impl Timing {
+    pub(crate) fn new(
+        native: Arc<Vec<phrase::RawPhrase>>,
+        phrases: Vec<phrase::PhraseTimeline>,
+    ) -> Self {
+        Self { native, phrases }
+    }
 }
 
-enum Data {
+pub(crate) struct Timeline {
+    pub(crate) score: Arc<PreparedScore>,
+    pub(crate) timing: Arc<Timing>,
+    pub(crate) end: f64,
+}
+
+impl Timeline {
+    pub(crate) fn new(score: Arc<PreparedScore>, timing: Arc<Timing>, end: f64) -> Self {
+        Self { score, timing, end }
+    }
+}
+
+pub(crate) enum Data {
     Score(Arc<PreparedScore>),
     Controls(Controls),
     Phones(Vec<Vec<Syllable>>),
@@ -124,7 +137,7 @@ enum Data {
 }
 
 #[derive(Clone)]
-struct Value(Arc<Data>);
+pub(crate) struct Value(pub(crate) Arc<Data>);
 
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
@@ -141,13 +154,33 @@ impl PartialEq for Value {
 impl Eq for Value {}
 
 impl PreparedScore {
-    fn notes(&self) -> Vec<&NoteView> {
+    pub(crate) fn notes(&self) -> Vec<&NoteView> {
         self.clipped.iter().collect()
     }
 }
 
+fn default_adapter_registry() -> &'static AdapterRegistry {
+    static REGISTRY: OnceLock<AdapterRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut registry = AdapterRegistry::new();
+        registry
+            .register(Arc::new(ChimeraAdapter::new()))
+            .expect("default chimera dag is valid");
+        registry
+    })
+}
+
 pub fn run_pipeline(
     job: &RenderJob,
+    cache: PipelineCache,
+    cancel: &AtomicBool,
+) -> Result<PipelineOutput, String> {
+    run_pipeline_with_adapters(job, default_adapter_registry(), cache, cancel)
+}
+
+pub(crate) fn run_pipeline_with_adapters(
+    job: &RenderJob,
+    adapters: &AdapterRegistry,
     mut cache: PipelineCache,
     cancel: &AtomicBool,
 ) -> Result<PipelineOutput, String> {
@@ -157,7 +190,7 @@ pub fn run_pipeline(
         .graph
         .as_ref()
         .map_or(&template, |instance| instance.spec());
-    let registry = operators(job, &template);
+    let registry = adapters.build_stage_registry(job)?;
     let score = Value(Arc::new(Data::Score(Arc::new(prepare_score(job)?))));
     let plan = graph.compile(Target::Terminal, &registry)?;
     let completed = plan.stages().map(str::to_owned).collect();
@@ -207,203 +240,6 @@ impl Artifact for Value {
             Data::Timeline(_) => PortType::Timeline,
             Data::Base(..) | Data::Pitch(_) => PortType::PitchCurve,
             Data::Pcm(_) => PortType::Waveform,
-        }
-    }
-}
-
-struct Operator {
-    schema: StageNodeSpec,
-    controls: Option<Controls>,
-}
-
-fn operators(job: &RenderJob, template: &DagSpec) -> Registry<Value> {
-    let mut registry = Registry::new();
-    for schema in &template.stages {
-        let controls = match schema.kind.as_str() {
-            "chimera.duration_predict" | "chimera.vocal_tract_render" => {
-                Some(Controls::Body(job.body))
-            }
-            "chimera.pitch_stage" => Some(Controls::Engine(job.pitch_engine)),
-            "chimera.duration_pins" => Some(Controls::Duration(job.duration_overrides.clone())),
-            "chimera.pitch_pins" => Some(Controls::Pitch(
-                job.pitch_offsets.clone(),
-                job.score_pitches.clone(),
-            )),
-            _ => None,
-        };
-        if schema.kind == "chimera.pitch_stage" {
-            for (kind, engine) in [
-                ("chimera.stepped", PitchEngineKind::SteppedAutoTune),
-                ("chimera.default", PitchEngineKind::ChimeraDefault),
-                ("chimera.portamento", PitchEngineKind::Portamento),
-            ] {
-                registry.insert(
-                    kind.into(),
-                    Box::new(Operator {
-                        schema: schema.clone(),
-                        controls: Some(Controls::Engine(engine)),
-                    }),
-                );
-            }
-        }
-        registry.insert(
-            schema.kind.clone(),
-            Box::new(Operator {
-                schema: schema.clone(),
-                controls,
-            }),
-        );
-    }
-    registry
-}
-
-impl Stage<Value> for Operator {
-    fn context(&self) -> Option<Value> {
-        self.controls
-            .clone()
-            .map(|controls| Value(Arc::new(Data::Controls(controls))))
-    }
-
-    fn identity(&self) -> Identity {
-        self.verified_identity()
-            .expect("identity verified before execution")
-    }
-
-    fn verified_identity(&self) -> Result<Identity, String> {
-        crate::adapter::dependencies::installed(&self.schema.kind)
-    }
-
-    fn validate(&self, node: &StageNodeSpec) -> Result<(), String> {
-        if node.inputs != self.schema.inputs
-            || node.outputs != self.schema.outputs
-            || !node.params.is_empty()
-        {
-            return Err(format!("端口或参数不符合 {}", node.kind));
-        }
-        Ok(())
-    }
-
-    fn run(
-        &self,
-        node: &StageNodeSpec,
-        inputs: &BTreeMap<&str, &Value>,
-        cancel: &AtomicBool,
-    ) -> Result<BTreeMap<String, Value>, String> {
-        let get = |name: &str| inputs.get(name).map(|value| &*value.0);
-        let single =
-            |name: &str, data| Ok(BTreeMap::from([(name.to_owned(), Value(Arc::new(data)))]));
-        let mismatch = || format!("{} 输入不符合阶段契约", node.id);
-        match (self.schema.kind.as_str(), &self.controls) {
-            ("chimera.phonemize", _) => {
-                let Some(Data::Score(score)) = get("score") else {
-                    return Err(mismatch());
-                };
-                single("phones", Data::Phones(phrase::phonemize(&score.notes())))
-            }
-            ("chimera.duration_predict", Some(Controls::Body(body))) => {
-                let (Some(Data::Score(score)), Some(Data::Phones(phones))) =
-                    (get("score"), get("phones"))
-                else {
-                    return Err(mismatch());
-                };
-                let raw = Arc::new(phrase::predict(
-                    &score.notes(),
-                    phones,
-                    &score.clock.tempo,
-                    *body,
-                )?);
-                Ok(BTreeMap::from([
-                    ("raw".into(), Value(Arc::new(Data::Raw(raw.clone())))),
-                    ("native".into(), Value(Arc::new(Data::Native(raw)))),
-                ]))
-            }
-            ("chimera.duration_pins", Some(Controls::Duration(pins))) => {
-                let Some(Data::Raw(raw)) = get("raw") else {
-                    return Err(mismatch());
-                };
-                single(
-                    "timing",
-                    Data::Timing(Arc::new(Timing {
-                        native: raw.clone(),
-                        phrases: phrase::intervene(raw, pins),
-                    })),
-                )
-            }
-            ("chimera.timeline", _) => {
-                let (Some(Data::Score(score)), Some(Data::Timing(timing))) =
-                    (get("score"), get("timing"))
-                else {
-                    return Err(mismatch());
-                };
-                let end = phrase::end_time(&timing.native, &timing.phrases);
-                single(
-                    "timeline",
-                    Data::Timeline(Timeline {
-                        score: score.clone(),
-                        timing: timing.clone(),
-                        end,
-                    }),
-                )
-            }
-            ("chimera.artic_plan", _) => {
-                let (Some(Data::Native(native)), Some(Data::Timeline(time))) =
-                    (get("native"), get("timeline"))
-                else {
-                    return Err(mismatch());
-                };
-                if !Arc::ptr_eq(native, &time.timing.native) {
-                    return Err("原生手势与时长规划来源不一致".into());
-                }
-                single(
-                    "gestures",
-                    Data::Artic(phrase::project(
-                        native,
-                        &time.timing.phrases,
-                        time.score.timeline_notes[0].midi,
-                    )?),
-                )
-            }
-            ("chimera.pitch_stage", Some(Controls::Engine(engine))) => {
-                let Some(Data::Timeline(time)) = get("timeline") else {
-                    return Err(mismatch());
-                };
-                let predictor = engine.build();
-                single(
-                    "base",
-                    Data::Base(
-                        predictor.run(&time.score.timeline_notes, time.end)?,
-                        predictor.strip_vibrato(),
-                    ),
-                )
-            }
-            ("chimera.pitch_pins", Some(Controls::Pitch(offsets, scores))) => {
-                let (Some(Data::Base(base, strip)), Some(Data::Timeline(time))) =
-                    (get("base"), get("timeline"))
-                else {
-                    return Err(mismatch());
-                };
-                let tempo = &time.score.clock.tempo;
-                let pins = PitchIntervention::new(
-                    build_offset_tracks(&time.score.clipped, offsets, tempo),
-                    build_score_tracks(&time.score.clipped, scores, tempo),
-                );
-                single(
-                    "f0_curve",
-                    Data::Pitch(voice::PitchControl::new(base, pins, *strip)),
-                )
-            }
-            ("chimera.vocal_tract_render", Some(Controls::Body(body))) => {
-                let (Some(Data::Artic(artic)), Some(Data::Pitch(pitch))) =
-                    (get("gestures"), get("f0_curve"))
-                else {
-                    return Err(mismatch());
-                };
-                single(
-                    "pcm",
-                    Data::Pcm(voice::synthesize(*body, artic, pitch, cancel)?),
-                )
-            }
-            _ => Err(mismatch()),
         }
     }
 }

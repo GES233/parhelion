@@ -11,14 +11,15 @@ use chimera::voice::human_voice::{HumanVoice, SourcePatch};
 use parhelion_app::{CurvePoint, NoteView};
 use serde::{Deserialize, Serialize};
 
-use crate::curve::{PitchIntervention, build_offset_tracks, build_score_tracks};
+use crate::curve::PitchIntervention;
 use crate::tempo::{RenderTempoMap, i64_tick};
-mod phrase;
-mod voice;
+pub(crate) mod phrase;
+pub(crate) mod voice;
 use crate::phonetics::{SegmentRole, syllable_for_note, tokens_for_syllable};
 use crate::synth::{SAMPLE_RATE, VoiceBody};
 use phrase::plan_articulation_parts;
 mod graph;
+pub(crate) use graph::{Controls, Data, Timeline, Timing, Value};
 pub use graph::{PipelineCache, run_pipeline};
 
 const FS: f64 = SAMPLE_RATE as f64;
@@ -545,14 +546,14 @@ pub fn planned_tokens(
 }
 
 #[derive(PartialEq, Eq)]
-struct Clock {
-    tempo: RenderTempoMap,
+pub(crate) struct Clock {
+    pub(crate) tempo: RenderTempoMap,
 }
 
-struct PreparedScore {
-    clock: Clock,
-    clipped: Vec<NoteView>,
-    timeline_notes: Vec<TimelineNote>,
+pub(crate) struct PreparedScore {
+    pub(crate) clock: Clock,
+    pub(crate) clipped: Vec<NoteView>,
+    pub(crate) timeline_notes: Vec<TimelineNote>,
 }
 
 fn prepare_score(job: &RenderJob) -> Result<PreparedScore, String> {

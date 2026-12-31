@@ -128,7 +128,7 @@ struct PhraseArtic {
     token_limits_sec: Vec<Vec<(f64, f64)>>,
 }
 
-pub(super) struct RawPhrase {
+pub(crate) struct RawPhrase {
     gestures: Vec<Gesture>,
     end_sec: f64,
     bounds: Vec<Vec<Option<(f64, f64)>>>,
@@ -266,7 +266,7 @@ fn predict_phrase(
 }
 
 #[derive(Clone)]
-pub(super) struct PhraseTimeline {
+pub(crate) struct PhraseTimeline {
     warp: LinearWarp,
     bounds: Vec<Vec<Option<(f64, f64)>>>,
 }
@@ -417,7 +417,7 @@ fn articulate(raw: &RawPhrase, timeline: PhraseTimeline) -> PhraseArtic {
     }
 }
 
-pub(super) fn phonemize(sorted: &[&NoteView]) -> Vec<Vec<Syllable>> {
+pub(crate) fn phonemize(sorted: &[&NoteView]) -> Vec<Vec<Syllable>> {
     chimera::init();
     let mut phrases = Vec::new();
     let mut current: Vec<Syllable> = Vec::new();
@@ -437,7 +437,7 @@ pub(super) fn phonemize(sorted: &[&NoteView]) -> Vec<Vec<Syllable>> {
     phrases
 }
 
-pub(super) fn predict(
+pub(crate) fn predict(
     sorted: &[&NoteView],
     phones: &[Vec<Syllable>],
     tempo: &RenderTempoMap,
@@ -459,7 +459,7 @@ pub(super) fn predict(
     Ok(predictions)
 }
 
-pub(super) fn intervene(
+pub(crate) fn intervene(
     predictions: &[RawPhrase],
     overrides: &[(String, u64, i64)],
 ) -> Vec<PhraseTimeline> {
@@ -469,7 +469,7 @@ pub(super) fn intervene(
         .collect()
 }
 
-pub(super) fn project(
+pub(crate) fn project(
     predictions: &[RawPhrase],
     timelines: &[PhraseTimeline],
     first_midi: f64,
@@ -531,7 +531,7 @@ pub(super) fn project(
     })
 }
 
-pub(super) fn end_time(raw: &[RawPhrase], timelines: &[PhraseTimeline]) -> f64 {
+pub(crate) fn end_time(raw: &[RawPhrase], timelines: &[PhraseTimeline]) -> f64 {
     raw.iter()
         .zip(timelines)
         .fold(0.0, |end, (phrase, timing)| {
@@ -539,7 +539,7 @@ pub(super) fn end_time(raw: &[RawPhrase], timelines: &[PhraseTimeline]) -> f64 {
         })
 }
 
-pub(super) fn plan_articulation_parts(
+pub(crate) fn plan_articulation_parts(
     tempo: &RenderTempoMap,
     body: VoiceBody,
     overrides: &[(String, u64, i64)],

@@ -15,6 +15,7 @@ mod graphs;
 
 pub(crate) struct SessionController {
     pub(crate) track_graphs: crate::project::TrackGraphs,
+    pub(crate) adapters: AdapterRegistry,
     pub(crate) session: SvsSession,
 }
 
@@ -27,6 +28,7 @@ impl SessionController {
 
         Ok(Self {
             track_graphs: Default::default(),
+            adapters: registry,
             session,
         })
     }
