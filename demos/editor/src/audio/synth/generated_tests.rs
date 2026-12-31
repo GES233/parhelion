@@ -111,6 +111,7 @@ fn generated_facts_keep_submission_sources_across_edits_cache_hits_and_clears() 
         notes: submitted.track("lead").unwrap().notes.clone(),
         tpqn: 480,
         bpm: 120.0,
+        tempo: crate::RenderTempoMap::constant(480, 120.0, 0),
         body: VoiceBody::Female,
         pitch_engine: PitchEngineKind::Portamento,
         pitch_offsets: Vec::new(),

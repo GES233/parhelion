@@ -49,6 +49,7 @@ impl Source {
                 .map_or_else(|| ChimeraAdapter::new().dag_spec(), |g| g.spec().clone()),
             input: serde_json::json!({
                 "notes": notes, "tpqn": job.tpqn, "bpm_bits": job.bpm.to_bits(),
+                "tempo_map": job.tempo.identity(),
                 "body": job.body, "pitch_engine": job.pitch_engine,
                 "pitch_offsets": curves(&job.pitch_offsets), "score_pitches": curves(&job.score_pitches),
                 "duration_overrides": job.duration_overrides, "start_tick": job.start_tick,
@@ -401,6 +402,7 @@ mod tests {
             }],
             tpqn: 480,
             bpm: 120.0,
+            tempo: crate::RenderTempoMap::constant(480, 120.0, 0),
             body: crate::synth::VoiceBody::Male,
             pitch_engine: crate::pipeline::PitchEngineKind::Portamento,
             pitch_offsets: vec![(

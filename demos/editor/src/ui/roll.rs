@@ -19,7 +19,6 @@ use crate::{
     StatusKind, TimelineGeom, ToolMode, app_error_zh, curve, history_label_zh,
     icons::{self, Icon},
     phonetics::{self, SegmentRole},
-    pipeline::LEAD_IN_SEC,
     synth::PlaybackState,
     theme::*,
     track_accent_for, track_display_name,
@@ -500,8 +499,7 @@ impl Editor {
                 .unwrap_or(&[]);
             curve::sample_display_curves(
                 notes,
-                snap.timeline.tpqn,
-                self.bpm_for_snapshot(snap),
+                &self.display_tempo_map_for(snap),
                 self.playback.pitch_engine,
                 check_ref,
             )

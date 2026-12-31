@@ -137,8 +137,8 @@ pub(crate) struct Playback {
     pub solo_tracks: BTreeSet<String>,
     /// 正在拖动或编辑的全局 BPM 临时值，松手或确认时才写入一次 History。
     pub bpm_draft: Option<f64>,
-    /// 当前/最近一次试听渲染任务实际使用的 BPM（含试听倍率），用于播放游标秒→tick 换算。
-    pub audition_bpm: Option<f64>,
+    /// 当前/最近一次试听渲染任务使用的分段速度映射（含试听倍率），用于播放游标秒→tick 换算。
+    pub audition_tempo: Option<RenderTempoMap>,
 }
 
 impl Playback {
@@ -156,7 +156,7 @@ impl Playback {
             was_playing: false,
             solo_tracks: BTreeSet::new(),
             bpm_draft: None,
-            audition_bpm: None,
+            audition_tempo: None,
         }
     }
 }
@@ -166,7 +166,13 @@ pub(crate) struct ProjectionCache {
     pub score_cache_key: Option<(HistoryPin, String)>,
     pub check_cache: Option<parhelion_app::PinCheckReport>,
     pub phoneme_cache: HashMap<String, Vec<PhonemeToken>>,
-    pub curve_cache_key: Option<(HistoryPin, String, u64, PitchEngineKind, VoiceBody)>,
+    pub curve_cache_key: Option<(
+        HistoryPin,
+        String,
+        parhelion_app::TimelineSnapshot,
+        PitchEngineKind,
+        VoiceBody,
+    )>,
     pub curves: DisplayCurves,
     pub token_dur_map: HashMap<String, Vec<f64>>,
     pub token_timing_map: HashMap<String, Vec<crate::pipeline::TokenTiming>>,
@@ -264,6 +270,30 @@ impl ReceiptState {
     }
 }
 
+pub(crate) struct TimelinePanelDraft {
+    pub open: bool,
+    pub sig_bar: u64,
+    pub sig_num: u64,
+    pub sig_den: u64,
+    pub tempo_bar: u64,
+    pub tempo_tick: u64,
+    pub tempo_bpm: f64,
+}
+
+impl Default for TimelinePanelDraft {
+    fn default() -> Self {
+        Self {
+            open: false,
+            sig_bar: 1,
+            sig_num: 4,
+            sig_den: 4,
+            tempo_bar: 1,
+            tempo_tick: 0,
+            tempo_bpm: 120.0,
+        }
+    }
+}
+
 pub(crate) struct PanelState {
     pub tool: ToolMode,
     pub bottom_lane: BottomLane,
@@ -273,6 +303,7 @@ pub(crate) struct PanelState {
     pub developer_mode: bool,
     pub phoneme_ipa_mode: bool,
     pub history_open: bool,
+    pub timeline: TimelinePanelDraft,
 }
 
 impl PanelState {
@@ -290,6 +321,7 @@ impl PanelState {
             developer_mode: false,
             phoneme_ipa_mode: false,
             history_open: false,
+            timeline: TimelinePanelDraft::default(),
         }
     }
 }

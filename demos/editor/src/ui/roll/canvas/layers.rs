@@ -82,9 +82,11 @@ impl Editor {
                 if inner.height() > 6.0 && inner.width() > 4.0 {
                     let wp = tp.with_clip_rect(inner);
                     let bars = ((inner.width() / 4.0).round() as usize).clamp(4, 80);
-                    let beat_sec = 60.0 / self.playback_bpm();
-                    let t0 = LEAD_IN_SEC + note.start_tick as f64 / TPQN_F * beat_sec;
-                    let t1 = LEAD_IN_SEC + note.end_tick as f64 / TPQN_F * beat_sec;
+                    let start_tick = self.playback.player.last_start_tick();
+                    let display_snap = self.display_snapshot();
+                    let tempo = self.playback_tempo_map_for(&display_snap, start_tick);
+                    let t0 = tempo.sec_at_tick(crate::tempo::i64_tick(note.start_tick));
+                    let t1 = tempo.sec_at_tick(crate::tempo::i64_tick(note.end_tick));
                     let dur = self.playback.player.last_duration_sec().max(0.01);
                     for i in 0..bars {
                         let frac = (i as f32 + 0.5) / bars as f32;
@@ -257,9 +259,8 @@ impl Editor {
                 1.0
             };
             let color = base_color.gamma_multiply(dim_k);
-            let tpqn = self.controller.session.snapshot().timeline.tpqn.max(1);
-            let beat_sec = 60.0 / self.view_bpm();
-            let ghost_track = curve::ghost_offset_track(note, &pin.points, tpqn, self.view_bpm());
+            let tempo = self.display_tempo_map();
+            let ghost_track = curve::ghost_offset_track(note, &pin.points, &tempo);
             let max_pt_tick = pin
                 .points
                 .iter()
@@ -285,12 +286,11 @@ impl Editor {
             }
             sample_ticks.sort_by(|a, b| a.total_cmp(b));
             sample_ticks.dedup_by(|a, b| (*a - *b).abs() < 0.05);
-            // 采样时间用 ghost_track 的全局秒域（start_sec + 相对音符秒），不再误传局部秒导致恒 0。
+            // 采样时间用 ghost_track 的全局秒域，按同一速度映射从 tick 换算，跨变速点也不错位。
             let curve_pts: Vec<Pos2> = sample_ticks
                 .iter()
                 .map(|&tk| {
-                    let t_sec = ghost_track.start_sec
-                        + ((tk - note.start_tick as f64) / tpqn as f64) * beat_sec;
+                    let t_sec = tempo.sec_at_tick_f64(tk);
                     let m = base_at_ext(tk) + curve::offset_value_at(&ghost_track, t_sec);
                     Pos2::new(
                         geom.tick_to_x(tk),
@@ -301,8 +301,7 @@ impl Editor {
             draw_poly_or_dashed(tp, &curve_pts, Stroke::new(1.8, color), true);
             for p in &pin.points {
                 let raw_tick = (note.start_tick as f64 + p.offset_tick as f64).min(sample_end);
-                let t_sec = ghost_track.start_sec
-                    + ((raw_tick - note.start_tick as f64) / tpqn as f64) * beat_sec;
+                let t_sec = tempo.sec_at_tick_f64(raw_tick);
                 let m = base_at_ext(raw_tick) + curve::offset_value_at(&ghost_track, t_sec);
                 let pos = Pos2::new(
                     geom.tick_to_x(note.start_tick as f64 + p.offset_tick as f64),
@@ -378,7 +377,10 @@ impl Editor {
                     ));
                 }
                 let over_tick = max_local - span;
-                let ms = over_tick as f64 * 60_000.0 / (self.view_bpm() * tpqn as f64);
+                let end_t = note.end_tick as f64;
+                let ms = (tempo.sec_at_tick_f64(end_t + over_tick as f64)
+                    - tempo.sec_at_tick_f64(end_t))
+                    * 1000.0;
                 let label = format!("超出 {over_tick} tick（{ms:.0} ms）");
                 let label_center = Pos2::new(
                     ((note_right_x + last_x) * 0.5).max(note_right_x + 52.0),

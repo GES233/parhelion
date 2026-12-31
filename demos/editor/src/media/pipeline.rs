@@ -12,6 +12,7 @@ use parhelion_app::{CurvePoint, NoteView};
 use serde::{Deserialize, Serialize};
 
 use crate::curve::{PitchIntervention, build_offset_tracks, build_score_tracks};
+use crate::tempo::{RenderTempoMap, i64_tick};
 mod phrase;
 mod voice;
 use crate::phonetics::{SegmentRole, syllable_for_note, tokens_for_syllable};
@@ -269,8 +270,10 @@ pub struct RenderJob {
     pub graph: Option<crate::adapter::graph::GraphInstance>,
     pub notes: Vec<NoteView>,
     pub tpqn: u64,
-    /// 本次试听的实际 BPM（工程速度 × 试听倍率）。
+    /// 本次试听的基准有效 BPM（tick 0 工程速度 × 试听倍率）；分段换算以 `tempo` 为准。
     pub bpm: f64,
+    /// 本次渲染的分段速度映射（含试听倍率与 `start_tick` 归零、前导 `LEAD_IN_SEC`）。
+    pub tempo: RenderTempoMap,
     pub body: VoiceBody,
     pub pitch_engine: PitchEngineKind,
     pub pitch_offsets: Vec<(String, Vec<CurvePoint>)>,
@@ -282,6 +285,11 @@ pub struct RenderJob {
 }
 
 impl RenderJob {
+    pub fn with_tempo_map(mut self, tempo: RenderTempoMap) -> Self {
+        self.tempo = tempo;
+        self
+    }
+
     pub fn effective_human_count(&self) -> usize {
         self.pitch_offsets.len() + self.score_pitches.len() + self.duration_overrides.len()
     }
@@ -520,8 +528,7 @@ pub struct PlannedTokens {
 /// 一次 `plan_articulation_parts` 同时产出秒数时长与 tick 区间，供泳道、检查器与投影缓存共用。
 pub fn planned_tokens(
     notes: &[NoteView],
-    tpqn: u64,
-    bpm: f64,
+    tempo: &RenderTempoMap,
     body: VoiceBody,
     duration_overrides: &[(String, u64, i64)],
 ) -> Result<PlannedTokens, String> {
@@ -530,7 +537,7 @@ pub fn planned_tokens(
     if sorted.is_empty() {
         return Ok(PlannedTokens::default());
     }
-    let art = plan_articulation_parts(tpqn, bpm, body, 0, duration_overrides, &sorted)?;
+    let art = plan_articulation_parts(tempo, body, duration_overrides, &sorted)?;
     Ok(PlannedTokens {
         durations_sec: art.note_token_durations,
         timings: art.note_token_timings,
@@ -539,15 +546,7 @@ pub fn planned_tokens(
 
 #[derive(PartialEq, Eq)]
 struct Clock {
-    tpqn: u64,
-    bpm_bits: u64,
-    start_tick: u64,
-}
-
-impl Clock {
-    fn bpm(&self) -> f64 {
-        f64::from_bits(self.bpm_bits)
-    }
+    tempo: RenderTempoMap,
 }
 
 struct PreparedScore {
@@ -560,8 +559,8 @@ fn prepare_score(job: &RenderJob) -> Result<PreparedScore, String> {
     if job.notes.is_empty() {
         return Err("没有可渲染的音符".into());
     }
-    if job.tpqn == 0 || !job.bpm.is_finite() || job.bpm <= 0.0 {
-        return Err("无效的 TPQN 或试听速度".into());
+    if job.tpqn == 0 || job.tempo.tpqn() != job.tpqn {
+        return Err("无效的 TPQN 或速度映射".into());
     }
 
     let mut clipped: Vec<NoteView> = job
@@ -580,22 +579,17 @@ fn prepare_score(job: &RenderJob) -> Result<PreparedScore, String> {
     }
     let sorted: Vec<&NoteView> = clipped.iter().collect();
 
-    let beat_sec = 60.0 / job.bpm;
     let timeline_notes: Vec<TimelineNote> = sorted
         .iter()
         .map(|n| TimelineNote {
-            start_sec: LEAD_IN_SEC
-                + ((n.start_tick - job.start_tick) as f64 / job.tpqn as f64) * beat_sec,
-            end_sec: LEAD_IN_SEC
-                + ((n.end_tick - job.start_tick) as f64 / job.tpqn as f64) * beat_sec,
+            start_sec: job.tempo.sec_at_tick(i64_tick(n.start_tick)),
+            end_sec: job.tempo.sec_at_tick(i64_tick(n.end_tick)),
             midi: crate::pitch_support::semitone_f64(&n.content.pitch),
         })
         .collect();
     Ok(PreparedScore {
         clock: Clock {
-            tpqn: job.tpqn,
-            bpm_bits: job.bpm.to_bits(),
-            start_tick: job.start_tick,
+            tempo: job.tempo.clone(),
         },
         clipped,
         timeline_notes,

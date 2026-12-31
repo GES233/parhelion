@@ -8,7 +8,8 @@ use chimera::phonetics::sing::midi_to_hz;
 use parhelion::temporal::coord::Coord;
 use parhelion_app::{CurvePoint, LocalPoint, NoteView};
 
-use crate::pipeline::{LEAD_IN_SEC, PitchCurve, PitchEngineKind, TimelineNote};
+use crate::pipeline::{PitchCurve, PitchEngineKind, TimelineNote};
+use crate::tempo::{RenderTempoMap, i64_tick};
 
 pub fn hz_to_midi(hz: f64) -> f32 {
     (69.0 + 12.0 * (hz / 440.0).log2()) as f32
@@ -31,14 +32,6 @@ pub struct ScoreTrackSec {
     pub points: Vec<(f64, f32)>,
 }
 
-pub fn point_sec(tick: i64, tpqn: u64, bpm: f64, start_tick: u64) -> f64 {
-    LEAD_IN_SEC + ((tick as f64 - start_tick as f64) / tpqn as f64) * (60.0 / bpm)
-}
-
-pub fn tick_from_point_sec(t_sec: f64, tpqn: u64, bpm: f64, start_tick: u64) -> f64 {
-    start_tick as f64 + (t_sec - LEAD_IN_SEC) * tpqn as f64 / (60.0 / bpm)
-}
-
 pub fn local_offset_track(start_sec: f64, end_sec: f64, points: &[(f64, f32)]) -> OffsetTrackSec {
     let mut pts = points.to_vec();
     pts.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -52,9 +45,7 @@ pub fn local_offset_track(start_sec: f64, end_sec: f64, points: &[(f64, f32)]) -
 pub fn build_offset_tracks(
     notes: &[NoteView],
     lowered: &[(String, Vec<CurvePoint>)],
-    tpqn: u64,
-    bpm: f64,
-    start_tick: u64,
+    tempo: &RenderTempoMap,
 ) -> Vec<OffsetTrackSec> {
     let mut tracks = Vec::new();
     for (note_id, pts) in lowered {
@@ -68,15 +59,15 @@ pub fn build_offset_tracks(
             .iter()
             .map(|p| {
                 (
-                    point_sec(p.tick, tpqn, bpm, start_tick),
+                    tempo.sec_at_tick(p.tick),
                     crate::pitch_support::curve_semitone_f32(p),
                 )
             })
             .collect();
         points.sort_by(|a, b| a.0.total_cmp(&b.0));
         tracks.push(OffsetTrackSec {
-            start_sec: point_sec(note.start_tick as i64, tpqn, bpm, start_tick),
-            end_sec: point_sec(note.end_tick as i64, tpqn, bpm, start_tick),
+            start_sec: tempo.sec_at_tick(i64_tick(note.start_tick)),
+            end_sec: tempo.sec_at_tick(i64_tick(note.end_tick)),
             points,
         });
     }
@@ -86,9 +77,7 @@ pub fn build_offset_tracks(
 pub fn build_score_tracks(
     notes: &[NoteView],
     lowered: &[(String, Vec<CurvePoint>)],
-    tpqn: u64,
-    bpm: f64,
-    start_tick: u64,
+    tempo: &RenderTempoMap,
 ) -> Vec<ScoreTrackSec> {
     let mut tracks = Vec::new();
     for (note_id, pts) in lowered {
@@ -102,15 +91,15 @@ pub fn build_score_tracks(
             .iter()
             .map(|p| {
                 (
-                    point_sec(p.tick, tpqn, bpm, start_tick),
+                    tempo.sec_at_tick(p.tick),
                     crate::pitch_support::curve_semitone_f32(p),
                 )
             })
             .collect();
         points.sort_by(|a, b| a.0.total_cmp(&b.0));
         tracks.push(ScoreTrackSec {
-            start_sec: point_sec(note.start_tick as i64, tpqn, bpm, start_tick),
-            end_sec: point_sec(note.end_tick as i64, tpqn, bpm, start_tick),
+            start_sec: tempo.sec_at_tick(i64_tick(note.start_tick)),
+            end_sec: tempo.sec_at_tick(i64_tick(note.end_tick)),
             points,
         });
     }
@@ -121,10 +110,9 @@ pub fn build_score_tracks(
 pub fn ghost_offset_track(
     note: &NoteView,
     points: &[LocalPoint],
-    tpqn: u64,
-    bpm: f64,
+    tempo: &RenderTempoMap,
 ) -> OffsetTrackSec {
-    let start_sec = LEAD_IN_SEC + (note.start_tick as f64 / tpqn as f64) * (60.0 / bpm);
+    let start_sec = tempo.sec_at_tick(i64_tick(note.start_tick));
     // 时间域覆盖最远控制点（含越界点），再留 15ms 余量做平滑尾窗；否则越界段 t > end_sec 被算成 0。
     let max_offset_tick = points
         .iter()
@@ -132,13 +120,13 @@ pub fn ghost_offset_track(
         .max()
         .unwrap_or(0)
         .max(0);
-    let domain_ticks = ((note.end_tick - note.start_tick) as i64).max(max_offset_tick) as f64;
-    let end_sec = start_sec + (domain_ticks / tpqn as f64) * (60.0 / bpm) + 0.015;
+    let domain_ticks = ((note.end_tick - note.start_tick) as i64).max(max_offset_tick);
+    let end_sec = tempo.sec_at_tick(i64_tick(note.start_tick) + domain_ticks) + 0.015;
     let pts: Vec<(f64, f32)> = points
         .iter()
         .map(|p| {
             (
-                start_sec + (p.offset_tick as f64 / tpqn as f64) * (60.0 / bpm),
+                tempo.sec_at_tick(i64_tick(note.start_tick) + p.offset_tick),
                 crate::pitch_support::local_semitone_f32(p),
             )
         })
@@ -400,8 +388,7 @@ impl DisplayCurves {
 
 pub fn sample_display_curves(
     notes: &[NoteView],
-    tpqn: u64,
-    bpm: f64,
+    tempo: &RenderTempoMap,
     engine: PitchEngineKind,
     check: &parhelion_app::PinCheckReport,
 ) -> DisplayCurves {
@@ -410,18 +397,16 @@ pub fn sample_display_curves(
     }
     let mut sorted = notes.to_vec();
     sorted.sort_by_key(|n| (n.start_tick, n.id.clone()));
-    let beat_sec = 60.0 / bpm;
-    let start_tick = 0u64;
     let timeline: Vec<TimelineNote> = sorted
         .iter()
         .map(|n| TimelineNote {
-            start_sec: LEAD_IN_SEC + (n.start_tick as f64 / tpqn as f64) * beat_sec,
-            end_sec: LEAD_IN_SEC + (n.end_tick as f64 / tpqn as f64) * beat_sec,
+            start_sec: tempo.sec_at_tick(i64_tick(n.start_tick)),
+            end_sec: tempo.sec_at_tick(i64_tick(n.end_tick)),
             midi: crate::pitch_support::semitone_f64(&n.content.pitch),
         })
         .collect();
-    let offsets = build_offset_tracks(&sorted, &check.lowered_pitch_offsets, tpqn, bpm, start_tick);
-    let scores = build_score_tracks(&sorted, &check.lowered_score_pitch, tpqn, bpm, start_tick);
+    let offsets = build_offset_tracks(&sorted, &check.lowered_pitch_offsets, tempo);
+    let scores = build_score_tracks(&sorted, &check.lowered_score_pitch, tempo);
     let human_active = !offsets.is_empty() || !scores.is_empty();
 
     let end_sec = timeline.last().map_or(1.0, |n| n.end_sec) + 0.3;
@@ -438,12 +423,7 @@ pub fn sample_display_curves(
                 segs.iter()
                     .map(|seg| {
                         seg.iter()
-                            .map(|&(t, hz)| {
-                                (
-                                    tick_from_point_sec(t, tpqn, bpm, start_tick),
-                                    hz_to_midi(hz),
-                                )
-                            })
+                            .map(|&(t, hz)| (tempo.tick_at_sec(t), hz_to_midi(hz)))
                             .collect::<Vec<_>>()
                     })
                     .filter(|s: &Vec<(f64, f32)>| s.len() >= 2)
@@ -548,7 +528,7 @@ mod tests {
             LocalPoint::from_offset_milli(180, 500),
             LocalPoint::from_offset_milli(300, 900),
         ];
-        let tr = ghost_offset_track(&note, &pts, 480, 112.0);
+        let tr = ghost_offset_track(&note, &pts, &RenderTempoMap::constant(480, 112.0, 0));
         for p in &pts {
             let t_sec = tr.start_sec + (p.offset_tick as f64 / 480.0) * (60.0 / 112.0);
             assert!(
@@ -651,7 +631,7 @@ mod tests {
             LocalPoint::from_offset_milli(104, 650),
             LocalPoint::from_offset_milli(188, 1250),
         ];
-        let tr = ghost_offset_track(&note, &pts, 480, 112.0);
+        let tr = ghost_offset_track(&note, &pts, &RenderTempoMap::constant(480, 112.0, 0));
         for p in &pts {
             let t_sec = tr.start_sec + (p.offset_tick as f64 / 480.0) * (60.0 / 112.0);
             let v = offset_value_at(&tr, t_sec);

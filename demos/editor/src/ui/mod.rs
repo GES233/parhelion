@@ -11,3 +11,4 @@ pub(crate) mod note_strip;
 pub(crate) mod roll;
 pub(crate) mod sidebar;
 pub(crate) mod theme;
+pub(crate) mod timeline_editor;

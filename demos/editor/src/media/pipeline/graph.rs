@@ -309,10 +309,8 @@ impl Stage<Value> for Operator {
                 let raw = Arc::new(phrase::predict(
                     &score.notes(),
                     phones,
-                    score.clock.tpqn,
-                    score.clock.bpm(),
+                    &score.clock.tempo,
                     *body,
-                    score.clock.start_tick,
                 )?);
                 Ok(BTreeMap::from([
                     ("raw".into(), Value(Arc::new(Data::Raw(raw.clone())))),
@@ -362,7 +360,6 @@ impl Stage<Value> for Operator {
                         native,
                         &time.timing.phrases,
                         time.score.timeline_notes[0].midi,
-                        time.score.clock.start_tick,
                     )?),
                 )
             }
@@ -385,22 +382,10 @@ impl Stage<Value> for Operator {
                 else {
                     return Err(mismatch());
                 };
-                let clock = &time.score.clock;
+                let tempo = &time.score.clock.tempo;
                 let pins = PitchIntervention::new(
-                    build_offset_tracks(
-                        &time.score.clipped,
-                        offsets,
-                        clock.tpqn,
-                        clock.bpm(),
-                        clock.start_tick,
-                    ),
-                    build_score_tracks(
-                        &time.score.clipped,
-                        scores,
-                        clock.tpqn,
-                        clock.bpm(),
-                        clock.start_tick,
-                    ),
+                    build_offset_tracks(&time.score.clipped, offsets, tempo),
+                    build_score_tracks(&time.score.clipped, scores, tempo),
                 );
                 single(
                     "f0_curve",

@@ -1,4 +1,5 @@
 use super::*;
+use parhelion_app::MeterMap;
 
 impl Editor {
     pub(super) fn draw_preview_banner(
@@ -434,38 +435,58 @@ impl Editor {
         let tick_start = geom.x_to_tick(geom.left).floor() as i64;
         let tick_end = geom.x_to_tick(geom.right).ceil() as i64;
 
-        // 标尺只标小节号（1 2 3…），拍位置用小刻度线表达，避免一排 `2 3 4` 误读。
-        let beat_step: i64 = if geom.px_per_tick * 480.0 >= 30.0 {
-            480
-        } else {
-            960
-        };
-        let first_beat = (tick_start.max(0) / beat_step) * beat_step;
-        for tick in (first_beat..=tick_end.max(0)).step_by(beat_step as usize) {
-            let x = geom.tick_to_x(tick as f64).round();
-            let bar_line = tick % 1920 == 0;
-            p.line_segment(
-                [
-                    Pos2::new(
-                        x,
-                        if bar_line {
-                            rect.top() + 20.0
-                        } else {
-                            rect.bottom() - 7.0
-                        },
-                    ),
-                    Pos2::new(x, rect.bottom()),
-                ],
-                Stroke::new(1.0, if bar_line { GRID_BAR } else { GRID_BEAT }),
+        // 小节线与拍刻度来自当前工程拍号事件，小节号随变拍累计，不再固定 4/4。
+        let meter = MeterMap::new(snap.timeline.tpqn.max(1), &snap.timeline.time_sigs).ok();
+        if let Some(meter) = &meter {
+            let include_beats = geom.px_per_tick * 480.0 >= 30.0;
+            let lines = meter.lines_in_range(
+                tick_start.max(0) as f64,
+                tick_end.max(0) as f64,
+                include_beats,
+                4096,
             );
-            if bar_line {
-                p.text(
-                    Pos2::new(x + 6.0, rect.top() + 14.0),
-                    Align2::LEFT_CENTER,
-                    format!("{}", tick / 1920 + 1),
-                    semi_font(12.5),
-                    TEXT_PRIMARY,
+            for (tick, bar_line, bar_no) in lines {
+                let x = geom.tick_to_x(tick).round();
+                p.line_segment(
+                    [
+                        Pos2::new(
+                            x,
+                            if bar_line {
+                                rect.top() + 20.0
+                            } else {
+                                rect.bottom() - 7.0
+                            },
+                        ),
+                        Pos2::new(x, rect.bottom()),
+                    ],
+                    Stroke::new(1.0, if bar_line { GRID_BAR } else { GRID_BEAT }),
                 );
+                if bar_line {
+                    let label = bar_no.to_string();
+                    let sig_offset = 6.0 + label.len() as f32 * 8.0 + 4.0;
+                    p.text(
+                        Pos2::new(x + 6.0, rect.top() + 14.0),
+                        Align2::LEFT_CENTER,
+                        &label,
+                        semi_font(12.5),
+                        TEXT_PRIMARY,
+                    );
+                    let next_t = meter.bar_start_tick_f64(bar_no.saturating_add(1));
+                    let next_x = geom.tick_to_x(next_t);
+                    if geom.px_per_tick * 480.0 >= 22.0
+                        && next_x - x >= sig_offset + 40.0
+                        && let Some((_, sig)) =
+                            snap.timeline.time_sigs.iter().find(|(b, _)| *b == bar_no)
+                    {
+                        p.text(
+                            Pos2::new(x + sig_offset, rect.top() + 14.0),
+                            Align2::LEFT_CENTER,
+                            format!("{}/{}", sig.0, sig.1),
+                            sans_font(11.0),
+                            SKY,
+                        );
+                    }
+                }
             }
         }
 
@@ -512,6 +533,41 @@ impl Editor {
             ui.id().with("ruler_seek"),
             Sense::click_and_drag(),
         );
+        let hover_text = if hit.hovered()
+            && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
+        {
+            let t = geom.x_to_tick(pos.x).max(0.0);
+            meter.as_ref().map(|m| {
+                let p = m.position_at_tick_f64(t);
+                let sig = m.sig_at_bar(p.bar);
+                let bpm_text = parhelion_app::TempoMap::from_timeline(
+                    &snap.timeline,
+                    crate::DEFAULT_BPM_MILLI,
+                )
+                .map(|tm| {
+                    format!(
+                        "{:.1} BPM",
+                        tm.milli_bpm_at(t.round() as i64) as f64 / 1000.0
+                    )
+                })
+                .unwrap_or_else(|_| "未设置".to_owned());
+                format!(
+                    "第 {} 小节 第 {} 拍 · 拍号 {}/{} · 速度 {bpm_text} · tick ≈ {}",
+                    p.bar,
+                    p.beat,
+                    sig.0,
+                    sig.1,
+                    t.round()
+                )
+            })
+        } else {
+            None
+        };
+        let hit = if let Some(text) = hover_text {
+            hit.on_hover_text(text)
+        } else {
+            hit
+        };
         if (hit.clicked() || hit.dragged())
             && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
         {

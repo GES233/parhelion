@@ -431,6 +431,7 @@ pub fn job_for_track(
         notes: notes.to_vec(),
         tpqn,
         bpm,
+        tempo: crate::RenderTempoMap::constant(tpqn, bpm, start_tick),
         body,
         pitch_engine: engine,
         pitch_offsets: Vec::new(),
@@ -501,6 +502,7 @@ mod tests {
                 notes: lead.clone(),
                 tpqn,
                 bpm,
+                tempo: crate::RenderTempoMap::constant(tpqn, bpm, 0),
                 body: crate::synth::VoiceBody::Female,
                 pitch_engine: PitchEngineKind::Portamento,
                 pitch_offsets: vec![(
@@ -538,6 +540,7 @@ mod tests {
                         notes: harmony.clone(),
                         tpqn,
                         bpm,
+                        tempo: crate::RenderTempoMap::constant(tpqn, bpm, 0),
                         body: crate::synth::VoiceBody::Female,
                         pitch_engine: PitchEngineKind::Portamento,
                         pitch_offsets: Vec::new(),

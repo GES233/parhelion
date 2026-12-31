@@ -429,9 +429,8 @@ impl Editor {
                     dot_hits.push((pos, note.id.clone(), idx, pin.points.clone()));
                 }
             } else {
-                let tpqn_g = self.controller.session.snapshot().timeline.tpqn.max(1);
-                let beat_sec_g = 60.0 / self.view_bpm();
-                let track = curve::ghost_offset_track(note, &pin.points, tpqn_g, self.view_bpm());
+                let tempo_g = self.display_tempo_map();
+                let track = curve::ghost_offset_track(note, &pin.points, &tempo_g);
                 let max_pt_tk = pin
                     .points
                     .iter()
@@ -455,8 +454,7 @@ impl Editor {
                 let ghost: Vec<Pos2> = sample_tks
                     .iter()
                     .map(|&tk| {
-                        let t_sec = track.start_sec
-                            + ((tk - note.start_tick as f64) / tpqn_g as f64) * beat_sec_g;
+                        let t_sec = tempo_g.sec_at_tick_f64(tk);
                         Pos2::new(
                             geom.tick_to_x(tk),
                             val_to_y(curve::offset_value_at(&track, t_sec)),

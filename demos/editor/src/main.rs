@@ -6,6 +6,7 @@ mod audio;
 mod media;
 mod pitch_support;
 mod project;
+mod tempo;
 mod ui;
 
 use app::controller;
@@ -20,6 +21,7 @@ use ui::{icons, note_strip, roll, theme};
 use app::scenes::demo_right_pitch_points;
 #[cfg(feature = "demo-harness")]
 use media::Recorder;
+pub(crate) use tempo::RenderTempoMap;
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -27,8 +29,9 @@ use std::time::Duration;
 
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use parhelion_app::{
-    AppError, EditOutcome, HistoryPin, InitialTrack, LocalPoint, NewNote, NoteContent, NoteRetime,
-    PinDraft, PinHost, PinStatus, PinUpsert, RepatchPreview, SessionSnapshot, SvsSession,
+    AppError, EditOutcome, HistoryPin, InitialTrack, LocalPoint, MeterMap, NewNote, NoteContent,
+    NoteRetime, PinDraft, PinHost, PinStatus, PinUpsert, RepatchPreview, SessionSnapshot,
+    SvsSession,
 };
 use parhelion_host::WorkspaceScopedMinter;
 
@@ -760,6 +763,7 @@ impl eframe::App for Editor {
 
         self.draw_modals(ctx);
         self.draw_track_dialog(ctx);
+        self.draw_timeline_editor(ctx);
         self.synchronize_render_context();
         self.draw_toast(ctx);
         self.draw_screen_overlays(ctx);

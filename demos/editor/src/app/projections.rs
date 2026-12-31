@@ -39,6 +39,34 @@ impl Editor {
         self.bpm_for_snapshot(snap) * f64::from(self.playback.preview_rate)
     }
 
+    pub fn display_tempo_map_for(&self, snap: &SessionSnapshot) -> RenderTempoMap {
+        RenderTempoMap::from_timeline(&snap.timeline, 0, 1.0, crate::DEFAULT_BPM_MILLI)
+            .unwrap_or_else(|_| {
+                RenderTempoMap::constant(snap.timeline.tpqn, self.bpm_for_snapshot(snap), 0)
+            })
+    }
+
+    pub fn display_tempo_map(&self) -> RenderTempoMap {
+        let snap = self.display_snapshot();
+        self.display_tempo_map_for(&snap)
+    }
+
+    pub fn playback_tempo_map_for(
+        &self,
+        snap: &SessionSnapshot,
+        start_tick: u64,
+    ) -> RenderTempoMap {
+        RenderTempoMap::from_timeline(
+            &snap.timeline,
+            start_tick,
+            f64::from(self.playback.preview_rate),
+            crate::DEFAULT_BPM_MILLI,
+        )
+        .unwrap_or_else(|_| {
+            RenderTempoMap::constant(snap.timeline.tpqn, self.playback_bpm_for(snap), start_tick)
+        })
+    }
+
     pub fn view_check_report(&self) -> parhelion_app::PinCheckReport {
         if let Some((pin, _)) = &self.preview_node {
             let current_pin = self.controller.session.history_pin();
@@ -184,11 +212,10 @@ impl Editor {
             self.cache.preview_check = None;
         }
 
-        let bpm_milli = self.project_bpm_milli();
         let curve_key = (
             snapshot.history_pin,
             self.editing.track.clone(),
-            bpm_milli,
+            snapshot.timeline.clone(),
             self.playback.pitch_engine,
             self.playback.voice_body,
         );
@@ -196,10 +223,10 @@ impl Editor {
             if let (Some(track), Some(check)) =
                 (snapshot.track(&self.editing.track), &self.cache.check_cache)
             {
+                let display_tempo = self.display_tempo_map_for(&snapshot);
                 self.cache.curves = curve::sample_display_curves(
                     &track.notes,
-                    snapshot.timeline.tpqn,
-                    self.project_bpm(),
+                    &display_tempo,
                     self.playback.pitch_engine,
                     check,
                 );
@@ -210,8 +237,7 @@ impl Editor {
                     .collect();
                 let planned = crate::pipeline::planned_tokens(
                     &track.notes,
-                    snapshot.timeline.tpqn,
-                    self.project_bpm(),
+                    &display_tempo,
                     self.playback.voice_body,
                     &dur_overrides,
                 )

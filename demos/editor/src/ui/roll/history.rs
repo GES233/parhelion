@@ -291,8 +291,10 @@ impl Editor {
                 text_center(&painter, inner, "快照不可用", sans_font(10.0), CORAL);
             }
 
-            // 操作名（裁剪在卡片内，绝不溢出压邻卡）
+            // 操作名（裁剪在卡片内，绝不溢出压邻卡）；单一时间轴事件显示新旧值摘要。
             let lbl = history_label_zh(node.label.as_deref());
+            let tl_changes = session.timeline_changes_at(node.pin).unwrap_or_default();
+            let caption = timeline_change_caption_zh(&tl_changes).unwrap_or_else(|| lbl.to_owned());
             let label_rect = Rect::from_min_max(
                 Pos2::new(card.left() + 5.0, card.bottom() - 22.0),
                 Pos2::new(card.right() - 5.0, card.bottom() - 5.0),
@@ -300,7 +302,7 @@ impl Editor {
             painter.with_clip_rect(label_rect).text(
                 label_rect.center(),
                 Align2::CENTER_CENTER,
-                lbl,
+                &caption,
                 sans_font(10.0),
                 if is_cursor { HUMAN_GOLD } else { TEXT_PRIMARY },
             );
@@ -313,18 +315,21 @@ impl Editor {
                 ui.id().with(("history_node", node.pin.value())),
                 Sense::click(),
             );
+            let tl_detail = format_timeline_changes_zh(&tl_changes);
+            let change_block = if tl_detail.is_empty() {
+                String::new()
+            } else {
+                format!("\n时间轴变更：\n{tl_detail}")
+            };
             let tip = format!(
-                "版本 #{}
-操作：{}
-状态：{}
-点击只读预览此版本，不改工程",
+                "版本 #{}\n操作：{}\n状态：{}{change_block}\n点击只读预览此版本，不改工程",
                 node.pin,
                 lbl,
                 if node.has_checkpoint {
                     "含检查点"
                 } else {
                     "普通历史版本"
-                }
+                },
             );
             let hit = hit.on_hover_text(tip);
             if hit.clicked() {

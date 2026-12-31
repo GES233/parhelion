@@ -14,13 +14,12 @@ fn duration_edits_reuse_untouched_prediction() {
             melisma_flag: false,
         },
     };
+    let tempo = RenderTempoMap::constant(480, 120.0, 0);
     let raw = predict_phrase(
         &[&note],
         &[syllable_for_note(&note.content)],
-        480,
-        120.0,
+        &tempo,
         VoiceBody::Female,
-        0,
     );
     let original = articulate(&raw, intervene_duration(&raw, &[]));
     let edited = articulate(&raw, intervene_duration(&raw, &[(note.id.clone(), 0, 160)]));
@@ -136,8 +135,7 @@ pub(super) struct RawPhrase {
     beat_origins: Vec<f64>,
     horizon: f64,
     matched: bool,
-    seconds_per_beat: f64,
-    tpqn: u64,
+    tempo: RenderTempoMap,
     roles: Vec<Vec<SegmentRole>>,
     note_ids: Vec<String>,
 }
@@ -145,31 +143,33 @@ pub(super) struct RawPhrase {
 fn predict_phrase(
     notes: &[&NoteView],
     syls: &[Syllable],
-    tpqn: u64,
-    bpm: f64,
+    tempo: &RenderTempoMap,
     body: VoiceBody,
-    start_tick: u64,
 ) -> RawPhrase {
-    let beat_sec = 60.0 / bpm;
+    let phrase_start_tick = notes[0].start_tick;
+    let bpm_ref = tempo.effective_bpm_at(i64_tick(phrase_start_tick));
+    let beat_sec_ref = 60.0 / bpm_ref;
+    // `plan_song` 内部只把 `beats` 乘以参考 `beat` 得到秒数，按真实秒长折算 `beats`
+    // 可让它在分段变速下仍把字首/字尾锚在速度映射的真实秒位置。
     let sung_notes: Vec<SungNote> = notes
         .iter()
         .zip(syls)
         .map(|(n, s)| {
-            let beats = (n.end_tick - n.start_tick) as f64 / tpqn as f64;
+            let note_sec =
+                tempo.sec_at_tick(i64_tick(n.end_tick)) - tempo.sec_at_tick(i64_tick(n.start_tick));
             SungNote {
                 midi: crate::pitch_support::semitone_f64(&n.content.pitch),
-                beats,
+                beats: note_sec / beat_sec_ref,
                 syl: s.clone(),
             }
         })
         .collect();
-    let phrase_start_tick = notes[0].start_tick;
-    let t0 = LEAD_IN_SEC + ((phrase_start_tick - start_tick) as f64 / tpqn as f64) * beat_sec;
+    let t0 = tempo.sec_at_tick(i64_tick(phrase_start_tick));
     let plan = plan_song(
         &sung_notes,
         &SongOptions {
             body: body.chimera_name().into(),
-            bpm,
+            bpm: bpm_ref,
             t0,
             vibrato: 26.0,
         },
@@ -227,10 +227,10 @@ fn predict_phrase(
         }
     }
 
-    // 拍点锚点：所有音符的 score 拍点永不移动。
+    // 拍点锚点：所有音符的 score 拍点在真实速度映射下永不移动。
     let beat_origins: Vec<f64> = notes
         .iter()
-        .map(|n| LEAD_IN_SEC + ((n.start_tick - start_tick) as f64 / tpqn as f64) * beat_sec)
+        .map(|n| tempo.sec_at_tick(i64_tick(n.start_tick)))
         .collect();
     let mut horizon = plan.end.max(t0 + 1.0) + 20.0;
     for &b in &beat_origins {
@@ -242,7 +242,7 @@ fn predict_phrase(
         for i in 0..notes.len() {
             let n = notes[i];
             let s0 = beat_origins[i];
-            let e0 = LEAD_IN_SEC + ((n.end_tick - start_tick) as f64 / tpqn as f64) * beat_sec;
+            let e0 = tempo.sec_at_tick(i64_tick(n.end_tick));
             let span = (e0 - s0).max(0.05);
             let cnt = token_counts[i].max(1);
             for (t, cell) in cur_bounds[i].iter_mut().enumerate().take(token_counts[i]) {
@@ -259,8 +259,7 @@ fn predict_phrase(
         beat_origins,
         horizon,
         matched,
-        seconds_per_beat: beat_sec,
-        tpqn,
+        tempo: tempo.clone(),
         roles,
         note_ids: notes.iter().map(|note| note.id.clone()).collect(),
     }
@@ -301,15 +300,24 @@ fn intervene_duration(
             if b <= a {
                 continue;
             }
-            let d_target =
-                ((dur_tick as f64 / raw.tpqn as f64) * raw.seconds_per_beat).clamp(0.012, 1.2);
             let is_onset = raw.roles[note_idx]
                 .get(tok_idx)
                 .is_some_and(|r| *r == SegmentRole::Onset);
-            let g = if is_onset {
-                LinearWarp::with_moved_endpoint(a, b - d_target, (b, b), beat_origins, horizon)
+            let (anchor, moved) = if is_onset {
+                let b_tick = raw.tempo.tick_at_sec(b);
+                let a_target = raw.tempo.sec_at_tick_f64(b_tick - dur_tick as f64);
+                let dur_sec = (b - a_target).clamp(0.012, 1.2);
+                (b, b - dur_sec)
             } else {
-                LinearWarp::with_moved_endpoint(b, a + d_target, (a, a), beat_origins, horizon)
+                let a_tick = raw.tempo.tick_at_sec(a);
+                let b_target = raw.tempo.sec_at_tick_f64(a_tick + dur_tick as f64);
+                let dur_sec = (b_target - a).clamp(0.012, 1.2);
+                (a, a + dur_sec)
+            };
+            let g = if is_onset {
+                LinearWarp::with_moved_endpoint(a, moved, (anchor, anchor), beat_origins, horizon)
+            } else {
+                LinearWarp::with_moved_endpoint(b, moved, (anchor, anchor), beat_origins, horizon)
             };
             warp = warp.compose(&g);
             for row in &mut cur_bounds {
@@ -432,10 +440,8 @@ pub(super) fn phonemize(sorted: &[&NoteView]) -> Vec<Vec<Syllable>> {
 pub(super) fn predict(
     sorted: &[&NoteView],
     phones: &[Vec<Syllable>],
-    tpqn: u64,
-    bpm: f64,
+    tempo: &RenderTempoMap,
     body: VoiceBody,
-    start_tick: u64,
 ) -> Result<Vec<RawPhrase>, String> {
     let mut notes = sorted;
     let mut predictions = Vec::new();
@@ -444,9 +450,7 @@ pub(super) fn predict(
             return Err("乐句与音符数量不匹配".into());
         }
         let (phrase, rest) = notes.split_at(syllables.len());
-        predictions.push(predict_phrase(
-            phrase, syllables, tpqn, bpm, body, start_tick,
-        ));
+        predictions.push(predict_phrase(phrase, syllables, tempo, body));
         notes = rest;
     }
     if !notes.is_empty() || predictions.is_empty() {
@@ -469,7 +473,6 @@ pub(super) fn project(
     predictions: &[RawPhrase],
     timelines: &[PhraseTimeline],
     first_midi: f64,
-    start_tick: u64,
 ) -> Result<ArticPlan, String> {
     let mut gestures = Vec::new();
     let mut note_token_durations = Vec::new();
@@ -479,16 +482,12 @@ pub(super) fn project(
         return Err("手势与时间轴未对齐".into());
     }
     for (raw, timeline) in predictions.iter().zip(timelines) {
-        let tpqn = raw.tpqn;
-        let beat_sec_for_ticks = raw.seconds_per_beat;
         let pa = articulate(raw, timeline.clone());
         gestures.extend(pa.gestures);
         for (id, d) in raw.note_ids.iter().zip(pa.token_durations.into_iter()) {
             note_token_durations.push((id.clone(), d));
         }
-        let to_tick = |sec: f64| -> f64 {
-            start_tick as f64 + ((sec - LEAD_IN_SEC) / beat_sec_for_ticks) * tpqn as f64
-        };
+        let to_tick = |sec: f64| -> f64 { raw.tempo.tick_at_sec(sec) };
         for ((id, spans), lims) in raw
             .note_ids
             .iter()
@@ -502,9 +501,9 @@ pub(super) fn project(
                 .map(|(idx, ((u, v), (min_s, max_s)))| {
                     let t0 = to_tick(u);
                     let t1 = to_tick(v);
-                    let beat_sec = beat_sec_for_ticks;
-                    let min_tick = ((min_s / beat_sec) * tpqn as f64).ceil() as i64 + 1;
-                    let max_tick = ((max_s / beat_sec) * tpqn as f64).floor() as i64 - 1;
+                    let spt = raw.tempo.sec_at_tick_f64(t0 + 1.0) - raw.tempo.sec_at_tick_f64(t0);
+                    let min_tick = (min_s / spt).ceil() as i64 + 1;
+                    let max_tick = (max_s / spt).floor() as i64 - 1;
                     let (min_dur_tick, max_dur_tick) =
                         crate::pipeline::token_duration_limits_ticks(min_tick, max_tick);
                     TokenTiming {
@@ -541,10 +540,8 @@ pub(super) fn end_time(raw: &[RawPhrase], timelines: &[PhraseTimeline]) -> f64 {
 }
 
 pub(super) fn plan_articulation_parts(
-    tpqn: u64,
-    bpm: f64,
+    tempo: &RenderTempoMap,
     body: VoiceBody,
-    start_tick: u64,
     overrides: &[(String, u64, i64)],
     sorted: &[&NoteView],
 ) -> Result<ArticPlan, String> {
@@ -553,11 +550,10 @@ pub(super) fn plan_articulation_parts(
         .copied()
         .filter(|note| note.end_tick > note.start_tick)
         .collect();
-    let raw = predict(&sorted, &phonemize(&sorted), tpqn, bpm, body, start_tick)?;
+    let raw = predict(&sorted, &phonemize(&sorted), tempo, body)?;
     project(
         &raw,
         &intervene(&raw, overrides),
         crate::pitch_support::semitone_f64(&sorted[0].content.pitch),
-        start_tick,
     )
 }

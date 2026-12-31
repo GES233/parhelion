@@ -210,11 +210,18 @@ impl AcousticAdapter for ChimeraAdapter {
         request: &RenderRequest,
         cancel: &AtomicBool,
     ) -> Result<WaveformOutput, String> {
+        let tempo = crate::RenderTempoMap::from_effective_steps(
+            request.tpqn,
+            &request.tempo_events,
+            request.start_tick,
+            request.bpm,
+        )?;
         let job = RenderJob {
             graph: request.graph.clone(),
             notes: request.notes.clone(),
             tpqn: request.tpqn,
             bpm: request.bpm,
+            tempo,
             body: Self::resolve_body(request),
             pitch_engine: Self::resolve_pitch_engine(request),
             pitch_offsets: request.pitch_offsets.clone(),
@@ -291,6 +298,7 @@ mod tests {
             notes: vec![note],
             tpqn: 480,
             bpm: 120.0,
+            tempo_events: vec![],
             start_tick: 0,
             pitch_offsets: vec![],
             score_pitches: vec![],

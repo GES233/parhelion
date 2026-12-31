@@ -25,6 +25,7 @@ fn base_job() -> RenderJob {
         notes: sample_notes(),
         tpqn: 480,
         bpm: 120.0,
+        tempo: crate::RenderTempoMap::constant(480, 120.0, 0),
         body: VoiceBody::Female,
         pitch_engine: PitchEngineKind::Portamento,
         pitch_offsets: Vec::new(),
@@ -215,6 +216,7 @@ fn pitch_pin_is_actually_sung_and_matches_curve() {
         notes: notes.clone(),
         tpqn: 480,
         bpm: 112.0,
+        tempo: crate::RenderTempoMap::constant(480, 112.0, 0),
         body: VoiceBody::Female,
         pitch_engine: PitchEngineKind::Portamento,
         pitch_offsets: Vec::new(),
@@ -304,8 +306,7 @@ fn duration_overrides_change_realized_durations_for_onset_nucleus_and_melisma() 
     // 1) 声母 ch（index 0）
     let durs = planned_tokens(
         &notes,
-        480,
-        112.0,
+        &crate::RenderTempoMap::constant(480, 112.0, 0),
         VoiceBody::Female,
         &[("n_chuang".to_owned(), 0, 96)],
     )
@@ -332,8 +333,7 @@ fn duration_overrides_change_realized_durations_for_onset_nucleus_and_melisma() 
     let onset_len = syllable_for_note(&notes[3].content).onset.len();
     let durs_nuc = planned_tokens(
         &notes,
-        480,
-        112.0,
+        &crate::RenderTempoMap::constant(480, 112.0, 0),
         VoiceBody::Female,
         &[("n_chuang".to_owned(), onset_len as u64, 200)],
     )
@@ -352,8 +352,7 @@ fn duration_overrides_change_realized_durations_for_onset_nucleus_and_melisma() 
     notes[4].content.melisma_flag = true; // 「边」改为连音延续
     let durs_mel = planned_tokens(
         &notes,
-        480,
-        112.0,
+        &crate::RenderTempoMap::constant(480, 112.0, 0),
         VoiceBody::Female,
         &[("n_bian".to_owned(), 0, 120)],
     )
@@ -377,6 +376,7 @@ fn duration_overrides_change_realized_durations_for_onset_nucleus_and_melisma() 
         notes: notes.clone(),
         tpqn: 480,
         bpm: 112.0,
+        tempo: crate::RenderTempoMap::constant(480, 112.0, 0),
         body: VoiceBody::Female,
         pitch_engine: PitchEngineKind::Portamento,
         pitch_offsets: Vec::new(),
@@ -474,12 +474,16 @@ fn preutterance_segments_lead_beat_and_vowel_lands_on_beat() {
 
     // planned_tokens 的 timings 与音符拍点关系：声母 token 0 的区间在字首拍点之前。
     let notes = studio_notes();
-    let tmap: std::collections::HashMap<_, _> =
-        planned_tokens(&notes, 480, 112.0, VoiceBody::Female, &[])
-            .unwrap()
-            .timings
-            .into_iter()
-            .collect();
+    let tmap: std::collections::HashMap<_, _> = planned_tokens(
+        &notes,
+        &crate::RenderTempoMap::constant(480, 112.0, 0),
+        VoiceBody::Female,
+        &[],
+    )
+    .unwrap()
+    .timings
+    .into_iter()
+    .collect();
     let chuang_n = notes.iter().find(|n| n.id == "n_chuang").unwrap();
     let ch_t = &tmap["n_chuang"];
     assert!(
@@ -493,12 +497,16 @@ fn preutterance_segments_lead_beat_and_vowel_lands_on_beat() {
     // 改声母时长（前发声）：段宽精确等于目标 tick，且右边界 b 不动、字首拍点不动、后续拍点不动。
     let before = &tmap["n_chuang"];
     let ov = vec![("n_chuang".to_owned(), 0u64, 150i64)];
-    let after_map: std::collections::HashMap<_, _> =
-        planned_tokens(&notes, 480, 112.0, VoiceBody::Female, &ov)
-            .unwrap()
-            .timings
-            .into_iter()
-            .collect();
+    let after_map: std::collections::HashMap<_, _> = planned_tokens(
+        &notes,
+        &crate::RenderTempoMap::constant(480, 112.0, 0),
+        VoiceBody::Female,
+        &ov,
+    )
+    .unwrap()
+    .timings
+    .into_iter()
+    .collect();
     let after = &after_map["n_chuang"];
     let got_w = after[0].t1_tick - after[0].t0_tick;
     assert!(
@@ -563,7 +571,13 @@ fn planned_tokens_runs_once_and_reads_duration_in_ticks_not_seconds() {
         480
     );
     let notes = studio_notes();
-    let planned = super::planned_tokens(&notes, 480, 112.0, super::VoiceBody::Female, &[]).unwrap();
+    let planned = super::planned_tokens(
+        &notes,
+        &crate::RenderTempoMap::constant(480, 112.0, 0),
+        super::VoiceBody::Female,
+        &[],
+    )
+    .unwrap();
     assert!(!planned.timings.is_empty());
     assert_eq!(planned.durations_sec.len(), planned.timings.len());
     for ((id_d, secs), (id_t, ticks)) in planned.durations_sec.iter().zip(planned.timings.iter()) {
@@ -571,9 +585,106 @@ fn planned_tokens_runs_once_and_reads_duration_in_ticks_not_seconds() {
         assert_eq!(secs.len(), ticks.len());
     }
     assert!(
-        super::planned_tokens(&[], 480, 112.0, super::VoiceBody::Female, &[])
-            .unwrap()
-            .timings
-            .is_empty()
+        super::planned_tokens(
+            &[],
+            &crate::RenderTempoMap::constant(480, 112.0, 0),
+            super::VoiceBody::Female,
+            &[],
+        )
+        .unwrap()
+        .timings
+        .is_empty()
+    );
+}
+
+#[test]
+fn variable_tempo_maps_note_seconds_and_duration_pin_ticks_after_change() {
+    use parhelion_app::{TempoEvent, TimelineSnapshot};
+    let notes = vec![
+        NoteView {
+            id: "n_before".into(),
+            start_tick: 8640,
+            end_tick: 9120,
+            content: parhelion_app::NoteContent {
+                pitch: 64.into(),
+                lyric: Some("窗".into()),
+                explicit_phonemes: None,
+                melisma_flag: false,
+            },
+        },
+        NoteView {
+            id: "n_after".into(),
+            start_tick: 9120,
+            end_tick: 9600,
+            content: parhelion_app::NoteContent {
+                pitch: 67.into(),
+                lyric: Some("云".into()),
+                explicit_phonemes: None,
+                melisma_flag: false,
+            },
+        },
+    ];
+    let timeline = TimelineSnapshot {
+        tpqn: 480,
+        tempo_events: vec![
+            TempoEvent {
+                tick: 0,
+                milli_bpm: 120_000,
+            },
+            TempoEvent {
+                tick: 9120,
+                milli_bpm: 90_000,
+            },
+        ],
+        time_sigs: vec![(1, (4, 4)), (5, (3, 4))],
+    };
+    let map = crate::RenderTempoMap::from_timeline(&timeline, 0, 1.0, 112_000).unwrap();
+    assert!(((map.sec_at_tick(9600) - map.sec_at_tick(8640)) - 7.0 / 6.0).abs() < 1e-12);
+
+    let ov = vec![("n_after".to_owned(), 0u64, 150i64)];
+    let planned = super::planned_tokens(&notes, &map, VoiceBody::Female, &ov).unwrap();
+    let after_t = planned
+        .timings
+        .iter()
+        .find(|(id, _)| id == "n_after")
+        .map(|(_, t)| t)
+        .expect("timings for n_after");
+    let width = after_t[0].t1_tick - after_t[0].t0_tick;
+    assert!(
+        (width - 150.0).abs() < 1.0,
+        "onset duration override width after tempo change must be 150 ticks: {width}"
+    );
+    assert!(
+        (after_t[0].t0_tick - 9120.0).abs() < 0.05,
+        "score beat at 9120 must stay fixed as anchor tick: {}",
+        after_t[0].t0_tick
+    );
+
+    let const_map = crate::RenderTempoMap::constant(480, 120.0, 0);
+    let base = RenderJob {
+        graph: None,
+        notes: notes.clone(),
+        tpqn: 480,
+        bpm: 120.0,
+        tempo: map.clone(),
+        body: VoiceBody::Female,
+        pitch_engine: PitchEngineKind::Portamento,
+        pitch_offsets: Vec::new(),
+        score_pitches: Vec::new(),
+        duration_overrides: Vec::new(),
+        start_tick: 0,
+    };
+    let cancel = AtomicBool::new(false);
+    let var_out = run_pipeline(&base, PipelineCache::default(), &cancel).unwrap();
+    let const_out = run_pipeline(
+        &base.with_tempo_map(const_map),
+        PipelineCache::default(),
+        &cancel,
+    )
+    .unwrap();
+    let diff = var_out.duration_sec - const_out.duration_sec;
+    assert!(
+        diff > 0.08 && diff < 0.28,
+        "audio duration should lengthen by ~1/6s across 120->90 change, got {diff}"
     );
 }

@@ -573,6 +573,7 @@ pub fn history_label_zh(raw: Option<&str>) -> &'static str {
         Some("repatch") => "恢复手调",
         Some("replace_pin") => "替换手调",
         Some("set_tempo") => "工程速度",
+        Some("set_time_sigs") => "拍号修改",
         Some("add_vocal_track") => "添加声乐轨",
         Some("rename_vocal_track") => "重命名声乐轨",
         Some("remove_vocal_track") => "删除声乐轨",
@@ -580,6 +581,97 @@ pub fn history_label_zh(raw: Option<&str>) -> &'static str {
         Some("SetGenerationGraph") => "图绑定修改",
         _ => "工程编辑",
     }
+}
+
+fn bpm_compact(milli: u64) -> String {
+    if milli.is_multiple_of(1000) {
+        (milli / 1000).to_string()
+    } else {
+        let mut s = format!("{:.3}", milli as f64 / 1000.0);
+        while s.ends_with('0') {
+            s.pop();
+        }
+        if s.ends_with('.') {
+            s.pop();
+        }
+        s
+    }
+}
+
+fn sig_text(sig: Option<(u64, u64)>) -> String {
+    sig.map(|(n, d)| format!("{n}/{d}"))
+        .unwrap_or_else(|| "未设".to_owned())
+}
+
+/// 历史卡片底部短摘要（仅在单条时间轴变更时替代通用操作名，其余回退通用名）。
+pub fn timeline_change_caption_zh(
+    changes: &[parhelion_app::TimelineEventChange],
+) -> Option<String> {
+    use parhelion_app::TimelineEventChange as C;
+    if changes.len() != 1 {
+        return None;
+    }
+    match &changes[0] {
+        C::Tempo {
+            before_milli_bpm,
+            after_milli_bpm: Some(a),
+            ..
+        } => Some(match before_milli_bpm {
+            Some(b) => format!("速度 {}→{}", bpm_compact(*b), bpm_compact(*a)),
+            None => format!("速度 →{}", bpm_compact(*a)),
+        }),
+        C::Tempo {
+            before_milli_bpm: Some(b),
+            after_milli_bpm: None,
+            ..
+        } => Some(format!("删速度 {}", bpm_compact(*b))),
+        C::TimeSig { bar, after, .. } => Some(match after {
+            Some((n, d)) => format!("{bar}节 {n}/{d}"),
+            None => format!("{bar}节 默认"),
+        }),
+        C::Tempo {
+            before_milli_bpm: None,
+            after_milli_bpm: None,
+            ..
+        } => None,
+    }
+}
+
+/// 历史卡片悬浮提示中的完整时间轴变更明细（位置与变更前后的值）。
+pub fn format_timeline_changes_zh(changes: &[parhelion_app::TimelineEventChange]) -> String {
+    use parhelion_app::TimelineEventChange as C;
+    let mut lines = Vec::new();
+    for change in changes {
+        match change {
+            C::Tempo {
+                tick,
+                before_milli_bpm: before,
+                after_milli_bpm: after,
+            } => match (before, after) {
+                (Some(b), Some(a)) => lines.push(format!(
+                    "速度 tick {tick}：{} → {} BPM",
+                    bpm_compact(*b),
+                    bpm_compact(*a)
+                )),
+                (None, Some(a)) => {
+                    lines.push(format!("速度 tick {tick}：新增 {} BPM", bpm_compact(*a)))
+                }
+                (Some(b), None) => lines.push(format!(
+                    "速度 tick {tick}：删除（原 {} BPM）",
+                    bpm_compact(*b)
+                )),
+                (None, None) => {}
+            },
+            C::TimeSig { bar, before, after } => {
+                lines.push(format!(
+                    "拍号 第 {bar} 小节：{} → {}",
+                    sig_text(*before),
+                    sig_text(*after)
+                ));
+            }
+        }
+    }
+    lines.join("\n")
 }
 
 pub fn text_center(painter: &egui::Painter, rect: Rect, text: &str, font: FontId, color: Color32) {

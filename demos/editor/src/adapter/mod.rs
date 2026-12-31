@@ -335,6 +335,8 @@ pub struct RenderRequest {
     pub tpqn: u64,
     /// 本次渲染的实际 BPM（工程速度 × 试听倍率）。
     pub bpm: f64,
+    /// 本次渲染的有效速度阶梯 `(tick, milli_bpm)`（已含试听倍率）；空表示恒用 `bpm`。
+    pub tempo_events: Vec<(u64, u64)>,
     /// 乐谱 tick 起点；只渲染该位置之后的内容。
     pub start_tick: u64,
     /// 已通过严格检查并 lowering 的音高偏移手调。
@@ -589,6 +591,7 @@ mod tests {
             notes: vec![],
             tpqn: 480,
             bpm: 120.0,
+            tempo_events: vec![],
             start_tick: 0,
             pitch_offsets: vec![],
             score_pitches: vec![],

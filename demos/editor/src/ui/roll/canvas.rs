@@ -1,4 +1,5 @@
 use super::*;
+use parhelion_app::MeterMap;
 
 mod layers;
 mod pointer;
@@ -136,14 +137,16 @@ impl CanvasFrame<'_> {
                 }
             }
         }
-        let first_beat = (tick_start.max(0) / 480) * 480;
-        for beat_tick in (first_beat..=tick_end.max(0)).step_by(480usize) {
-            let x = geom.tick_to_x(beat_tick as f64).round();
-            let bar = beat_tick % 1920 == 0;
-            tp.line_segment(
-                [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-                Stroke::new(1.0, if bar { GRID_BAR } else { GRID_BEAT }),
-            );
+        if let Ok(meter) = MeterMap::new(snap.timeline.tpqn.max(1), &snap.timeline.time_sigs) {
+            for (tick, bar, _) in
+                meter.lines_in_range(tick_start.max(0) as f64, tick_end.max(0) as f64, true, 2048)
+            {
+                let x = geom.tick_to_x(tick).round();
+                tp.line_segment(
+                    [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+                    Stroke::new(1.0, if bar { GRID_BAR } else { GRID_BEAT }),
+                );
+            }
         }
 
         let active_pitch = ph_tick.and_then(|t| {

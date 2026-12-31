@@ -176,10 +176,23 @@ impl Editor {
                     let playhead_ticks = self
                         .playhead_tick()
                         .unwrap_or(self.playback.cursor_tick as f64);
-                    let beats_total = playhead_ticks / TPQN_DEFAULT as f64;
-                    let bar_no = (beats_total / 4.0).floor() as u64 + 1;
-                    let beat_in_bar = (beats_total % 4.0).floor() as u64 + 1;
-                    let sub_beats = ((beats_total % 1.0) * 100.0).floor() as u64;
+                    let view_timeline = &self.display_snapshot().timeline;
+                    let meter = MeterMap::new(
+                        view_timeline.tpqn.max(1),
+                        &view_timeline.time_sigs,
+                    )
+                    .ok();
+                    let (bar_no, beat_in_bar, sub_beats) = meter
+                        .as_ref()
+                        .map(|m| {
+                            let pos = m.position_at_tick_f64(playhead_ticks);
+                            (pos.bar, pos.beat, (pos.fraction * 100.0).floor() as u64)
+                        })
+                        .unwrap_or((1, 1, 0));
+                    let current_sig = meter
+                        .as_ref()
+                        .map(|m| m.sig_at_bar(bar_no))
+                        .unwrap_or((4, 4));
                     let timecode = format!("{bar_no:02}.{beat_in_bar:02}.{sub_beats:02}");
                     let (tc_rect, _) = ui.allocate_exact_size(Vec2::new(86.0, 30.0), egui::Sense::hover());
                     ui.painter().rect_filled(tc_rect, CornerRadius::same(4), WELL_BG);
@@ -219,8 +232,20 @@ impl Editor {
                             );
                         }
                     }
-                    bpm_resp.on_hover_text("工程全局速度：拖动时只预览数值，松手（或输入后回车/失焦）写入一次历史，可撤销；与右侧试听倍率分开");
-                    ui.label(rich("4/4", 12.0, TEXT_SECONDARY)).on_hover_text("默认拍号读数（应用层尚未开放拍号编辑）");
+                    bpm_resp.on_hover_text("初始工程速度（tick 0）：拖动时只预览数值，松手（或输入后回车/失焦）写入一次历史，可撤销；分段速度请点右侧拍号按钮");
+                    let sig_btn = ui.button(rich(
+                        format!("{}/{}", current_sig.0, current_sig.1),
+                        12.0,
+                        TEXT_SECONDARY,
+                    ));
+                    self.ui_hit_rects
+                        .insert("time_sig_button".to_owned(), sig_btn.rect);
+                    if sig_btn
+                        .on_hover_text("当前位置拍号 · 点击编辑工程分段速度与拍号事件")
+                        .clicked()
+                    {
+                        self.open_timeline_editor_synced();
+                    }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(10.0);

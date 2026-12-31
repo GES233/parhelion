@@ -217,6 +217,7 @@ impl CaptureRunner {
             notes: notes.clone(),
             tpqn: snap.timeline.tpqn,
             bpm,
+            tempo: editor.playback_tempo_map_for(&snap, start_tick),
             body: editor.playback.voice_body,
             pitch_engine: editor.playback.pitch_engine,
             pitch_offsets: Vec::new(),

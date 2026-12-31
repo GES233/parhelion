@@ -280,6 +280,7 @@ mod tests {
             notes: session.snapshot().track("lead").unwrap().notes.clone(),
             tpqn: 480,
             bpm: 120.0,
+            tempo: crate::RenderTempoMap::constant(480, 120.0, 0),
             body: VoiceBody::Female,
             pitch_engine: PitchEngineKind::Portamento,
             pitch_offsets: Vec::new(),
@@ -634,5 +635,90 @@ mod tests {
                 .unwrap()
                 .track_passed
         );
+    }
+
+    #[test]
+    fn json_v6_roundtrip_preserves_segmented_tempo_time_sigs_and_branches() {
+        let minter = WorkspaceScopedMinter::new("proj-timeline-test").unwrap();
+        let mint = |s: u64, i: u64| minter.mint(s, i);
+        let host = make_host(&mint, &phonemes);
+
+        let mut session = SvsSession::new("proj-timeline", "lead", 480).unwrap();
+        session
+            .insert_note(
+                session.history_pin(),
+                "lead",
+                NewNote::new("n0", 8400, 10080, 60),
+            )
+            .unwrap();
+        session
+            .set_tempo_milli_bpm(session.history_pin(), 120_000)
+            .unwrap();
+        session
+            .set_time_sig_at_bar(session.history_pin(), 5, (3, 4))
+            .unwrap();
+        session
+            .set_tempo_at_milli_bpm(session.history_pin(), 9120, 90_000)
+            .unwrap();
+        let branch_a = session.history_pin();
+
+        session.jump_to(branch_a, session.root_pin()).unwrap();
+        session
+            .set_tempo_milli_bpm(session.history_pin(), 110_000)
+            .unwrap();
+        let branch_b = session.history_pin();
+        session.jump_to(branch_b, branch_a).unwrap();
+
+        let json = encode_project(
+            &session,
+            &TrackGraphs::new(),
+            VoiceBody::Female,
+            PitchEngineKind::Portamento,
+            &host,
+        )
+        .unwrap();
+        let loaded = decode_project(&json, &host).unwrap();
+        assert_eq!(loaded.session, session);
+        assert_eq!(loaded.session.history_pin(), branch_a);
+        assert_eq!(
+            loaded.session.snapshot().timeline.time_sigs,
+            vec![(1, (4, 4)), (5, (3, 4))]
+        );
+        assert_eq!(
+            loaded
+                .session
+                .snapshot_at(branch_b)
+                .unwrap()
+                .timeline
+                .tempo_events[0]
+                .milli_bpm,
+            110_000
+        );
+        for node in session.history_nodes() {
+            assert_eq!(
+                loaded.session.timeline_changes_at(node.pin).unwrap(),
+                session.timeline_changes_at(node.pin).unwrap()
+            );
+        }
+
+        let branch_a_parent = session
+            .history_nodes()
+            .into_iter()
+            .find(|n| n.pin == branch_a)
+            .and_then(|n| n.parent)
+            .unwrap();
+        let mut reopened = loaded.session;
+        reopened.undo(reopened.history_pin()).unwrap();
+        assert!(
+            reopened
+                .snapshot()
+                .timeline
+                .tempo_events
+                .iter()
+                .all(|e| e.tick != 9120)
+        );
+        assert_eq!(reopened.history_pin(), branch_a_parent);
+        reopened.redo(reopened.history_pin()).unwrap();
+        assert_eq!(reopened, session);
     }
 }

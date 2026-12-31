@@ -41,6 +41,7 @@ impl Editor {
     ) -> Result<Vec<(String, RenderJob)>, String> {
         let tpqn = snap.timeline.tpqn;
         let bpm = self.playback_bpm_for(snap);
+        let tempo = self.playback_tempo_map_for(snap, start_tick);
         let mut track_ids: Vec<String> = snap
             .tracks
             .iter()
@@ -65,6 +66,7 @@ impl Editor {
                         notes: tr.notes.clone(),
                         tpqn,
                         bpm,
+                        tempo: tempo.clone(),
                         body: self.playback.voice_body,
                         pitch_engine: self.playback.pitch_engine,
                         pitch_offsets: Vec::new(),
@@ -93,7 +95,8 @@ impl Editor {
                         self.playback.voice_body,
                         self.playback.pitch_engine,
                         start_tick,
-                    ),
+                    )
+                    .with_tempo_map(tempo.clone()),
                 ));
             }
         }
@@ -121,13 +124,13 @@ impl Editor {
             self.flash("当前没有可播放的音符", StatusKind::Warn, ctx);
             return;
         }
-        let play_bpm = jobs.first().map(|(_, j)| j.bpm);
+        let play_tempo = jobs.first().map(|(_, j)| j.tempo.clone());
         if let Err(error) = self.playback.player.start_render_tracks(jobs, snapshot) {
-            self.playback.audition_bpm = None;
+            self.playback.audition_tempo = None;
             self.flash(error, StatusKind::Error, ctx);
             return;
         }
-        self.playback.audition_bpm = play_bpm;
+        self.playback.audition_tempo = play_tempo;
         self.playback.cursor_tick = start_tick;
         self.playback.was_playing = true;
         self.flash("Chimera 物理建模合成中（后台线程）…", StatusKind::Info, ctx);
@@ -205,16 +208,8 @@ impl Editor {
             PlaybackState::Playing => {
                 if !self.playback.player.is_archived_playback()
                     && let Some(secs) = self.playback.player.playback_seconds()
+                    && let Some(tick) = self.tick_at_audition_sec(secs)
                 {
-                    let song_sec = (secs - pipeline::LEAD_IN_SEC).max(0.0);
-                    let tick = self.playback.player.last_start_tick() as f64
-                        + song_sec
-                            * self
-                                .playback
-                                .audition_bpm
-                                .unwrap_or_else(|| self.playback_bpm())
-                            / 60.0
-                            * TPQN_DEFAULT as f64;
                     self.playback.cursor_tick = tick.max(0.0) as u64;
                 }
                 self.playback.player.stop();
@@ -222,6 +217,15 @@ impl Editor {
                 self.flash("已暂停试听 · 空格从当前播放位置继续", StatusKind::Info, ctx);
             }
         }
+    }
+
+    fn tick_at_audition_sec(&self, secs: f64) -> Option<f64> {
+        if let Some(map) = &self.playback.audition_tempo {
+            return Some(map.tick_at_sec(secs).max(0.0));
+        }
+        let snap = self.controller.session.snapshot();
+        let map = self.playback_tempo_map_for(&snap, self.playback.player.last_start_tick());
+        Some(map.tick_at_sec(secs).max(0.0))
     }
 
     pub fn playhead_tick(&self) -> Option<f64> {
@@ -232,16 +236,7 @@ impl Editor {
             return Some(tick);
         }
         if let Some(secs) = self.playback.player.playback_seconds() {
-            let song_sec = (secs - pipeline::LEAD_IN_SEC).max(0.0);
-            let tick = self.playback.player.last_start_tick() as f64
-                + song_sec
-                    * self
-                        .playback
-                        .audition_bpm
-                        .unwrap_or_else(|| self.playback_bpm())
-                    / 60.0
-                    * TPQN_DEFAULT as f64;
-            return Some(tick.max(0.0));
+            return self.tick_at_audition_sec(secs);
         }
         None
     }

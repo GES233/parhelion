@@ -195,6 +195,7 @@ mod tests {
             notes: track.notes.clone(),
             tpqn: snap.timeline.tpqn,
             bpm: base_bpm,
+            tempo_events: vec![],
             start_tick: 0,
             pitch_offsets: check.lowered_pitch_offsets,
             score_pitches: check.lowered_score_pitch,
