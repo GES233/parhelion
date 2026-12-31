@@ -493,6 +493,7 @@ mod tests {
         let ctx = egui::Context::default();
         theme::configure(&ctx);
         let mut editor = Editor::with_audio_mode(true);
+        editor.load_scene(crate::DemoScene::Studio, &ctx);
         click(&mut editor, &ctx, "track_edit_0");
         assert!(!editor.ui_hit_rects.contains_key("scene_card_0"));
         editor.editing.track_dialog.as_mut().unwrap().name = "独唱".into();

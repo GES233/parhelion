@@ -13,11 +13,13 @@ pub(crate) struct Recorder {
 
 impl Recorder {
     pub(crate) fn from_args(args: &[String]) -> (Option<DemoScene>, Self) {
-        let scene = automation::initial_scene_from_args(args);
-        let recorder = Self {
-            capture: CaptureRunner::from_args(args),
-            play: PlayDriver::from_args(args),
-        };
+        let mut scene = automation::initial_scene_from_args(args);
+        let capture = CaptureRunner::from_args(args);
+        let play = PlayDriver::from_args(args);
+        if scene.is_none() && play.is_some() {
+            scene = Some(DemoScene::Studio);
+        }
+        let recorder = Self { capture, play };
         (scene, recorder)
     }
 

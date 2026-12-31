@@ -18,7 +18,6 @@ use ui::{icons, note_strip, roll, theme};
 
 #[cfg(feature = "demo-harness")]
 use app::scenes::demo_right_pitch_points;
-use app::scenes::scene_session;
 #[cfg(feature = "demo-harness")]
 use media::Recorder;
 
@@ -510,7 +509,7 @@ impl Editor {
         {
             editor.recorder = recorder;
         }
-        if let Some(scene) = initial_scene.filter(|s| *s != DemoScene::Studio) {
+        if let Some(scene) = initial_scene {
             editor.load_scene(scene, &cc.egui_ctx);
             editor.feedback.toast = None;
         }
@@ -522,7 +521,8 @@ impl Editor {
 
     fn with_audio_mode(offline: bool) -> Self {
         let host_mint = static_mint_port();
-        let session = scene_session(DemoScene::Studio, &studio_pin_host(host_mint));
+        let session = SvsSession::new("parhelion-studio", "lead", TPQN_DEFAULT)
+            .expect("default empty project is valid");
         let initial_pin = session.history_pin();
         let mut editor = Self {
             panels: PanelState::new(),
@@ -551,7 +551,7 @@ impl Editor {
             editor.view.top_pitch = 78;
             editor.view.top_pitch_frac = 0.0;
         }
-        editor.select_single_on("lead", "n_yun");
+        editor.select_first_note_or_clear();
         editor
     }
 
@@ -790,5 +790,54 @@ impl eframe::App for Editor {
     #[cfg(feature = "demo-harness")]
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.recorder.raw_input(ctx, raw_input);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_startup_is_empty_lead_project_and_scene_load_is_explicit() {
+        let mut editor = Editor::with_audio_mode(true);
+        let pin = editor.controller.session.history_pin();
+        let snap = editor.controller.session.snapshot();
+        assert_eq!(snap.tracks.len(), 1);
+        assert_eq!(snap.tracks[0].id, "lead");
+        assert!(snap.tracks[0].notes.is_empty());
+        assert_eq!(snap.timeline.tpqn, TPQN_DEFAULT);
+        assert!(snap.timeline.tempo_events.is_empty());
+        assert!(!snap.can_undo && !snap.can_redo);
+        assert_eq!(editor.editing.track, "lead");
+        assert!(editor.editing.selected.is_empty());
+        assert!(editor.editing.draft.is_none());
+        assert_eq!(editor.displayed_pin, pin);
+        assert_eq!(editor.files.saved_history_pin, Some(pin));
+        assert_eq!(
+            editor.feedback.status,
+            "空工程 · 双击空白插入音符或打开/导入工程"
+        );
+        let check = editor
+            .controller
+            .session
+            .inspect_pins("lead", &editor.pin_host())
+            .unwrap();
+        assert!(check.pins.is_empty());
+
+        editor.load_scene(DemoScene::Studio, &egui::Context::default());
+        let loaded = editor.controller.session.snapshot();
+        assert_eq!(loaded.tracks.len(), 2);
+        assert_eq!(loaded.track("lead").unwrap().notes.len(), 7);
+        assert_eq!(loaded.track("harmony").unwrap().notes.len(), 2);
+        assert_eq!(
+            editor
+                .controller
+                .session
+                .inspect_pins("lead", &editor.pin_host())
+                .unwrap()
+                .pins
+                .len(),
+            2
+        );
     }
 }

@@ -932,6 +932,7 @@ mod tests {
     #[test]
     fn multi_note_retime_writes_single_history_edge_and_one_undo_restores_group() {
         let mut editor = Editor::with_audio_mode(true);
+        editor.load_scene(crate::DemoScene::Studio, &egui::Context::default());
         let notes = editor
             .controller
             .session
@@ -982,6 +983,7 @@ mod tests {
     #[test]
     fn solo_tracks_filter_audition_jobs_only_when_non_empty() {
         let mut editor = Editor::with_audio_mode(true);
+        editor.load_scene(crate::DemoScene::Studio, &egui::Context::default());
         let snap = editor.controller.session.snapshot();
         editor.playback.solo_tracks.insert("harmony".to_owned());
         let jobs = editor

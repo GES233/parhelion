@@ -224,6 +224,18 @@ impl Editor {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(10.0);
+                        ui.menu_button("示例", |ui| {
+                            for scene in DemoScene::ALL {
+                                let label = match scene {
+                                    DemoScene::Studio => "风吹过窗边的云（完整示例）",
+                                    _ => scene.title(),
+                                };
+                                if ui.button(label).clicked() {
+                                    self.load_scene(scene, ctx);
+                                    ui.close_menu();
+                                }
+                            }
+                        });
                         ui.menu_button("生成归档", |ui| self.generated_archive_menu(ui, ctx));
                         ui.menu_button("执行依赖", |ui| self.execution_dependencies_menu(ui, ctx));
                         // 最右侧：保存 / 打开 / 导出 WAV

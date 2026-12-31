@@ -194,7 +194,7 @@ pub(crate) struct Feedback {
 impl Feedback {
     pub(crate) fn new() -> Self {
         Self {
-            status: "示例乐句「风吹过窗边的云」已载入 · 点空格试听，或画一道暖金手调".to_owned(),
+            status: "空工程 · 双击空白插入音符或打开/导入工程".to_owned(),
             status_kind: StatusKind::Info,
             toast: None,
         }
