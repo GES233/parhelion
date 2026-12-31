@@ -257,9 +257,8 @@ impl Editor {
             };
             let color = base_color.gamma_multiply(dim_k);
             let tpqn = self.controller.session.snapshot().timeline.tpqn.max(1);
-            let beat_sec = 60.0 / self.project_bpm();
-            let ghost_track =
-                curve::ghost_offset_track(note, &pin.points, tpqn, self.project_bpm());
+            let beat_sec = 60.0 / self.view_bpm();
+            let ghost_track = curve::ghost_offset_track(note, &pin.points, tpqn, self.view_bpm());
             let max_pt_tick = pin
                 .points
                 .iter()
@@ -378,7 +377,7 @@ impl Editor {
                     ));
                 }
                 let over_tick = max_local - span;
-                let ms = over_tick as f64 * 60_000.0 / (self.project_bpm() * tpqn as f64);
+                let ms = over_tick as f64 * 60_000.0 / (self.view_bpm() * tpqn as f64);
                 let label = format!("超出 {over_tick} tick（{ms:.0} ms）");
                 let label_center = Pos2::new(
                     ((note_right_x + last_x) * 0.5).max(note_right_x + 52.0),
@@ -551,7 +550,7 @@ impl Editor {
                     Color32::from_rgb(188, 224, 246),
                 );
             }
-            let tick_ms = 60_000.0 / (self.project_bpm() * 480.0);
+            let tick_ms = 60_000.0 / (self.view_bpm() * 480.0);
             let pre_ms = (pre_e - pre_s) * tick_ms;
             let lead_ms = (note.start_tick as f64 - pre_s).max(0.0) * tick_ms;
             pre_tips.push((
@@ -670,7 +669,7 @@ impl Editor {
                             (lbl, t.role == SegmentRole::Onset)
                         })
                         .unwrap_or_else(|| (format!("#{}", a.index), false));
-                    let ms = a.duration_tick as f64 * 60_000.0 / (self.project_bpm() * 480.0);
+                    let ms = a.duration_tick as f64 * 60_000.0 / (self.view_bpm() * 480.0);
                     let tag_text = if is_pre {
                         format!("前发声 {phon_label} · 目标 {ms:.0} ms")
                     } else {

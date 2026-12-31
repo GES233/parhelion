@@ -4,11 +4,7 @@ use project::generated::Fact;
 impl Editor {
     pub(crate) fn execution_dependencies_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         use crate::adapter::{AcousticAdapter, chimera::ChimeraAdapter, dependencies, graph::Edit};
-        let snapshot = self
-            .preview_node
-            .as_ref()
-            .map(|(_, s)| s.clone())
-            .unwrap_or_else(|| self.controller.session.snapshot());
+        let snapshot = self.display_snapshot();
         let Some(track) = snapshot.track(&self.editing.track) else {
             return;
         };

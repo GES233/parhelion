@@ -388,9 +388,8 @@ impl Editor {
                 }
             } else {
                 let tpqn_g = self.controller.session.snapshot().timeline.tpqn.max(1);
-                let beat_sec_g = 60.0 / self.project_bpm();
-                let track =
-                    curve::ghost_offset_track(note, &pin.points, tpqn_g, self.project_bpm());
+                let beat_sec_g = 60.0 / self.view_bpm();
+                let track = curve::ghost_offset_track(note, &pin.points, tpqn_g, self.view_bpm());
                 let max_pt_tk = pin
                     .points
                     .iter()

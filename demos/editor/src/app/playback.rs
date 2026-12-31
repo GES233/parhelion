@@ -40,7 +40,7 @@ impl Editor {
         start_tick: u64,
     ) -> Result<Vec<(String, RenderJob)>, String> {
         let tpqn = snap.timeline.tpqn;
-        let bpm = self.playback_bpm();
+        let bpm = self.playback_bpm_for(snap);
         let mut track_ids: Vec<String> = snap
             .tracks
             .iter()
@@ -121,10 +121,13 @@ impl Editor {
             self.flash("当前没有可播放的音符", StatusKind::Warn, ctx);
             return;
         }
+        let play_bpm = jobs.first().map(|(_, j)| j.bpm);
         if let Err(error) = self.playback.player.start_render_tracks(jobs, snapshot) {
+            self.playback.audition_bpm = None;
             self.flash(error, StatusKind::Error, ctx);
             return;
         }
+        self.playback.audition_bpm = play_bpm;
         self.playback.cursor_tick = start_tick;
         self.playback.was_playing = true;
         self.flash("Chimera 物理建模合成中（后台线程）…", StatusKind::Info, ctx);
@@ -205,7 +208,13 @@ impl Editor {
                 {
                     let song_sec = (secs - pipeline::LEAD_IN_SEC).max(0.0);
                     let tick = self.playback.player.last_start_tick() as f64
-                        + song_sec * self.playback_bpm() / 60.0 * TPQN_DEFAULT as f64;
+                        + song_sec
+                            * self
+                                .playback
+                                .audition_bpm
+                                .unwrap_or_else(|| self.playback_bpm())
+                            / 60.0
+                            * TPQN_DEFAULT as f64;
                     self.playback.cursor_tick = tick.max(0.0) as u64;
                 }
                 self.playback.player.stop();
@@ -225,7 +234,13 @@ impl Editor {
         if let Some(secs) = self.playback.player.playback_seconds() {
             let song_sec = (secs - pipeline::LEAD_IN_SEC).max(0.0);
             let tick = self.playback.player.last_start_tick() as f64
-                + song_sec * self.playback_bpm() / 60.0 * TPQN_DEFAULT as f64;
+                + song_sec
+                    * self
+                        .playback
+                        .audition_bpm
+                        .unwrap_or_else(|| self.playback_bpm())
+                    / 60.0
+                    * TPQN_DEFAULT as f64;
             return Some(tick.max(0.0));
         }
         None

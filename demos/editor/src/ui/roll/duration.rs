@@ -83,7 +83,7 @@ impl Editor {
         self.draw_duration_lyric_rows(&dp, notes, check, geom, lyric_row);
 
         let mut boundary_hits: Vec<BoundaryHit> = Vec::new();
-        let tick_ms = 60_000.0 / (self.project_bpm() * 480.0);
+        let tick_ms = 60_000.0 / (self.view_bpm() * 480.0);
         let ipa_mode = self.panels.phoneme_ipa_mode;
 
         self.draw_duration_beat_ticks(&dp, &note_beat_xs, pre_row, main_row);

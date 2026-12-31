@@ -1,8 +1,7 @@
 # 行为向量
 
-`neumecore.json` 是 Lean NeumeCore 参考实现导出的语言无关黄金向量，
-用于验证 Parhelion 的编辑语义，而不是兼容 Equinox 工程文件格式。
-NeumeCore 是唯一语义真值源；Equinox 不参与向量生成或行为裁决。
+`neumecore.json` 是 Lean [NeumeCore](https://github.com/Harmonic-Loom/NeumeCore) 参考实现导出的语言无关黄金向量，
+用于验证 Parhelion 的编辑语义，NeumeCore 是唯一语义真值源。
 
 当前基线：
 
@@ -19,6 +18,6 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 ```
 
 只有参考侧全部检查通过后导出才会写文件。常规 `cargo test` 通过 `include_str!`
-只读取本仓库内的快照，不调用 Lean、Python、Elixir，也不依赖相邻 checkout。
+只读取本仓库内的快照，不调用 Lean 也不依赖相邻 checkout。
 向量中的宿主回调 fixture 按各 NeumeCore `*Checks.lean` 的同名定义实现；
 未支持的操作必须显式失败，不得跳过或复述录制结果。

@@ -124,6 +124,8 @@ pub(crate) struct Playback {
     pub solo_tracks: BTreeSet<String>,
     /// 正在拖动或编辑的全局 BPM 临时值，松手或确认时才写入一次 History。
     pub bpm_draft: Option<f64>,
+    /// 当前/最近一次试听渲染任务实际使用的 BPM（含试听倍率），用于播放游标秒→tick 换算。
+    pub audition_bpm: Option<f64>,
 }
 
 impl Playback {
@@ -141,6 +143,7 @@ impl Playback {
             was_playing: false,
             solo_tracks: BTreeSet::new(),
             bpm_draft: None,
+            audition_bpm: None,
         }
     }
 }
@@ -156,6 +159,12 @@ pub(crate) struct ProjectionCache {
     pub token_timing_map: HashMap<String, Vec<crate::pipeline::TokenTiming>>,
     pub receipt_key: Option<(HistoryPin, String, Vec<String>)>,
     pub receipt_plan: Option<RepatchPreview>,
+    pub preview_check: Option<(
+        HistoryPin,
+        HistoryPin,
+        String,
+        parhelion_app::PinCheckReport,
+    )>,
 }
 
 impl ProjectionCache {
@@ -171,6 +180,7 @@ impl ProjectionCache {
             token_timing_map: HashMap::new(),
             receipt_key: None,
             receipt_plan: None,
+            preview_check: None,
         }
     }
 }

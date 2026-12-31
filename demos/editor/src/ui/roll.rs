@@ -483,14 +483,8 @@ impl Editor {
             self.view.view_start_tick,
             self.view.px_per_beat,
         );
-        let preview_check = self.preview_node.as_ref().and_then(|(pin, _)| {
-            self.controller
-                .session
-                .inspect_pins_at(*pin, &track_id, &self.pin_host())
-                .ok()
-        });
-        let local_check = self.cache.check_cache.clone().unwrap_or_default();
-        let check_ref = preview_check.as_ref().unwrap_or(&local_check);
+        let view_check = self.view_check_report();
+        let check_ref = &view_check;
         let display_curves = if let Some((_, snap)) = &self.preview_node {
             let notes = snap
                 .track(&track_id)
@@ -499,7 +493,7 @@ impl Editor {
             curve::sample_display_curves(
                 notes,
                 snap.timeline.tpqn,
-                self.project_bpm(),
+                self.bpm_for_snapshot(snap),
                 self.playback.pitch_engine,
                 check_ref,
             )

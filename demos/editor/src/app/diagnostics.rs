@@ -112,7 +112,7 @@ impl Editor {
             })
             .unwrap_or_default();
 
-        let check = self.cache.check_cache.clone().unwrap_or_default();
+        let check = self.view_check_report();
         let host = self.pin_host();
         // JSON v6 存完整历史图而非平铺 tracks；测试桥用生产 load_project 从磁盘文件
         // 解码后投影成模型视图，供交互回放断言已落盘内容而非内存快照。

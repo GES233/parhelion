@@ -358,14 +358,7 @@ impl Editor {
             ui.add_space(6.0);
 
             // 手调状态概览：预览时读预览快照的手调检查；图标统一用 draw_glyph 矢量绘制。
-            let check = if let Some((pin, _)) = &self.preview_node {
-                self.controller
-                    .session
-                    .inspect_pins_at(*pin, &self.editing.track, &self.pin_host())
-                    .unwrap_or_default()
-            } else {
-                self.cache.check_cache.clone().unwrap_or_default()
-            };
+            let check = self.view_check_report();
             let eff = check
                 .pins
                 .iter()

@@ -1,5 +1,18 @@
 use crate::*;
 
+pub fn tempo_milli_bpm_of(snap: &SessionSnapshot) -> u64 {
+    snap.timeline
+        .tempo_events
+        .iter()
+        .find(|event| event.tick == 0)
+        .map(|event| event.milli_bpm)
+        .unwrap_or(DEFAULT_BPM_MILLI)
+}
+
+pub fn bpm_of_snapshot(snap: &SessionSnapshot) -> f64 {
+    tempo_milli_bpm_of(snap) as f64 / 1000.0
+}
+
 impl Editor {
     pub fn duration_limits_for(&self, note_id: &str, index: usize, fallback: i64) -> (i64, i64) {
         self.cache
@@ -11,15 +24,39 @@ impl Editor {
     }
 
     pub fn project_bpm_milli(&self) -> u64 {
-        self.controller
-            .session
-            .snapshot()
-            .timeline
-            .tempo_events
-            .iter()
-            .find(|event| event.tick == 0)
-            .map(|event| event.milli_bpm)
-            .unwrap_or(DEFAULT_BPM_MILLI)
+        tempo_milli_bpm_of(&self.controller.session.snapshot())
+    }
+
+    pub fn bpm_for_snapshot(&self, snap: &SessionSnapshot) -> f64 {
+        bpm_of_snapshot(snap)
+    }
+
+    pub fn view_bpm(&self) -> f64 {
+        bpm_of_snapshot(&self.display_snapshot())
+    }
+
+    pub fn playback_bpm_for(&self, snap: &SessionSnapshot) -> f64 {
+        self.bpm_for_snapshot(snap) * f64::from(self.playback.preview_rate)
+    }
+
+    pub fn view_check_report(&self) -> parhelion_app::PinCheckReport {
+        if let Some((pin, _)) = &self.preview_node {
+            let current_pin = self.controller.session.history_pin();
+            if let Some((cached_pin, cached_current, cached_track, report)) =
+                &self.cache.preview_check
+                && cached_pin == pin
+                && cached_current == &current_pin
+                && cached_track == &self.editing.track
+            {
+                return report.clone();
+            }
+            return self
+                .controller
+                .session
+                .inspect_pins_at(*pin, &self.editing.track, &self.pin_host())
+                .unwrap_or_default();
+        }
+        self.cache.check_cache.clone().unwrap_or_default()
     }
 
     pub fn project_bpm(&self) -> f64 {
@@ -123,6 +160,28 @@ impl Editor {
                 }
             }
             self.cache.score_cache_key = Some(score_key);
+        }
+
+        let preview_key = self
+            .preview_node
+            .as_ref()
+            .map(|(pin, _)| (*pin, snapshot.history_pin, self.editing.track.clone()));
+        if let Some((pin, current_pin, track_id)) = &preview_key {
+            let fresh = self.cache.preview_check.as_ref().is_some_and(
+                |(cached_pin, cached_current, cached_track, _)| {
+                    cached_pin == pin && cached_current == current_pin && cached_track == track_id
+                },
+            );
+            if !fresh {
+                let report = self
+                    .controller
+                    .session
+                    .inspect_pins_at(*pin, track_id, &self.pin_host())
+                    .unwrap_or_default();
+                self.cache.preview_check = Some((*pin, *current_pin, track_id.clone(), report));
+            }
+        } else {
+            self.cache.preview_check = None;
         }
 
         let bpm_milli = self.project_bpm_milli();
@@ -260,5 +319,65 @@ impl Editor {
             (Some(br), Some(ar)) => br != ar,
             _ => true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bpm_of_snapshot, tempo_milli_bpm_of};
+
+    #[test]
+    fn snapshot_tempo_reads_tick_zero_event_or_default() {
+        let mut session = parhelion_app::SvsSession::new("tempo-test", "lead", 480).unwrap();
+        assert_eq!(
+            tempo_milli_bpm_of(&session.snapshot()),
+            crate::DEFAULT_BPM_MILLI
+        );
+        session
+            .set_tempo_milli_bpm(session.history_pin(), 96_000)
+            .unwrap();
+        assert_eq!(tempo_milli_bpm_of(&session.snapshot()), 96_000);
+        assert!((bpm_of_snapshot(&session.snapshot()) - 96.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn preview_view_uses_preview_tempo_and_check_while_project_keeps_current() {
+        let mut editor = crate::Editor::with_audio_mode(true);
+        let root_pin = editor.controller.session.history_pin();
+        let root_snap = editor.controller.session.snapshot_at(root_pin).unwrap();
+        let root_tempo = tempo_milli_bpm_of(&root_snap);
+        let new_tempo = root_tempo + 15_000;
+        editor
+            .controller
+            .session
+            .set_tempo_milli_bpm(root_pin, new_tempo)
+            .unwrap();
+
+        editor.preview_node = Some((root_pin, root_snap));
+        editor.refresh_caches();
+
+        assert_eq!(editor.project_bpm_milli(), new_tempo);
+        assert_eq!(tempo_milli_bpm_of(&editor.display_snapshot()), root_tempo);
+        assert!((editor.view_bpm() - root_tempo as f64 / 1000.0).abs() < 1e-9);
+        assert!(
+            (editor.playback_bpm_for(&editor.display_snapshot())
+                - root_tempo as f64 / 1000.0 * f64::from(editor.playback.preview_rate))
+            .abs()
+                < 1e-9
+        );
+        let expected_preview = editor
+            .controller
+            .session
+            .inspect_pins_at(root_pin, &editor.editing.track, &editor.pin_host())
+            .unwrap();
+        assert_eq!(
+            editor.view_check_report().pins.len(),
+            expected_preview.pins.len()
+        );
+        assert!(editor.cache.preview_check.is_some());
+
+        editor.preview_node = None;
+        editor.refresh_caches();
+        assert_eq!(editor.view_bpm(), editor.project_bpm());
     }
 }
