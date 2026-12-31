@@ -6,7 +6,7 @@
 //! 插入或修改音符、undo/redo，以及读取界面快照。领域对象的泛型参数、底层
 //! `SvsCommand` 的构造、版本旁表和 `History` 重放入口都留在门内。
 //!
-//! 当前已覆盖多轨音符编辑、时值/手势（拆/合/跨轨拖动与预检）、全局速度写入、
+//! 当前已覆盖多轨音符编辑、时值/手势（拆/合/跨轨拖动与预检）、速度事件与拍号写入及精确时间轴映射、
 //! 经 [`PinHost`] 显式注入的手调（pin）检查/挂载/重适配/越界比例重排，以及
 //! 历史节点投影与游标跳转。
 
@@ -15,8 +15,11 @@ use std::fmt;
 mod archive;
 mod pins;
 mod score_edit;
+mod timeline;
 pub use archive::SessionArchive;
+pub use parhelion::editing::workspace::{TimeSig, TimeSigEvent};
 pub use parhelion::pin_lifecycle::GenerationGraphRef;
+pub use timeline::{MeterMap, MeterPosition, TempoMap, TimelineEventChange};
 
 pub use pins::{
     CurvePoint, DurationSegmentView, LocalPoint, LoweredValuePointBuckets, PinCheckReport,
@@ -153,14 +156,16 @@ pub struct TempoEvent {
     pub milli_bpm: u64,
 }
 
-/// 工程乐谱时间轴。音符 tick 不随速度变化而重写。
+/// 工程乐谱时间轴。音符 tick 不随速度或拍号变化而重写。
 ///
 /// tempo_events 直接投影内核全局速度轨；空列表表示尚未设置速度，
-/// 不隐式补 120 BPM。试听倍率与播放游标属于宿主，不进入此快照。
+/// 不隐式补 120 BPM。time_sigs 直接投影内核拍号事件 `(小节号(从 1 起), (分子, 分母))`。
+/// 试听倍率与播放游标属于宿主，不进入此快照。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TimelineSnapshot {
     pub tpqn: u64,
     pub tempo_events: Vec<TempoEvent>,
+    pub time_sigs: Vec<TimeSigEvent>,
 }
 
 /// 一次读取得到的不可变工程快照。选中轨和界面缩放由 UI 持有。
@@ -689,6 +694,7 @@ fn project_snapshot(
                 .into_iter()
                 .map(|(tick, milli_bpm)| TempoEvent { tick, milli_bpm })
                 .collect(),
+            time_sigs: workspace.time_sigs.clone(),
         },
         can_undo,
         can_redo,

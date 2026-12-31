@@ -237,33 +237,47 @@ fn insert_ops_and_changes(
     )
 }
 
-fn tempo_batch(workspace: &SvsWorkspace, milli_bpm: u64) -> Result<SvsCommand, AppError> {
+fn tempo_element_id_at(workspace: &SvsWorkspace, tick: u64) -> Result<Option<String>, AppError> {
     let track = workspace
         .fetch_track(TEMPO_GLOBAL_ID)
         .map_err(map_workspace_error)?;
-    let mut existing_steps = track.current_tempo_steps();
-    let mut at_zero: Option<String> = None;
+    let spans = track.latest_spans();
     for (id, element) in &track.elements_by_id {
         if !matches!(element, TrackElement::Tempo(_)) {
             continue;
         }
-        if let Some((start, _)) = track
-            .latest_spans()
+        if let Some((start, _)) = spans
             .iter()
             .find(|(span_id, _)| span_id == id)
             .map(|(_, span)| span)
-            && (start.numer() / start.denom()).to_u64() == Some(0)
+            && (start.numer() / start.denom()).to_u64() == Some(tick)
         {
-            at_zero = Some(id.clone());
+            return Ok(Some(id.clone()));
         }
     }
-    existing_steps.retain(|(tick, _)| *tick != 0);
-    existing_steps.push((0, milli_bpm));
-    existing_steps.sort_by_key(|(tick, _)| *tick);
+    Ok(None)
+}
+
+pub(crate) fn tempo_batch_at(
+    workspace: &SvsWorkspace,
+    tick: u64,
+    milli_bpm: u64,
+) -> Result<SvsCommand, AppError> {
+    let track = workspace
+        .fetch_track(TEMPO_GLOBAL_ID)
+        .map_err(map_workspace_error)?;
+    let stop = tick
+        .checked_add(1)
+        .ok_or_else(|| AppError::Rejected("tempo tick overflow".to_owned()))?;
+    let existing_id = tempo_element_id_at(workspace, tick)?;
+    let mut existing_steps = track.current_tempo_steps();
+    existing_steps.retain(|(at, _)| *at != tick);
+    existing_steps.push((tick, milli_bpm));
+    existing_steps.sort_by_key(|(at, _)| *at);
     check_tempo_steps(Some(&existing_steps))
         .map_err(|error| AppError::Rejected(format!("{error:?}")))?;
 
-    if let Some(id) = at_zero {
+    if let Some(id) = existing_id {
         Ok(SvsCommand::Batch {
             batches: vec![(
                 TEMPO_GLOBAL_ID.to_owned(),
@@ -295,7 +309,7 @@ fn tempo_batch(workspace: &SvsWorkspace, milli_bpm: u64) -> Result<SvsCommand, A
                 }],
                 SideChanges {
                     elements: vec![(id.clone(), Delta::Upsert(TrackElement::Tempo(milli_bpm)))],
-                    span_snapshot: vec![(id, Delta::Upsert((tick_coord(0), tick_coord(1))))],
+                    span_snapshot: vec![(id, Delta::Upsert((tick_coord(tick), tick_coord(stop))))],
                     patches_remove: Vec::new(),
                     patches_add: Vec::new(),
                 },
@@ -303,6 +317,38 @@ fn tempo_batch(workspace: &SvsWorkspace, milli_bpm: u64) -> Result<SvsCommand, A
             label: "set_tempo".to_owned(),
         })
     }
+}
+
+pub(crate) fn tempo_remove_batch(
+    workspace: &SvsWorkspace,
+    tick: u64,
+) -> Result<Option<SvsCommand>, AppError> {
+    let Some(id) = tempo_element_id_at(workspace, tick)? else {
+        return Ok(None);
+    };
+    let track = workspace
+        .fetch_track(TEMPO_GLOBAL_ID)
+        .map_err(map_workspace_error)?;
+    let remaining: Vec<_> = track
+        .current_tempo_steps()
+        .into_iter()
+        .filter(|(at, _)| *at != tick)
+        .collect();
+    check_tempo_steps(Some(&remaining))
+        .map_err(|error| AppError::Rejected(format!("{error:?}")))?;
+    Ok(Some(SvsCommand::Batch {
+        batches: vec![(
+            TEMPO_GLOBAL_ID.to_owned(),
+            vec![Op::Delete { id: id.clone() }],
+            SideChanges {
+                elements: vec![(id.clone(), Delta::Delete)],
+                span_snapshot: vec![(id, Delta::Delete)],
+                patches_remove: Vec::new(),
+                patches_add: Vec::new(),
+            },
+        )],
+        label: "set_tempo".to_owned(),
+    }))
 }
 
 impl SvsSession {
@@ -411,7 +457,7 @@ impl SvsSession {
         }
 
         if let Some(milli) = tempo_milli_bpm {
-            let command = tempo_batch(&workspace, milli)?;
+            let command = tempo_batch_at(&workspace, 0, milli)?;
             workspace = execute_replay_default(&workspace, &command)
                 .map(|(next, _)| next)
                 .map_err(map_workspace_error)?;
@@ -781,26 +827,14 @@ impl SvsSession {
     }
 
     /// 通过同一 History 写入全局速度轨 tick 0 的速度事件（120 BPM = 120_000）。
+    ///
+    /// 非零 tick 变速使用 [`Self::set_tempo_at_milli_bpm`]。
     pub fn set_tempo_milli_bpm(
         &mut self,
         expected: HistoryPin,
         milli_bpm: u64,
     ) -> Result<EditOutcome, AppError> {
-        self.ensure_current(expected)?;
-        if self
-            .history
-            .present
-            .current_tempo_steps()
-            .iter()
-            .any(|(tick, milli)| *tick == 0 && *milli == milli_bpm)
-        {
-            return Ok(EditOutcome {
-                history_pin: expected,
-                changed: false,
-            });
-        }
-        let command = tempo_batch(&self.history.present, milli_bpm)?;
-        self.submit(expected, command, "set_tempo")
+        self.set_tempo_at_milli_bpm(expected, 0, milli_bpm)
     }
 
     /// 生成一个不在当前物化身份空间 `seen`（含当前路径已删除 ID 墓碑）中的音符 ID。

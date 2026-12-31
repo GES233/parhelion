@@ -42,11 +42,18 @@ fn demo() -> Result<(), parhelion_app::AppError> {
 - `split_note`、`merge_notes`、`drag_note_across` 执行结构手势；`preview_gesture`
   用同一组 `PinHost` 端口只读预演手势（运输了多少手调、执行后非生效手调数、预检是否
   通过），供 UI 在落历史边前显示预检横幅。已提交的旧 `HistoryPin` 在预检后保持不变。
-- `set_tempo_milli_bpm` 通过同一 History 修改内核全局 tempo 轨（整数 milli-BPM），
-  不在应用层另存速度状态。初始 `timeline.tempo_events` 为空表示未设置速度，不隐式补默认
-  BPM；`from_score` 可显式给定初始速度。
+- `set_tempo_milli_bpm` / `set_tempo_at_milli_bpm` 通过同一 History 写入内核全局 tempo 轨
+  （整数 milli-BPM，分别为 tick 0 初始速度与任意 tick 事件）；`remove_tempo_at` 删除非零
+  tick 速度事件。不在应用层另存速度状态，无变化不落历史边。初始 `timeline.tempo_events`
+  为空表示未设置速度，不隐式补默认 BPM；`from_score` 可显式给定初始速度。
+- 拍号通过 `set_time_sig_at_bar` / `remove_time_sig_at_bar`（第 1 小节拍号只能改不能删）
+  或整体替换 `set_time_sigs` 走 `SetTimeSigs` 命令提交，投影在 `timeline.time_sigs`
+  （`(小节号从 1 起, (分子, 分母))`）。内核校验沿用：非空、第 1 小节起始、小节号严格递增、
+  分子分母为正。`MeterMap` 与 `TempoMap` 提供精确的小节/tick/秒映射，`timeline_changes_at`
+  只读返回某历史节点相对父节点的位置与新旧值差异。变拍、变速均不改写音符 tick。
 - `timeline.tpqn` 必须大于零；宿主试听倍率、播放游标和音频调度不属于工程编辑状态。
-  内核速度检查（首事件 tick 0、速度为正、位置严格递增）由底层复用。
+  内核速度检查（非空阶梯首事件 tick 0、速度为正、位置严格递增）由底层复用：非空阶梯下
+  首个非零 tick 写入若缺少 tick 0 初始速度会被拒绝。
 
 ## 手调、检查与重适配（显式宿主端口）
 
