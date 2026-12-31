@@ -14,10 +14,12 @@ use parhelion::{
     phonology::phonology_ref::segment_of,
     pin_lifecycle::{
         BaseDigest, CheckOutcome, LifecycleError, LoweredPayload, PinBase, PinChannel, PinPayload,
-        PitchValue, ProbeInput, RepatchItemStatus, RepatchPlan, SvsCommand, SvsPatch, SvsPatchExt,
-        SvsTrack, SvsWorkspace, adjudicate_one, checked_probe, checked_probe_track, derive_base,
-        describe_payload, expressible, find_alive_patch, find_membership, find_note,
-        memberships_of, mk_svs_patch, pin_channel, prepare_repatch, run_repatch, track_notes,
+        PitchValue, ProbeInput, RepatchItemStatus, RepatchPlan, SvsCommand, SvsCurveSpec, SvsPatch,
+        SvsPatchExt, SvsTrack, SvsWorkspace, adjudicate_one_with_channels,
+        checked_probe_track_with_channels, checked_probe_with_channels, derive_base,
+        describe_payload_with_channels, expressible_on_channel, find_alive_patch, find_membership,
+        find_note, memberships_of, mk_svs_patch, pin_channel, prepare_repatch_by_channel,
+        run_repatch_by_channel, track_notes,
     },
     pitch::Pitch,
     temporal::coord::Coord,
@@ -141,12 +143,17 @@ pub enum PinDraft {
         index: u64,
         duration_tick: i64,
     },
+    /// 自定义标量曲线：`channel` 必须是非内置三通道的已注册通道，点为 `(字内偏移 tick, 精确值)`。
+    Curve {
+        channel: String,
+        points: Vec<(i64, Coord)>,
+    },
 }
 
 impl PinDraft {
     pub fn kind(&self) -> PinKind {
         match self {
-            Self::PitchOffset(_) => PinKind::PitchOffset,
+            Self::PitchOffset(_) | Self::Curve { .. } => PinKind::PitchOffset,
             Self::ScorePitch(_) => PinKind::ScorePitch,
             Self::Duration { .. } | Self::DurationRef { .. } => PinKind::Duration,
         }
@@ -220,6 +227,7 @@ impl PinIssueReason {
 pub struct PinIssueView {
     pub patch_id: Option<String>,
     pub note_id: Option<String>,
+    pub channel: String,
     pub kind: Option<PinKind>,
     pub reason: PinIssueReason,
 }
@@ -228,9 +236,13 @@ pub struct PinIssueView {
 pub struct PinView {
     pub id: String,
     pub note_id: String,
+    pub channel: String,
     pub kind: PinKind,
     pub status: PinStatus,
     pub points: Vec<LocalPoint>,
+    /// 自定义标量曲线的精确 `(字内偏移 tick, 值)` 点列；内置 `pitch_offset` 曲线此列表为空，
+    /// 其点仍在 `points` 中（自定义曲线的 `points` 为空，避免旧钢琴卷帘误当 MIDI 音高绘制）。
+    pub scalar_points: Vec<(i64, Coord)>,
     pub durations: Vec<DurationSegmentView>,
     pub reasons: Vec<PinIssueReason>,
     /// 完整底料摘要，供工程持久化原样保存（主界面只显示短码）。
@@ -238,6 +250,9 @@ pub struct PinView {
     /// 底料摘要短码，仅供开启开发者诊断后显示。
     pub digest_short: String,
 }
+
+/// 自定义曲线 lowering 桶列表：`(channel, Vec<(note_id, 精确 (tick, value) 点列)>)`。
+pub type LoweredValuePointBuckets = Vec<(String, Vec<(String, Vec<(i64, Coord)>)>)>;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PinCheckReport {
@@ -252,6 +267,8 @@ pub struct PinCheckReport {
     pub lowered_pitch_offsets: Vec<(String, Vec<CurvePoint>)>,
     pub lowered_score_pitch: Vec<(String, Vec<CurvePoint>)>,
     pub lowered_durations: Vec<(String, Vec<(u64, i64)>)>,
+    /// 自定义曲线 lowering 桶：`(channel, Vec<(note_id, 精确 (乐谱绝对 tick, value) 点列)>)`。
+    pub lowered_value_points: LoweredValuePointBuckets,
 }
 
 impl PinCheckReport {
@@ -271,6 +288,16 @@ impl PinCheckReport {
             .iter()
             .filter(|pin| pin.note_id == note_id)
             .collect()
+    }
+
+    /// 读取某个 lowering 桶的 `(note_id, 精确点列)` 列表；桶不存在时返回空 Vec。
+    /// 返回指定自定义通道的生效曲线点列（乐谱绝对 tick；字内偏移由 spec.lower 加上 `note.start_tick`）。
+    pub fn lowered_curve(&self, channel: &str) -> Vec<(String, Vec<(i64, Coord)>)> {
+        self.lowered_value_points
+            .iter()
+            .find(|(ch, _)| ch == channel)
+            .map(|(_, entries)| entries.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -401,31 +428,62 @@ pub fn note_member_index(notes: &[crate::NoteView], note_id: &str) -> Option<u64
         .map(|m| m.member_index)
 }
 
-fn pin_kind_and_payload(patch: &SvsPatch) -> (PinKind, Vec<LocalPoint>, Vec<DurationSegmentView>) {
+struct PinPayloadView {
+    kind: PinKind,
+    points: Vec<LocalPoint>,
+    scalar_points: Vec<(i64, Coord)>,
+    durations: Vec<DurationSegmentView>,
+}
+
+fn pin_kind_and_payload(patch: &SvsPatch) -> PinPayloadView {
     match &patch.payload {
-        PinPayload::PitchOffsetV2(values) => {
-            (PinKind::PitchOffset, points_view(values), Vec::new())
+        PinPayload::PitchOffsetV2(values) if patch.channel == pin_channel::PITCH_OFFSET => {
+            PinPayloadView {
+                kind: PinKind::PitchOffset,
+                points: points_view(values),
+                scalar_points: Vec::new(),
+                durations: Vec::new(),
+            }
         }
-        PinPayload::ScorePitchV2(values) => {
-            (PinKind::ScorePitch, pitch_points_view(values), Vec::new())
-        }
-        PinPayload::PitchCurveV2(points) => (
-            PinKind::PitchCurve,
-            points
+        PinPayload::PitchOffsetV2(values) => PinPayloadView {
+            kind: PinKind::PitchOffset,
+            points: Vec::new(),
+            scalar_points: values
+                .iter()
+                .map(|(offset, value)| (big_to_i64(offset), value.clone()))
+                .collect(),
+            durations: Vec::new(),
+        },
+        PinPayload::ScorePitchV2(values) => PinPayloadView {
+            kind: PinKind::ScorePitch,
+            points: pitch_points_view(values),
+            scalar_points: Vec::new(),
+            durations: Vec::new(),
+        },
+        PinPayload::PitchCurveV2(points) => PinPayloadView {
+            kind: PinKind::PitchCurve,
+            points: points
                 .iter()
                 .map(|point| LocalPoint {
                     offset_tick: big_to_i64(&point.offset_tick),
                     value: PitchValue::Absolute(point.value.clone()),
                 })
                 .collect(),
-            Vec::new(),
-        ),
-        PinPayload::PhonemeDurationV2(values) => (
-            PinKind::Duration,
-            Vec::new(),
-            values.iter().map(duration_view).collect(),
-        ),
-        PinPayload::ModelOutputV1 { .. } => (PinKind::ModelOutput, Vec::new(), Vec::new()),
+            scalar_points: Vec::new(),
+            durations: Vec::new(),
+        },
+        PinPayload::PhonemeDurationV2(values) => PinPayloadView {
+            kind: PinKind::Duration,
+            points: Vec::new(),
+            scalar_points: Vec::new(),
+            durations: values.iter().map(duration_view).collect(),
+        },
+        PinPayload::ModelOutputV1 { .. } => PinPayloadView {
+            kind: PinKind::ModelOutput,
+            points: Vec::new(),
+            scalar_points: Vec::new(),
+            durations: Vec::new(),
+        },
     }
 }
 
@@ -452,6 +510,7 @@ fn reason_from_lifecycle(reason: &LifecycleError) -> PinIssueReason {
         }
         LifecycleError::StaticTransportFailed(_) => PinIssueReason::StaticAnchor,
         LifecycleError::ModelProbeFailed(message) => PinIssueReason::ModelProbe(message.clone()),
+        LifecycleError::ChannelPayloadMismatch(..) => PinIssueReason::Unsupported,
         _ => PinIssueReason::Unsupported,
     }
 }
@@ -476,18 +535,28 @@ fn phonemes_closure<'n, 'h>(
     }
 }
 
-fn validate_draft_points(points: &[LocalPoint]) -> Result<(), AppError> {
+fn validate_draft_points<T>(points: &[T], offset_of: impl Fn(&T) -> i64) -> Result<(), AppError> {
     if points.is_empty() {
         return Err(AppError::Rejected("音高手调至少需要一个点".to_owned()));
     }
+    if points.iter().any(|point| offset_of(point) < 0) {
+        return Err(AppError::Rejected("手调点偏移不能为负".to_owned()));
+    }
     for pair in points.windows(2) {
-        if pair[0].offset_tick >= pair[1].offset_tick {
+        if offset_of(&pair[0]) >= offset_of(&pair[1]) {
             return Err(AppError::Rejected(
                 "手调点的字内位置必须严格递增且不重复".to_owned(),
             ));
         }
     }
     Ok(())
+}
+
+fn is_builtin_pin_channel(channel: &str) -> bool {
+    matches!(
+        channel,
+        pin_channel::PITCH | pin_channel::PITCH_OFFSET | pin_channel::DURATION
+    )
 }
 
 fn draft_payload(
@@ -498,13 +567,10 @@ fn draft_payload(
 ) -> Result<(PinChannel, PinPayload), AppError> {
     match draft {
         PinDraft::PitchOffset(points) => {
-            validate_draft_points(points)?;
+            validate_draft_points(points, |point| point.offset_tick)?;
             let values = points
                 .iter()
                 .map(|point| {
-                    if point.offset_tick < 0 {
-                        return Err(AppError::Rejected("手调点偏移不能为负".to_owned()));
-                    }
                     let PitchValue::Offset(value) = &point.value else {
                         return Err(AppError::Rejected(
                             "偏移通道只能使用 PitchValue::Offset".to_owned(),
@@ -519,13 +585,10 @@ fn draft_payload(
             ))
         }
         PinDraft::ScorePitch(points) => {
-            validate_draft_points(points)?;
+            validate_draft_points(points, |point| point.offset_tick)?;
             let values = points
                 .iter()
                 .map(|point| {
-                    if point.offset_tick < 0 {
-                        return Err(AppError::Rejected("手调点偏移不能为负".to_owned()));
-                    }
                     let PitchValue::Absolute(value) = &point.value else {
                         return Err(AppError::Rejected(
                             "绝对音高通道只能使用 PitchValue::Absolute".to_owned(),
@@ -538,6 +601,23 @@ fn draft_payload(
                 pin_channel::PITCH.to_owned(),
                 PinPayload::ScorePitchV2(values),
             ))
+        }
+        PinDraft::Curve { channel, points } => {
+            if channel.trim().is_empty() {
+                return Err(AppError::Rejected("自定义曲线通道名不能为空".to_owned()));
+            }
+            if is_builtin_pin_channel(channel) {
+                return Err(AppError::Rejected(
+                    "内置三通道请使用 PinDraft::PitchOffset / ScorePitch / Duration 草稿类型"
+                        .to_owned(),
+                ));
+            }
+            validate_draft_points(points, |point| point.0)?;
+            let values = points
+                .iter()
+                .map(|(offset_tick, value)| (BigInt::from(*offset_tick), value.clone()))
+                .collect();
+            Ok((channel.clone(), PinPayload::PitchOffsetV2(values)))
         }
         PinDraft::Duration {
             index,
@@ -589,6 +669,7 @@ pub(crate) fn build_initial_patches(
     workspace: &SvsWorkspace,
     upserts: &[PinUpsert],
     host: &PinHost<'_>,
+    channels: &[SvsCurveSpec],
 ) -> Result<Vec<SvsPatch>, AppError> {
     let mut slots = HashSet::new();
     let mut patches = Vec::with_capacity(upserts.len());
@@ -614,7 +695,8 @@ pub(crate) fn build_initial_patches(
                 "同一音符同一手调通道在一批中只能出现一次".to_owned(),
             ));
         }
-        let descriptor = describe_payload(&channel, &payload).map_err(map_lifecycle_error)?;
+        let descriptor = describe_payload_with_channels(&channel, &payload, channels)
+            .map_err(map_lifecycle_error)?;
         let base_digest = if let Some(persisted) = &item.base_digest {
             if persisted.trim().is_empty() {
                 return Err(AppError::Rejected("恢复的底料摘要不能为空".to_owned()));
@@ -623,7 +705,8 @@ pub(crate) fn build_initial_patches(
             persisted.clone()
         } else {
             let ph = phonemes_closure(&notes, host);
-            expressible(&notes, &ph, &item.note_id, &payload).map_err(map_lifecycle_error)?;
+            expressible_on_channel(&notes, &ph, &channel, &item.note_id, &payload, channels)
+                .map_err(map_lifecycle_error)?;
             let base = derive_base(
                 &item.track_id,
                 &notes,
@@ -653,11 +736,12 @@ pub(crate) fn apply_initial_pins(
     workspace: &SvsWorkspace,
     upserts: &[PinUpsert],
     host: &PinHost<'_>,
+    channels: &[SvsCurveSpec],
 ) -> Result<SvsWorkspace, AppError> {
     if upserts.is_empty() {
         return Ok(workspace.clone());
     }
-    let patches = build_initial_patches(workspace, upserts, host)?;
+    let patches = build_initial_patches(workspace, upserts, host, channels)?;
     let command = SvsCommand::AttachPatches {
         patches,
         label: "seed_pins".to_owned(),
@@ -669,10 +753,25 @@ pub(crate) fn apply_initial_pins(
         .map_err(super::map_workspace_error)
 }
 
+struct StagedPin {
+    id: String,
+    note_id: String,
+    channel: String,
+    kind: PinKind,
+    points: Vec<LocalPoint>,
+    scalar_points: Vec<(i64, Coord)>,
+    durations: Vec<DurationSegmentView>,
+    reasons: Vec<PinIssueReason>,
+    digest_short: String,
+    base_digest: String,
+    local_ok: bool,
+}
+
 pub(crate) fn inspect_workspace_pins(
     workspace: &SvsWorkspace,
     track_id: &str,
     host: &PinHost<'_>,
+    channels: &[SvsCurveSpec],
 ) -> Result<PinCheckReport, AppError> {
     let track = workspace
         .fetch_track(track_id)
@@ -686,12 +785,13 @@ pub(crate) fn inspect_workspace_pins(
     let ph = phonemes_closure(&notes, host);
     let digest: &BaseDigest<'_> = host.digest;
 
-    let strict = checked_probe_track(
+    let strict = checked_probe_track_with_channels(
         digest,
         track,
         host.voicebank_digest,
         host.phonology_digest,
         &ProbeInput::default(),
+        channels,
     );
     let strict_passed = matches!(strict, CheckOutcome::Passed(_));
     let kernel_probe_issues = match &strict {
@@ -705,13 +805,13 @@ pub(crate) fn inspect_workspace_pins(
     let mut staged = Vec::with_capacity(track.patches.len());
     let mut admitted_patches = Vec::new();
     for patch in &track.patches {
-        let (kind, points, durations) = pin_kind_and_payload(patch);
+        let view = pin_kind_and_payload(patch);
         let mut reasons = Vec::new();
         if !patch.aligned_in(&track.space) {
             reasons.push(PinIssueReason::StaticAnchor);
         } else if !patch.semantics_implemented(&track.extras) {
             reasons.push(PinIssueReason::Unsupported);
-        } else if let Some(issue) = adjudicate_one(
+        } else if let Some(issue) = adjudicate_one_with_channels(
             digest,
             track_id,
             &notes,
@@ -719,9 +819,17 @@ pub(crate) fn inspect_workspace_pins(
             host.phonology_digest,
             patch,
             &track.extras,
+            channels,
         ) {
             reasons.push(reason_from_lifecycle(&issue.reason));
-        } else if let Err(error) = expressible(&notes, &ph, &patch.note_id(), &patch.payload) {
+        } else if let Err(error) = expressible_on_channel(
+            &notes,
+            &ph,
+            &patch.channel,
+            &patch.note_id(),
+            &patch.payload,
+            channels,
+        ) {
             reasons.push(reason_from_lifecycle(&error));
         }
 
@@ -734,23 +842,25 @@ pub(crate) fn inspect_workspace_pins(
             .strip_prefix("sha256:")
             .unwrap_or(&patch.base_digest);
         let short_end = digest_hex.len().min(10);
-        staged.push((
-            patch.pid(),
-            patch.note_id(),
-            kind,
-            points,
-            durations,
+        staged.push(StagedPin {
+            id: patch.pid(),
+            note_id: patch.note_id(),
+            channel: patch.channel.clone(),
+            kind: view.kind,
+            points: view.points,
+            scalar_points: view.scalar_points,
+            durations: view.durations,
             reasons,
-            digest_hex[..short_end].to_owned(),
-            patch.base_digest.clone(),
+            digest_short: digest_hex[..short_end].to_owned(),
+            base_digest: patch.base_digest.clone(),
             local_ok,
-        ));
+        });
     }
 
     let admitted_lowered = if admitted_patches.is_empty() {
         Some(parhelion::pin_lifecycle::LoweredPins::default())
     } else {
-        match checked_probe(
+        match checked_probe_with_channels(
             digest,
             track_id,
             &notes,
@@ -760,48 +870,50 @@ pub(crate) fn inspect_workspace_pins(
             &ProbeInput::default(),
             &track.space,
             &track.extras,
+            channels,
         ) {
             CheckOutcome::Passed(lowered) => Some(lowered),
             CheckOutcome::Failed(_) => None,
         }
     };
 
-    let track_passed = strict_passed && staged.iter().all(|item| item.8);
+    let track_passed = strict_passed && staged.iter().all(|item| item.local_ok);
     let mut pins = Vec::with_capacity(staged.len());
     let mut issues = Vec::new();
-    for (id, note_id, kind, points, durations, reasons, digest_short, base_digest, local_ok) in
-        staged
-    {
-        let status = if local_ok {
+    for item in staged {
+        let status = if item.local_ok {
             if admitted_lowered.is_some() {
                 PinStatus::Effective
             } else {
                 PinStatus::Paused
             }
-        } else if reasons.iter().any(PinIssueReason::is_out_of_range) {
+        } else if item.reasons.iter().any(PinIssueReason::is_out_of_range) {
             PinStatus::Inapplicable
         } else {
             PinStatus::NeedsReview
         };
 
-        for reason in &reasons {
+        for reason in &item.reasons {
             issues.push(PinIssueView {
-                patch_id: Some(id.clone()),
-                note_id: Some(note_id.clone()),
-                kind: Some(kind),
+                patch_id: Some(item.id.clone()),
+                note_id: Some(item.note_id.clone()),
+                channel: item.channel.clone(),
+                kind: Some(item.kind),
                 reason: reason.clone(),
             });
         }
         pins.push(PinView {
-            id,
-            note_id,
-            kind,
+            id: item.id,
+            note_id: item.note_id,
+            channel: item.channel,
+            kind: item.kind,
             status,
-            points,
-            durations,
-            reasons,
-            base_digest,
-            digest_short,
+            points: item.points,
+            scalar_points: item.scalar_points,
+            durations: item.durations,
+            reasons: item.reasons,
+            base_digest: item.base_digest,
+            digest_short: item.digest_short,
         });
     }
 
@@ -814,6 +926,7 @@ pub(crate) fn inspect_workspace_pins(
         lowered_pitch_offsets: Vec::new(),
         lowered_score_pitch: Vec::new(),
         lowered_durations: Vec::new(),
+        lowered_value_points: Vec::new(),
     };
 
     if let Some(lowered) = admitted_lowered {
@@ -854,6 +967,24 @@ pub(crate) fn inspect_workspace_pins(
                 ));
             }
         }
+        for (channel, entries) in &lowered.buckets {
+            let values: Vec<(String, Vec<(i64, Coord)>)> = entries
+                .iter()
+                .filter_map(|(note_id, payload)| match payload {
+                    LoweredPayload::ValuePoints(_, points) => Some((
+                        note_id.clone(),
+                        points
+                            .iter()
+                            .map(|(tick, value)| (big_to_i64(tick), value.clone()))
+                            .collect(),
+                    )),
+                    _ => None,
+                })
+                .collect();
+            if !values.is_empty() {
+                report.lowered_value_points.push((channel.clone(), values));
+            }
+        }
     }
 
     Ok(report)
@@ -871,7 +1002,10 @@ fn project_repatch_plan(
         let Some(old_patch) = find_alive_patch(&track.patches, &result.patch_id) else {
             continue;
         };
-        let (kind, original_points, original_durations) = pin_kind_and_payload(old_patch);
+        let original_view = pin_kind_and_payload(old_patch);
+        let kind = original_view.kind;
+        let original_points = original_view.points;
+        let original_durations = original_view.durations;
         let new_id = new_id_by_old
             .iter()
             .find(|(old, _)| old == &result.patch_id)
@@ -881,10 +1015,16 @@ fn project_repatch_plan(
                 applicable_count += 1;
                 let attached = new_id
                     .as_deref()
-                    .and_then(|id| find_alive_patch(&plan.attaches, id));
-                let (_, after_points, after_durations) = attached
-                    .map(pin_kind_and_payload)
-                    .unwrap_or((kind, original_points.clone(), original_durations.clone()));
+                    .and_then(|id| find_alive_patch(&plan.attaches, id))
+                    .map(pin_kind_and_payload);
+                let after_points = attached
+                    .as_ref()
+                    .map(|view| view.points.clone())
+                    .unwrap_or_else(|| original_points.clone());
+                let after_durations = attached
+                    .as_ref()
+                    .map(|view| view.durations.clone())
+                    .unwrap_or_else(|| original_durations.clone());
                 items.push(RepatchItemView {
                     old_patch_id: result.patch_id.clone(),
                     new_patch_id: new_id,
@@ -960,7 +1100,7 @@ impl SvsSession {
         track_id: &str,
         host: &PinHost<'_>,
     ) -> Result<PinCheckReport, AppError> {
-        inspect_workspace_pins(&self.history.present, track_id, host)
+        inspect_workspace_pins(&self.history.present, track_id, host, &self.curve_channels)
     }
 
     /// 只读检查某个历史节点上的手调（时光机 A/B 试听旧版本时使用），不移动当前游标。
@@ -980,7 +1120,7 @@ impl SvsSession {
                 parhelion::editing::command::execute_replay_default,
             )
             .map_err(crate::map_history_error)?;
-        inspect_workspace_pins(&workspace, track_id, host)
+        inspect_workspace_pins(&workspace, track_id, host, &self.curve_channels)
     }
 
     /// 原子新增或替换多笔手调：同一批只落一条 History 边。
@@ -1026,8 +1166,18 @@ impl SvsSession {
                 ));
             }
             let ph = phonemes_closure(&notes, host);
-            expressible(&notes, &ph, &item.note_id, &payload).map_err(map_lifecycle_error)?;
-            let descriptor = describe_payload(&channel, &payload).map_err(map_lifecycle_error)?;
+            expressible_on_channel(
+                &notes,
+                &ph,
+                &channel,
+                &item.note_id,
+                &payload,
+                &self.curve_channels,
+            )
+            .map_err(map_lifecycle_error)?;
+            let descriptor =
+                describe_payload_with_channels(&channel, &payload, &self.curve_channels)
+                    .map_err(map_lifecycle_error)?;
             let base = derive_base(
                 &item.track_id,
                 &notes,
@@ -1044,7 +1194,7 @@ impl SvsSession {
                     && patch.pin_channel().as_deref() == Some(channel.as_str())
             });
             if let Some(old) = existing {
-                let digest_current = adjudicate_one(
+                let digest_current = adjudicate_one_with_channels(
                     host.digest,
                     &item.track_id,
                     &notes,
@@ -1052,6 +1202,7 @@ impl SvsSession {
                     host.phonology_digest,
                     old,
                     &track.extras,
+                    &self.curve_channels,
                 )
                 .is_none();
                 if old.payload == payload && digest_current {
@@ -1152,7 +1303,7 @@ impl SvsSession {
         let targets = repatch_targets(track, &self.history.present, selected_old_ids, host)?;
         let notes = track_notes(track);
         let ph = phonemes_closure(&notes, host);
-        let plan = prepare_repatch(
+        let plan = prepare_repatch_by_channel(
             host.digest,
             &self.history,
             track_id,
@@ -1161,6 +1312,7 @@ impl SvsSession {
             &ph,
             &targets,
             expected.value(),
+            &self.curve_channels,
         )
         .map_err(map_lifecycle_error)?;
         Ok(project_repatch_plan(track, &plan, &targets))
@@ -1195,7 +1347,7 @@ impl SvsSession {
         let preview = self.preview_repatch(expected, track_id, selected_old_ids, host)?;
         let notes = track_notes(track);
         let ph = phonemes_closure(&notes, host);
-        let (next, _plan) = run_repatch(
+        let (next, _plan) = run_repatch_by_channel(
             host.digest,
             &self.history,
             track_id,
@@ -1204,6 +1356,7 @@ impl SvsSession {
             &ph,
             &targets,
             expected.value(),
+            &self.curve_channels,
         )
         .map_err(map_lifecycle_error)?;
         let cursor_before = self.history.cursor;
@@ -1232,8 +1385,8 @@ impl SvsSession {
         self.rescale_pitch_pins_into_notes(expected, track_id, &ids, host)
     }
 
-    /// 多笔音高类手调一次按比例收进各自字长：全部草稿先算完，再一次 `upsert_pins` 提交，
-    /// 无论多少笔都只落一条 History 边；任一笔非法则整批不改。
+    /// 多笔内置 `pitch_offset` 手调一次按比例收进各自字长：全部草稿先算完，再一次 `upsert_pins` 提交，
+    /// 无论多少笔都只落一条 History 边；自定义曲线或其他通道手调一律拒绝，任一笔非法则整批不改。
     pub fn rescale_pitch_pins_into_notes(
         &mut self,
         expected: HistoryPin,
@@ -1264,12 +1417,16 @@ impl SvsSession {
         let track = self.vocal_track(track_id)?;
         let old = find_alive_patch(&track.patches, patch_id)
             .ok_or_else(|| AppError::Pin(LifecycleError::PatchNotAlive(patch_id.to_owned())))?;
+        if old.channel != pin_channel::PITCH_OFFSET {
+            return Err(AppError::Rejected(
+                "只有音高偏移通道支持按比例收进音符时长".to_owned(),
+            ));
+        }
         let old_points = match &old.payload {
             PinPayload::PitchOffsetV2(values) => points_view(values),
-            PinPayload::ScorePitchV2(values) => pitch_points_view(values),
             _ => {
                 return Err(AppError::Rejected(
-                    "只有音高类手调支持按字长比例重排".to_owned(),
+                    "只有音高偏移通道支持按比例收进音符时长".to_owned(),
                 ));
             }
         };
@@ -1302,17 +1459,126 @@ impl SvsSession {
         }
         rescaled.sort_by_key(|point| point.offset_tick);
         rescaled.dedup_by_key(|point| point.offset_tick);
-        let draft = match old.payload {
-            PinPayload::ScorePitchV2(_) => PinDraft::ScorePitch(rescaled),
-            _ => PinDraft::PitchOffset(rescaled),
-        };
-        Ok(PinUpsert::new(track_id, old.note_id(), draft))
+        Ok(PinUpsert::new(
+            track_id,
+            old.note_id(),
+            PinDraft::PitchOffset(rescaled),
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
+    use crate::{NewNote, NoteRetime};
+    use parhelion::{
+        pin::{Descriptor, base_schema, carrier},
+        pin_lifecycle::{
+            ProjectionFailure, SCORE_REGION_ANCHOR_KEY, SvsCurveSpec, assoc_put,
+            check_pitch_offsets, default_base_providers, derive_base_with, resolve_spec,
+        },
+    };
+
+    fn scalar_curve_spec(channel: &str) -> SvsCurveSpec {
+        let id = channel.to_owned();
+        let describe_id = id.clone();
+        let expressible_id = id.clone();
+        let lower_id = id.clone();
+        SvsCurveSpec {
+            id: id.clone(),
+            matches: Arc::new(|p| matches!(p, PinPayload::PitchOffsetV2(_))),
+            describe: Arc::new(move |p| match p {
+                PinPayload::PitchOffsetV2(_) => Ok(Descriptor {
+                    payload_schema: p.schema(),
+                    base_schema: base_schema::SCORE_REGION_V1.to_owned(),
+                    carrier: carrier::SCORE.to_owned(),
+                }),
+                _ => Err(LifecycleError::ChannelPayloadMismatch(
+                    describe_id.clone(),
+                    p.schema(),
+                )),
+            }),
+            derive_base: Arc::new(|ctx, note_id, desc| {
+                derive_base_with(&default_base_providers(), ctx, note_id, desc)
+            }),
+            support_anchor_key: SCORE_REGION_ANCHOR_KEY.to_owned(),
+            expressible: Arc::new(move |ctx, note_id, payload| match payload {
+                PinPayload::PitchOffsetV2(values) => {
+                    let note = find_note(&ctx.notes, note_id)
+                        .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))?;
+                    let span = BigInt::from(note.end_tick) - BigInt::from(note.start_tick);
+                    check_pitch_offsets(note_id, &span, values.iter().map(|(o, _)| o.clone()))
+                }
+                _ => Err(LifecycleError::ChannelPayloadMismatch(
+                    expressible_id.clone(),
+                    payload.schema(),
+                )),
+            }),
+            redirect: Arc::new(|_, _, _| None),
+            lower: Arc::new(
+                move |ctx: &parhelion::pin_lifecycle::CurveChannelContext<'_>, note_id, payload| {
+                    match payload {
+                        PinPayload::PitchOffsetV2(values) => {
+                            let note = parhelion::pin_lifecycle::find_note(&ctx.notes, note_id)
+                                .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))?;
+                            Ok(LoweredPayload::ValuePoints(
+                                lower_id.clone(),
+                                parhelion::pin::lower_pitch_v2(note.start_tick, values),
+                            ))
+                        }
+                        _ => Err(LifecycleError::ChannelPayloadMismatch(
+                            lower_id.clone(),
+                            payload.schema(),
+                        )),
+                    }
+                },
+            ),
+            merge_bucket: Arc::new(|bucket, target, value| {
+                Ok(assoc_put(bucket, target.to_owned(), value.clone()))
+            }),
+            project_frames: Arc::new(|_, _, p| Err(ProjectionFailure::Unsupported(p.schema()))),
+            requires_probe: false,
+            is_model_output: Arc::new(PinPayload::is_model_output),
+        }
+    }
+
+    fn test_host<'a>(
+        digest: &'a dyn Fn(&PinBase) -> String,
+        phonemes: &'a dyn Fn(&NoteContent) -> Option<Vec<String>>,
+        mint: &'a dyn Fn(u64, u64) -> String,
+    ) -> PinHost<'a> {
+        PinHost {
+            digest,
+            voicebank_digest: None,
+            phonology_digest: None,
+            phonemes,
+            mint_id: mint,
+        }
+    }
+
+    fn curve_session(extra_specs: Vec<SvsCurveSpec>) -> SvsSession {
+        let mut session = SvsSession::new("curve-ws", "lead", 480).unwrap();
+        session
+            .insert_note(
+                session.history_pin(),
+                "lead",
+                NewNote::new("n1", 0, 480, 60),
+            )
+            .unwrap();
+        session
+            .set_curve_channels(SvsSession::with_custom_curve_channels(extra_specs))
+            .unwrap();
+        session
+    }
+
+    fn scalar_points(values: &[(i64, i64, i64)]) -> Vec<(i64, Coord)> {
+        values
+            .iter()
+            .map(|(tick, num, den)| (*tick, Coord::new(BigInt::from(*num), BigInt::from(*den))))
+            .collect()
+    }
 
     #[test]
     fn lowered_custom_buckets_do_not_mix_into_default_channels() {
@@ -1364,5 +1630,409 @@ mod tests {
             _ => None,
         };
         assert!(projected.is_none());
+    }
+
+    #[test]
+    fn custom_curve_coexists_with_builtin_pitch_offset_and_roundtrips() {
+        let digest = |base: &PinBase| format!("digest-{:?}", base);
+        let phonemes = |_: &NoteContent| Some(vec!["a".to_owned()]);
+        let mint = |seq: u64, idx: u64| format!("p-{seq}-{idx}");
+        let mut session = curve_session(vec![scalar_curve_spec("demo/detune")]);
+        let host = test_host(&digest, &phonemes, &mint);
+
+        let custom_values = scalar_points(&[(0, 1, 4), (120, -3, 8), (479, 1, 2)]);
+        let before_pin = session.history_pin();
+        let before_nodes = session.history_nodes().len();
+        let outcome = session
+            .upsert_pins(
+                before_pin,
+                vec![
+                    PinUpsert::new(
+                        "lead",
+                        "n1",
+                        PinDraft::Curve {
+                            channel: "demo/detune".to_owned(),
+                            points: custom_values.clone(),
+                        },
+                    ),
+                    PinUpsert::new(
+                        "lead",
+                        "n1",
+                        PinDraft::PitchOffset(vec![LocalPoint::from_offset_milli(10, 500)]),
+                    ),
+                ],
+                &host,
+            )
+            .unwrap();
+        assert!(outcome.changed);
+        assert_eq!(outcome.history_pin.value(), before_pin.value() + 1);
+        assert_eq!(session.history_nodes().len(), before_nodes + 1);
+
+        let report = session.inspect_pins("lead", &host).unwrap();
+        assert!(report.track_passed);
+        assert_eq!(report.pins.len(), 2);
+        let custom = report
+            .pins
+            .iter()
+            .find(|pin| pin.channel == "demo/detune")
+            .expect("custom pin present");
+        assert_eq!(custom.status, PinStatus::Effective);
+        assert_eq!(custom.kind, PinKind::PitchOffset);
+        assert!(custom.points.is_empty());
+        assert_eq!(custom.scalar_points, custom_values);
+        let builtin = report
+            .pins
+            .iter()
+            .find(|pin| pin.channel == pin_channel::PITCH_OFFSET)
+            .expect("builtin pitch_offset pin present");
+        assert_eq!(builtin.status, PinStatus::Effective);
+        assert_eq!(builtin.points.len(), 1);
+        assert!(builtin.scalar_points.is_empty());
+
+        let n1_start = session.snapshot().note("lead", "n1").unwrap().start_tick as i64;
+        let expected_lowered: Vec<(i64, Coord)> = custom_values
+            .iter()
+            .map(|(off, v)| (n1_start + *off, v.clone()))
+            .collect();
+        let lowered_custom = report.lowered_curve("demo/detune");
+        assert_eq!(lowered_custom.len(), 1);
+        assert_eq!(lowered_custom[0].0, "n1");
+        assert_eq!(lowered_custom[0].1, expected_lowered);
+        assert_eq!(report.lowered_pitch_offsets.len(), 1);
+        assert_eq!(report.lowered_pitch_offsets[0].0, "n1");
+        assert!(report.lowered_curve(pin_channel::PITCH_OFFSET).is_empty());
+
+        let custom_id = custom.id.clone();
+        let builtin_id = builtin.id.clone();
+        session.undo(session.history_pin()).unwrap();
+        assert!(session.inspect_pins("lead", &host).unwrap().pins.is_empty());
+        session.redo(session.history_pin()).unwrap();
+        assert_eq!(session.inspect_pins("lead", &host).unwrap(), report);
+
+        let archive = session.archive();
+        let mut restored = SvsSession::from_archive_with_channels(
+            archive.clone(),
+            SvsSession::with_custom_curve_channels(vec![scalar_curve_spec("demo/detune")]),
+        )
+        .unwrap();
+        assert_eq!(restored, session);
+        assert_eq!(restored.curve_channels().len(), 4);
+        assert_eq!(
+            restored.curve_channels()[0].id,
+            "demo/detune".to_owned(),
+            "custom channel registry order preserved"
+        );
+        assert_eq!(restored.inspect_pins("lead", &host).unwrap(), report);
+
+        let mut via_setter = SvsSession::from_archive(archive).unwrap();
+        assert_eq!(via_setter.curve_channels().len(), 3);
+        via_setter
+            .set_curve_channels(SvsSession::with_custom_curve_channels(vec![
+                scalar_curve_spec("demo/detune"),
+            ]))
+            .unwrap();
+        assert_eq!(via_setter.inspect_pins("lead", &host).unwrap(), report);
+        assert_eq!(restored.curve_channels()[3].id, pin_channel::DURATION);
+
+        let state_before = restored.snapshot();
+        let pin_before = restored.history_pin();
+        let err = restored
+            .rescale_pitch_pins_into_notes(
+                restored.history_pin(),
+                "lead",
+                std::slice::from_ref(&custom_id),
+                &host,
+            )
+            .unwrap_err();
+        assert_eq!(
+            err,
+            AppError::Rejected("只有音高偏移通道支持按比例收进音符时长".to_owned())
+        );
+        assert_eq!(restored.history_pin(), pin_before);
+        assert_eq!(restored.snapshot(), state_before);
+
+        restored
+            .rescale_pitch_pins_into_notes(
+                restored.history_pin(),
+                "lead",
+                &[custom_id, builtin_id.clone()],
+                &host,
+            )
+            .unwrap_err();
+        assert_eq!(restored.snapshot(), state_before);
+
+        restored
+            .rescale_pitch_pin_into_note(restored.history_pin(), "lead", &builtin_id, &host)
+            .unwrap();
+        let after_builtin_rescale = restored.inspect_pins("lead", &host).unwrap();
+        assert_eq!(
+            after_builtin_rescale
+                .pins
+                .iter()
+                .find(|pin| pin.channel == "demo/detune")
+                .map(|pin| &pin.scalar_points),
+            Some(&custom_values)
+        );
+    }
+
+    #[test]
+    fn out_of_range_custom_curve_is_inapplicable_without_blocking_builtin() {
+        let digest = |base: &PinBase| format!("digest-{:?}", base);
+        let phonemes = |_: &NoteContent| Some(vec!["a".to_owned()]);
+        let mint = |seq: u64, idx: u64| format!("p-{seq}-{idx}");
+        let mut session = curve_session(vec![scalar_curve_spec("demo/detune")]);
+        let host = test_host(&digest, &phonemes, &mint);
+
+        session
+            .upsert_pins(
+                session.history_pin(),
+                vec![
+                    PinUpsert::new(
+                        "lead",
+                        "n1",
+                        PinDraft::Curve {
+                            channel: "demo/detune".to_owned(),
+                            points: scalar_points(&[(10, 1, 2), (300, -1, 3)]),
+                        },
+                    ),
+                    PinUpsert::new(
+                        "lead",
+                        "n1",
+                        PinDraft::PitchOffset(vec![LocalPoint::from_offset_milli(20, 300)]),
+                    ),
+                ],
+                &host,
+            )
+            .unwrap();
+        assert!(session.inspect_pins("lead", &host).unwrap().track_passed);
+
+        session
+            .retime_notes(
+                session.history_pin(),
+                vec![NoteRetime::new("lead", "n1", 0, 240, 60)],
+            )
+            .unwrap();
+        let report = session.inspect_pins("lead", &host).unwrap();
+        let custom = report
+            .pins
+            .iter()
+            .find(|pin| pin.channel == "demo/detune")
+            .unwrap();
+        assert_eq!(custom.status, PinStatus::Inapplicable);
+        assert_eq!(
+            custom.reasons,
+            vec![PinIssueReason::PitchOutOfRange {
+                offset_tick: 300,
+                span_tick: 240
+            }]
+        );
+        let builtin = report
+            .pins
+            .iter()
+            .find(|pin| pin.channel == pin_channel::PITCH_OFFSET)
+            .unwrap();
+        assert_eq!(builtin.status, PinStatus::Effective);
+        assert!(
+            report
+                .issues
+                .iter()
+                .all(|issue| issue.channel == "demo/detune")
+        );
+        assert!(report.lowered_curve("demo/detune").is_empty());
+        assert_eq!(report.lowered_pitch_offsets.len(), 1);
+
+        let before = session.snapshot();
+        assert!(matches!(
+            session.rescale_pitch_pins_into_notes(
+                session.history_pin(),
+                "lead",
+                std::slice::from_ref(&custom.id),
+                &host,
+            ),
+            Err(AppError::Rejected(_))
+        ));
+        assert_eq!(session.snapshot(), before);
+    }
+
+    #[test]
+    fn two_custom_channels_sharing_payload_do_not_cross_talk_or_duplicate_channel() {
+        let digest = |base: &PinBase| format!("digest-{:?}", base);
+        let phonemes = |_: &NoteContent| Some(vec!["a".to_owned()]);
+        let mint = |seq: u64, idx: u64| format!("p-{seq}-{idx}");
+        let mut session = curve_session(vec![
+            scalar_curve_spec("demo/detune"),
+            scalar_curve_spec("demo/vibrato"),
+        ]);
+        assert_eq!(session.curve_channels().len(), 5);
+        let host = test_host(&digest, &phonemes, &mint);
+
+        let detune_values = scalar_points(&[(0, -1, 5), (100, 2, 5)]);
+        let vibrato_values = scalar_points(&[(40, 1, 7), (200, 3, 7)]);
+        session
+            .upsert_pins(
+                session.history_pin(),
+                vec![
+                    PinUpsert::new(
+                        "lead",
+                        "n1",
+                        PinDraft::Curve {
+                            channel: "demo/detune".to_owned(),
+                            points: detune_values.clone(),
+                        },
+                    ),
+                    PinUpsert::new(
+                        "lead",
+                        "n1",
+                        PinDraft::Curve {
+                            channel: "demo/vibrato".to_owned(),
+                            points: vibrato_values.clone(),
+                        },
+                    ),
+                ],
+                &host,
+            )
+            .unwrap();
+
+        let report = session.inspect_pins("lead", &host).unwrap();
+        let note_start = session.snapshot().note("lead", "n1").unwrap().start_tick as i64;
+        let to_abs = |vals: &[(i64, Coord)]| {
+            vals.iter()
+                .map(|(off, v)| (note_start + *off, v.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(report.pins.len(), 2);
+        assert!(report.pins.iter().all(|p| p.status == PinStatus::Effective));
+        assert_eq!(
+            report.lowered_curve("demo/detune")[0].1,
+            detune_values,
+            "detune lowered values"
+        );
+        assert_eq!(
+            report.lowered_curve("demo/vibrato")[0].1,
+            vibrato_values,
+            "vibrato lowered values"
+        );
+        assert!(report.lowered_pitch_offsets.is_empty());
+        assert!(report.lowered_curve("demo/missing").is_empty());
+
+        let ids: Vec<String> = report.pins.iter().map(|pin| pin.id.clone()).collect();
+        let preview = session
+            .preview_repatch(session.history_pin(), "lead", &ids, &host)
+            .unwrap();
+        assert_eq!(preview.applicable_count, 2);
+        assert_eq!(preview.degraded_count, 0);
+        session
+            .apply_repatch(session.history_pin(), "lead", &ids, &host)
+            .unwrap();
+        let after_repatch = session.inspect_pins("lead", &host).unwrap();
+        assert_eq!(
+            after_repatch.lowered_curve("demo/detune")[0].1,
+            to_abs(&detune_values)
+        );
+        assert_eq!(
+            after_repatch.lowered_curve("demo/vibrato")[0].1,
+            to_abs(&vibrato_values)
+        );
+
+        assert!(resolve_spec(session.curve_channels(), "demo/detune").is_ok());
+        assert_eq!(
+            parhelion::pin_lifecycle::expressible_with_channels(
+                &[parhelion::pin::PinNote {
+                    id: "n1".to_owned(),
+                    start_tick: 0,
+                    end_tick: 480,
+                    pitch: Pitch::Midi(Coord::new(BigInt::from(60), BigInt::from(1))),
+                    lyric: None,
+                    explicit_phonemes: None,
+                    melisma_flag: false,
+                }],
+                &|_: &str| None::<Vec<String>>,
+                "n1",
+                &PinPayload::PitchOffsetV2(vec![(
+                    BigInt::from(0),
+                    Coord::new(BigInt::from(0), BigInt::from(1)),
+                )]),
+                session.curve_channels(),
+            )
+            .unwrap_err(),
+            LifecycleError::DuplicateChannel("demo/detune".to_owned())
+        );
+    }
+
+    #[test]
+    fn curve_registry_and_curve_draft_validation_reject_invalid_inputs() {
+        let mut session = curve_session(Vec::new());
+        let original_ids: Vec<String> = session
+            .curve_channels()
+            .iter()
+            .map(|spec| spec.id.clone())
+            .collect();
+
+        for bad in [
+            vec![scalar_curve_spec("demo/x"), scalar_curve_spec("demo/x")],
+            vec![scalar_curve_spec("  ")],
+            vec![scalar_curve_spec(pin_channel::PITCH_OFFSET)],
+            vec![scalar_curve_spec(pin_channel::PITCH)],
+            vec![scalar_curve_spec(pin_channel::DURATION)],
+        ] {
+            let channels = SvsSession::with_custom_curve_channels(bad);
+            assert!(matches!(
+                session.set_curve_channels(channels),
+                Err(AppError::Rejected(_))
+            ));
+        }
+        assert!(
+            session
+                .set_curve_channels(vec![scalar_curve_spec("demo/x")])
+                .is_err()
+        );
+        assert_eq!(
+            session
+                .curve_channels()
+                .iter()
+                .map(|spec| spec.id.clone())
+                .collect::<Vec<_>>(),
+            original_ids
+        );
+
+        for builtin in [
+            pin_channel::PITCH,
+            pin_channel::PITCH_OFFSET,
+            pin_channel::DURATION,
+        ] {
+            let draft = PinDraft::Curve {
+                channel: builtin.to_owned(),
+                points: scalar_points(&[(0, 1, 2)]),
+            };
+            assert_eq!(draft.kind(), PinKind::PitchOffset);
+            assert!(matches!(
+                draft_payload(&draft, "lead", &[], "n1"),
+                Err(AppError::Rejected(_))
+            ));
+        }
+        let invalid = [
+            PinDraft::Curve {
+                channel: "   ".to_owned(),
+                points: scalar_points(&[(0, 1, 2)]),
+            },
+            PinDraft::Curve {
+                channel: "demo/x".to_owned(),
+                points: Vec::new(),
+            },
+            PinDraft::Curve {
+                channel: "demo/x".to_owned(),
+                points: scalar_points(&[(10, 1, 2), (10, 1, 3)]),
+            },
+            PinDraft::Curve {
+                channel: "demo/x".to_owned(),
+                points: scalar_points(&[(-1, 1, 2)]),
+            },
+        ];
+        for draft in invalid {
+            assert!(matches!(
+                draft_payload(&draft, "lead", &[], "n1"),
+                Err(AppError::Rejected(_))
+            ));
+        }
     }
 }

@@ -18,7 +18,7 @@
 ### 非目标
 
 - 不修改 NeumeCore（Lean）仓库，不修改 `conformance/vectors/neumecore.json` 的期望或条数。
-- 不改 Chimera 物理建模声码器内部参数或重写 928 行 `ui/roll/duration.rs` 的音素时长泳道。
+- 不改 Chimera 物理建模声码器内部参数或重写 `ui/roll/duration.rs`（及 `duration/` 子模块）的音素时长泳道。
 - 不改 `PinKind` 枚举变体，不改 `StageNodeSpec.supported_pins` 的 serde 表示，不改工程 JSON `version = 6` 的版本号。
 - 不为「演示效果」在 UI 里伪造一个不影响 PCM 的能量滑块并声称改变了声音。
 
@@ -241,7 +241,7 @@ pub struct ScalarCurveMeta {
 4. **通用标量曲线泳道 `draw_scalar_curve_lane`**：
    - 左侧 gutter 画 `meta.unit_label`；y 轴网格线按 `min_value..=max_value` 均分 4–5 格标数值，`zero_value` 画虚线（参考现有 `parameters.rs` 的网格画法）。
    - 数据源：
-     - 生效曲线：`check.lowered_curve(&meta.channel)`，每个 `(note_id, points)` 将 `(offset_tick, value)` 映射为 `(note.start_tick + offset_tick, coord_to_f64(value))` 画折线；
+     - 生效曲线：`check.lowered_curve(&meta.channel)` 给出的 `(tick, value)` **已是乐谱绝对 tick**（由 `spec.lower` 用 `note.start_tick + offset` 换算，与内置 `lowered_pitch_offsets` 一致），直接映射为 `(tick, coord_to_f64(value))` 画折线；
      - 未生效/冲突 pin 幽灵线：`check.pins` 中 `pin.channel == meta.channel && pin.status != PinStatus::Effective` 的项，画 `pin.scalar_points`（画前先按 `note_id` 找到 `NoteView` 拿 `start_tick`），颜色用淡灰/虚线区分；
      - 当前选中音符的生效曲线控制点：画圆点供拖拽。
    - 坐标换算：严格分数只在 UI 绘制处转 `f64`（`coord_to_f64` 小工具：`value.to_f64()` 可用 `num_traits::ToPrimitive` 在浮点边界调用，禁止进入 pin 数据）。

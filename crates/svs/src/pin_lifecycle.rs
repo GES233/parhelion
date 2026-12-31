@@ -2421,16 +2421,22 @@ mod tests {
                 )),
             }),
             redirect: Arc::new(|_, _, _| None),
-            lower: Arc::new(move |_, _, payload| match payload {
-                PinPayload::PitchOffsetV2(values) => Ok(LoweredPayload::ValuePoints(
-                    channel.to_owned(),
-                    values.clone(),
-                )),
-                _ => Err(LifecycleError::ChannelPayloadMismatch(
-                    channel.to_owned(),
-                    payload.schema(),
-                )),
-            }),
+            lower: Arc::new(
+                move |ctx: &CurveChannelContext<'_>, note_id, payload| match payload {
+                    PinPayload::PitchOffsetV2(values) => {
+                        let note = find_note(&ctx.notes, note_id)
+                            .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))?;
+                        Ok(LoweredPayload::ValuePoints(
+                            channel.to_owned(),
+                            crate::pin::lower_pitch_v2(note.start_tick, values),
+                        ))
+                    }
+                    _ => Err(LifecycleError::ChannelPayloadMismatch(
+                        channel.to_owned(),
+                        payload.schema(),
+                    )),
+                },
+            ),
             merge_bucket: Arc::new(|bucket, target, value| {
                 Ok(assoc_put(bucket, target.to_owned(), value.clone()))
             }),
@@ -2906,15 +2912,22 @@ mod tests {
                 )),
             }),
             redirect: Arc::new(|_, _, _| None),
-            lower: Arc::new(move |_, _, payload| match payload {
-                PinPayload::PitchOffsetV2(values) => {
-                    Ok(LoweredPayload::ValuePoints(id.to_owned(), values.clone()))
-                }
-                _ => Err(LifecycleError::ChannelPayloadMismatch(
-                    id.to_owned(),
-                    payload.schema(),
-                )),
-            }),
+            lower: Arc::new(
+                move |ctx: &CurveChannelContext<'_>, note_id, payload| match payload {
+                    PinPayload::PitchOffsetV2(values) => {
+                        let note = find_note(&ctx.notes, note_id)
+                            .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))?;
+                        Ok(LoweredPayload::ValuePoints(
+                            id.to_owned(),
+                            crate::pin::lower_pitch_v2(note.start_tick, values),
+                        ))
+                    }
+                    _ => Err(LifecycleError::ChannelPayloadMismatch(
+                        id.to_owned(),
+                        payload.schema(),
+                    )),
+                },
+            ),
             merge_bucket: Arc::new(|bucket, target, value| {
                 Ok(assoc_put(bucket, target.to_owned(), value.clone()))
             }),

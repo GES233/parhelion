@@ -3,7 +3,7 @@
 use crate::{AppError, SvsSession, execute_replay_default, map_history_error, map_workspace_error};
 use parhelion::{
     history::HistorySnapshot,
-    pin_lifecycle::{SvsCommand, SvsWorkspace},
+    pin_lifecycle::{SvsCommand, SvsCurveSpec, SvsWorkspace},
 };
 
 pub type SessionArchive = HistorySnapshot<SvsWorkspace, SvsCommand>;
@@ -63,7 +63,20 @@ impl SvsSession {
             };
             state.validate().map_err(map_workspace_error)?;
         }
-        Ok(Self { history })
+        Ok(Self {
+            history,
+            curve_channels: parhelion::pin_lifecycle::default_curve_channels(),
+        })
+    }
+
+    /// 以指定曲线通道注册表恢复存档（先按默认注册表校验历史，再安装自定义通道）。
+    pub fn from_archive_with_channels(
+        archive: SessionArchive,
+        channels: Vec<SvsCurveSpec>,
+    ) -> Result<Self, AppError> {
+        let mut session = Self::from_archive(archive)?;
+        session.set_curve_channels(channels)?;
+        Ok(session)
     }
 }
 

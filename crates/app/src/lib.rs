@@ -19,9 +19,9 @@ pub use archive::SessionArchive;
 pub use parhelion::pin_lifecycle::GenerationGraphRef;
 
 pub use pins::{
-    CurvePoint, DurationSegmentView, LocalPoint, PinCheckReport, PinDraft, PinHost, PinIssueReason,
-    PinIssueView, PinKind, PinStatus, PinUpsert, PinView, RepatchAction, RepatchItemView,
-    RepatchOutcome, RepatchPreview, note_member_index,
+    CurvePoint, DurationSegmentView, LocalPoint, LoweredValuePointBuckets, PinCheckReport,
+    PinDraft, PinHost, PinIssueReason, PinIssueView, PinKind, PinStatus, PinUpsert, PinView,
+    RepatchAction, RepatchItemView, RepatchOutcome, RepatchPreview, note_member_index,
 };
 pub use score_edit::{
     GesturePreview, GestureRequest, HistoryNodeView, InitialTrack, NoteAddress, NoteRetime,
@@ -37,7 +37,10 @@ use parhelion::{
     gestures::GestureError,
     history::{DEFAULT_CHECKPOINT_INTERVAL, DEFAULT_MAX_EDGES, HistoryError},
     pin::PinNote,
-    pin_lifecycle::{LifecycleError, SvsCommand, SvsExtras, SvsHistory, SvsTrack, SvsWorkspace},
+    pin_lifecycle::{
+        LifecycleError, SvsCommand, SvsCurveSpec, SvsExtras, SvsHistory, SvsTrack, SvsWorkspace,
+        default_curve_channels, pin_channel,
+    },
     pitch::Pitch,
     temporal::{coord::Coord, op::Op},
 };
@@ -251,10 +254,29 @@ impl std::error::Error for AppError {}
 /// 会话是应用层唯一持有的编辑状态；界面拿到的是 [`SessionSnapshot`]，提交的是
 /// [`NewNote`] / [`NoteContent`] 这类用例输入。所有修改都以 `expected` 指定的
 /// 历史节点为前提，成功提交后才推进游标。
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct SvsSession {
     history: SvsHistory,
+    curve_channels: Vec<SvsCurveSpec>,
 }
+
+impl PartialEq for SvsSession {
+    fn eq(&self, other: &Self) -> bool {
+        self.history == other.history
+            && self
+                .curve_channels
+                .iter()
+                .map(|spec| &spec.id)
+                .collect::<Vec<_>>()
+                == other
+                    .curve_channels
+                    .iter()
+                    .map(|spec| &spec.id)
+                    .collect::<Vec<_>>()
+    }
+}
+
+impl Eq for SvsSession {}
 
 impl SvsSession {
     /// 新建一个只含空声乐轨的会话。
@@ -272,7 +294,54 @@ impl SvsSession {
         let track = SvsTrack::new(track_id.clone(), TrackKind::Vocal, (), SvsExtras::default());
         let present = workspace.add_track(track).map_err(map_workspace_error)?;
         let history = SvsHistory::new(present, DEFAULT_CHECKPOINT_INTERVAL, DEFAULT_MAX_EDGES);
-        Ok(Self { history })
+        Ok(Self {
+            history,
+            curve_channels: default_curve_channels(),
+        })
+    }
+
+    /// 当前会话注册的曲线通道完整列表（自定义通道 + 内置三通道）。
+    pub fn curve_channels(&self) -> &[SvsCurveSpec] {
+        &self.curve_channels
+    }
+
+    /// 拼接自定义曲线 spec 与默认三通道，供传给 [`Self::set_curve_channels`] 或
+    /// [`Self::from_archive_with_channels`]。
+    pub fn with_custom_curve_channels(custom: Vec<SvsCurveSpec>) -> Vec<SvsCurveSpec> {
+        let mut channels = custom;
+        channels.extend(default_curve_channels());
+        channels
+    }
+
+    /// 替换会话的曲线通道注册表。列表必须是 `with_custom_curve_channels(custom)` 的形状：
+    /// id 非空且不重复，末尾按序保留内置 `pitch` / `pitch_offset` / `duration` 三个通道。
+    pub fn set_curve_channels(&mut self, channels: Vec<SvsCurveSpec>) -> Result<(), AppError> {
+        let mut seen = std::collections::HashSet::new();
+        for spec in &channels {
+            if spec.id.trim().is_empty() {
+                return Err(AppError::Rejected("曲线通道 id 不能为空".to_owned()));
+            }
+            if !seen.insert(spec.id.as_str()) {
+                return Err(AppError::Rejected(format!("曲线通道 id 重复: {}", spec.id)));
+            }
+        }
+        let builtin_ids = [
+            pin_channel::PITCH,
+            pin_channel::PITCH_OFFSET,
+            pin_channel::DURATION,
+        ];
+        let has_builtin_tail = channels.len() >= builtin_ids.len()
+            && channels[channels.len() - builtin_ids.len()..]
+                .iter()
+                .zip(builtin_ids)
+                .all(|(spec, id)| spec.id == id);
+        if !has_builtin_tail {
+            return Err(AppError::Rejected(
+                "曲线注册表必须以默认内置通道 pitch/pitch_offset/duration 结尾；自定义通道请用 with_custom_curve_channels 拼接且不得占用内置 id".to_owned(),
+            ));
+        }
+        self.curve_channels = channels;
+        Ok(())
     }
 
     /// 当前历史游标。

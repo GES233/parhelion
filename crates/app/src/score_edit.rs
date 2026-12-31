@@ -416,7 +416,8 @@ impl SvsSession {
                 .map(|(next, _)| next)
                 .map_err(map_workspace_error)?;
         }
-        workspace = apply_initial_pins(&workspace, &initial_pins, host)?;
+        let curve_channels = parhelion::pin_lifecycle::default_curve_channels();
+        workspace = apply_initial_pins(&workspace, &initial_pins, host, &curve_channels)?;
 
         Ok(Self {
             history: SvsHistory::new(
@@ -424,6 +425,7 @@ impl SvsSession {
                 parhelion::history::DEFAULT_CHECKPOINT_INTERVAL,
                 parhelion::history::DEFAULT_MAX_EDGES,
             ),
+            curve_channels,
         })
     }
 
@@ -757,7 +759,7 @@ impl SvsSession {
         let pins_before = source_track.patches.len();
         let (next_ws, report) = apply_gesture(&self.history.present, &request.to_gesture())
             .map_err(map_gesture_failure)?;
-        let pins_after = inspect_workspace_pins(&next_ws, &track_id, host)?;
+        let pins_after = inspect_workspace_pins(&next_ws, &track_id, host, &self.curve_channels)?;
         let moved_pin_count = match report {
             GestureReport::Merge(report) => report.moved_pins.len(),
             _ => 0,
