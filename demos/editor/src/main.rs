@@ -691,6 +691,7 @@ impl eframe::App for Editor {
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let frame_t0 = std::time::Instant::now();
         self.frame_time = ctx.input(|i| i.time);
         // 跨帧跟踪 IME 组合态，与 egui-winit 的 Enabled/Commit/Disabled 生命周期一致：
         // 防止 Preedit 在上一帧、Enter 在下一帧到达时绕过单帧 Ime 事件检查提前提交歌词。
@@ -731,9 +732,16 @@ impl eframe::App for Editor {
             }
         }
 
+        let cache_t0 = std::time::Instant::now();
         self.refresh_caches();
+        let cache_ms = cache_t0.elapsed().as_secs_f64() * 1000.0;
         self.ui_hit_rects.clear();
+        let snap_t0 = std::time::Instant::now();
         let snapshot = self.controller.session.snapshot();
+        let snap_ms = snap_t0.elapsed().as_secs_f64() * 1000.0;
+        let mut chrome_ms = 0.0;
+        let mut inspector_ms = 0.0;
+        let mut roll_ms = 0.0;
 
         // 固定桌面骨架：同一根 Ui 按精确矩形切分并独立裁剪，杜绝面板互相撑开错位。
         egui::CentralPanel::default()
@@ -748,11 +756,13 @@ impl eframe::App for Editor {
                 let right_rect = chrome.right;
                 let center_rect = chrome.center;
 
+                let t_chrome = std::time::Instant::now();
                 self.draw_top_bar(root, top_rect, ctx, &snapshot);
                 if !is_seq_capture {
                     self.draw_status_bar(root, status_rect, ctx, &snapshot);
                 }
                 self.draw_left_panel(root, left_rect, ctx, &snapshot);
+                chrome_ms = t_chrome.elapsed().as_secs_f64() * 1000.0;
 
                 root.painter().rect_filled(right_rect, 0.0, PANEL_BG);
                 root.painter().line_segment(
@@ -765,7 +775,9 @@ impl eframe::App for Editor {
                         .layout(egui::Layout::top_down(egui::Align::Min)),
                 );
                 right_ui.set_clip_rect(right_rect);
+                let t_inspector = std::time::Instant::now();
                 self.draw_inspector_panel(&mut right_ui, ctx);
+                inspector_ms = t_inspector.elapsed().as_secs_f64() * 1000.0;
 
                 let mut center_ui = root.new_child(
                     egui::UiBuilder::new()
@@ -773,15 +785,19 @@ impl eframe::App for Editor {
                         .layout(egui::Layout::top_down(egui::Align::Min)),
                 );
                 center_ui.set_clip_rect(center_rect);
+                let t_roll = std::time::Instant::now();
                 self.draw_center_workspace(&mut center_ui, ctx);
+                roll_ms = t_roll.elapsed().as_secs_f64() * 1000.0;
             });
 
+        let t_modals = std::time::Instant::now();
         self.draw_modals(ctx);
         self.draw_track_dialog(ctx);
         self.draw_timeline_editor(ctx);
         self.synchronize_render_context();
         self.draw_toast(ctx);
         self.draw_screen_overlays(ctx);
+        let modals_ms = t_modals.elapsed().as_secs_f64() * 1000.0;
 
         // 动画状态在全部 UI 画完之后统一按模拟时间清理，杜绝右栏先画先清导致卷帘跳没。
         let now = self.now_seconds();
@@ -807,6 +823,23 @@ impl eframe::App for Editor {
 
         #[cfg(feature = "demo-harness")]
         Recorder::after_ui(self, ctx);
+
+        let total_ms = frame_t0.elapsed().as_secs_f64() * 1000.0;
+        if total_ms >= 8.0 && std::env::var_os("PARHELION_PERF").is_some() {
+            let note_count: usize = snapshot.tracks.iter().map(|t| t.notes.len()).sum();
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open("parhelion-perf.log")
+            {
+                use std::io::Write as _;
+                let _ = writeln!(
+                    file,
+                    "[perf] total={total_ms:.1}ms | cache={cache_ms:.1} snap={snap_ms:.1} chrome={chrome_ms:.1} inspector={inspector_ms:.1} roll={roll_ms:.1} modals={modals_ms:.1} | tracks={} notes={note_count}",
+                    snapshot.tracks.len()
+                );
+            }
+        }
     }
 
     #[cfg(feature = "demo-harness")]

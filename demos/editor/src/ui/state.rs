@@ -104,7 +104,7 @@ impl GuideState {
         Self {
             card_spotlight: Vec::new(),
             #[cfg(feature = "demo-harness")]
-            guide_panel_visible: true,
+            guide_panel_visible: false,
             hud: OverlayHud::default(),
             sim_time_override: None,
             virtual_playhead_tick: None,

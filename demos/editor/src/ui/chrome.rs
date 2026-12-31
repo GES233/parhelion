@@ -61,19 +61,13 @@ impl Editor {
                 Stroke::new(1.0, BORDER_SUBTLE),
             );
             ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    // 品牌符号与标题
-                    let (logo_rect, _) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), egui::Sense::hover());
+                    ui.add_space(10.0);
+                    // 仅保留简洁图标符号
+                    let (logo_rect, logo_resp) =
+                        ui.allocate_exact_size(Vec2::new(28.0, 28.0), egui::Sense::hover());
                     draw_logo(ui.painter(), logo_rect);
-                    ui.add_space(4.0);
-                    ui.vertical(|ui| {
-                        ui.add_space(5.0);
-                        ui.label(rich_semi("Parhelion", 16.0, TEXT_PRIMARY));
-                    });
-                    if !narrow {
-                        ui.label(rich("· 幻日调声台", 12.0, TEXT_SECONDARY));
-                    }
-                    ui.add_space(8.0);
+                    logo_resp.on_hover_text("Parhelion");
+                    ui.add_space(6.0);
                     ui.separator();
 
                     // 撤销 / 重做（带人类可读下一步说明）
@@ -247,20 +241,22 @@ impl Editor {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(10.0);
-                        ui.menu_button("示例", |ui| {
-                            for scene in DemoScene::ALL {
-                                let label = match scene {
-                                    DemoScene::Studio => "风吹过窗边的云（完整示例）",
-                                    _ => scene.title(),
-                                };
-                                if ui.button(label).clicked() {
-                                    self.load_scene(scene);
-                                    ui.close_menu();
+                        ui.menu_button("更多 ▾", |ui| {
+                            ui.menu_button("示例工程", |ui| {
+                                for scene in DemoScene::ALL {
+                                    let label = match scene {
+                                        DemoScene::Studio => "风吹过窗边的云（完整示例）",
+                                        _ => scene.title(),
+                                    };
+                                    if ui.button(label).clicked() {
+                                        self.load_scene(scene);
+                                        ui.close_menu();
+                                    }
                                 }
-                            }
+                            });
+                            ui.menu_button("生成归档", |ui| self.generated_archive_menu(ui));
+                            ui.menu_button("执行依赖", |ui| self.execution_dependencies_menu(ui));
                         });
-                        ui.menu_button("生成归档", |ui| self.generated_archive_menu(ui));
-                        ui.menu_button("执行依赖", |ui| self.execution_dependencies_menu(ui));
                         // 最右侧：保存 / 打开 / 导出 WAV
                         let export_r = ui.add_enabled(
                             self.playback.player.has_rendered_audio(),

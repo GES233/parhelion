@@ -22,6 +22,12 @@ impl Editor {
         let use_real_peaks = !real_peaks.is_empty()
             && self.preview_node.is_none()
             && self.playback.player.last_start_tick() == 0;
+        let peak_tempo = use_real_peaks.then(|| {
+            let start_tick = self.playback.player.last_start_tick();
+            let display_snap = self.display_snapshot();
+            self.playback_tempo_map_for(&display_snap, start_tick)
+        });
+        let peak_dur = self.playback.player.last_duration_sec().max(0.01);
         let wave_color = Color32::from_rgba_unmultiplied(186, 206, 236, 78);
 
         for note in sorted_notes {
@@ -77,21 +83,20 @@ impl Editor {
                 StrokeKind::Inside,
             );
 
-            if use_real_peaks {
+            if let Some(tempo) = &peak_tempo
+                && r.right() >= geom.left
+                && r.left() <= geom.right
+            {
                 let inner = r.shrink2(Vec2::new(4.0, 5.0));
                 if inner.height() > 6.0 && inner.width() > 4.0 {
                     let wp = tp.with_clip_rect(inner);
                     let bars = ((inner.width() / 4.0).round() as usize).clamp(4, 80);
-                    let start_tick = self.playback.player.last_start_tick();
-                    let display_snap = self.display_snapshot();
-                    let tempo = self.playback_tempo_map_for(&display_snap, start_tick);
                     let t0 = tempo.sec_at_tick(crate::tempo::i64_tick(note.start_tick));
                     let t1 = tempo.sec_at_tick(crate::tempo::i64_tick(note.end_tick));
-                    let dur = self.playback.player.last_duration_sec().max(0.01);
                     for i in 0..bars {
                         let frac = (i as f32 + 0.5) / bars as f32;
                         let t = t0 + (t1 - t0) * f64::from(frac);
-                        let idx = ((t / dur) * real_peaks.len() as f64) as usize;
+                        let idx = ((t / peak_dur) * real_peaks.len() as f64) as usize;
                         let amp = real_peaks.get(idx).copied().unwrap_or(0.0);
                         let half_h = (amp * inner.height() * 0.44).max(0.6);
                         let x = inner.left() + inner.width() * frac;
