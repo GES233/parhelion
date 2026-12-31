@@ -485,6 +485,117 @@ pub fn probe_from_per_note<'a>(
     })
 }
 
+/// 从词表收集某汉字的候选带调拼音：默认音排第一，其余来自词组表里该字出现过的不同读音。
+pub fn polyphone_candidates(ch: char) -> Vec<String> {
+    static CANDS: std::sync::OnceLock<std::collections::BTreeMap<char, Vec<String>>> =
+        std::sync::OnceLock::new();
+    let map = CANDS.get_or_init(|| {
+        let mut sets: std::collections::BTreeMap<char, std::collections::BTreeSet<String>> =
+            std::collections::BTreeMap::new();
+        for text in [
+            include_str!("mandarin_full.tsv"),
+            include_str!("mandarin_builtin.tsv"),
+        ] {
+            for line in text.lines() {
+                let Some((word, py)) = line.split_once('\t') else {
+                    continue;
+                };
+                let chars: Vec<char> = word.chars().collect();
+                let syls: Vec<&str> = py.split(' ').filter(|s| !s.is_empty()).collect();
+                if chars.len() < 2 || chars.len() != syls.len() {
+                    continue;
+                }
+                for (c, s) in chars.into_iter().zip(syls) {
+                    sets.entry(c).or_default().insert(s.to_owned());
+                }
+            }
+        }
+        let zh = load_mandarin_lexicon();
+        let mut out = std::collections::BTreeMap::new();
+        for (ch, set) in sets {
+            let default = zh
+                .read(&ch.to_string())
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            let mut list: Vec<String> = Vec::new();
+            if !default.is_empty() {
+                list.push(default.clone());
+            }
+            for py in set {
+                if !list.contains(&py) {
+                    list.push(py);
+                }
+            }
+            if list.len() > 1 {
+                out.insert(ch, list);
+            }
+        }
+        out
+    });
+    map.get(&ch).cloned().unwrap_or_default()
+}
+
+/// 解析显式音素输入框内容：单个带数字调号或声调符号的拼音音节经 `pinyin_syllable` 转码；
+/// 否则按空格分隔的 IPA 码原样保留（保持既有输入契约）。
+pub fn explicit_phonemes_from_input(text: &str) -> Vec<(String, String)> {
+    let trimmed = text.trim();
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+    if tokens.len() == 1 {
+        let tok = tokens[0];
+        let has_tone_digit = tok.chars().last().is_some_and(|c| ('1'..='5').contains(&c));
+        let has_tone_mark = tok.chars().any(|c| {
+            matches!(
+                c,
+                'ā' | 'á'
+                    | 'ǎ'
+                    | 'à'
+                    | 'ē'
+                    | 'é'
+                    | 'ě'
+                    | 'è'
+                    | 'ī'
+                    | 'í'
+                    | 'ǐ'
+                    | 'ì'
+                    | 'ō'
+                    | 'ó'
+                    | 'ǒ'
+                    | 'ò'
+                    | 'ū'
+                    | 'ú'
+                    | 'ǔ'
+                    | 'ù'
+                    | 'ǖ'
+                    | 'ǘ'
+                    | 'ǚ'
+                    | 'ǜ'
+            )
+        });
+        if has_tone_digit && let Some(codes) = explicit_codes_for_pinyin(tok) {
+            return codes;
+        }
+        if has_tone_mark {
+            let zh = load_mandarin_lexicon();
+            let syls = lyrics_in(tok, &EnglishG2P::new(), zh, Lang::En);
+            if syls.len() == 1 {
+                let s = &syls[0];
+                return s
+                    .onset
+                    .iter()
+                    .chain(std::iter::once(&s.nucleus))
+                    .chain(s.coda.iter())
+                    .map(|seg| ("zh".to_owned(), segment_code(seg)))
+                    .collect();
+            }
+        }
+    }
+    tokens
+        .iter()
+        .map(|code| ("zh".to_owned(), (*code).to_owned()))
+        .collect()
+}
+
 /// 用合法拼音音节生成显式音素覆盖（例如多音字 `chang2` 与 `zhang3`），可直接写入 `NoteContent.explicit_phonemes`。
 pub fn explicit_codes_for_pinyin(py: &str) -> Option<Vec<(String, String)>> {
     let syl = pinyin_syllable(py, py)?;
@@ -692,6 +803,22 @@ mod tests {
             .map(|t| t.code)
             .collect::<Vec<_>>();
         assert_eq!(overridden_codes, solo_codes);
+    }
+
+    #[test]
+    fn polyphone_candidates_and_pinyin_text_input_work() {
+        let cands = polyphone_candidates('乐');
+        assert!(cands.len() >= 2, "expected >=2 readings for 乐: {cands:?}");
+        assert!(cands.contains(&"le4".to_owned()) && cands.contains(&"yue4".to_owned()));
+        assert!(polyphone_candidates('云').len() <= 1);
+
+        let pinyin_codes = explicit_phonemes_from_input("yue4");
+        assert_eq!(pinyin_codes, explicit_codes_for_pinyin("yue4").unwrap());
+        let ipa_codes = explicit_phonemes_from_input("tʂʰ uɑ ŋ");
+        assert_eq!(ipa_codes.len(), 3);
+        assert_eq!(ipa_codes[0].1, "tʂʰ");
+        let tone_mark_codes = explicit_phonemes_from_input("yuè");
+        assert_eq!(tone_mark_codes, explicit_codes_for_pinyin("yue4").unwrap());
     }
 
     #[test]

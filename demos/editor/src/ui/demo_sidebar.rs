@@ -193,7 +193,7 @@ impl Editor {
                     note_long,
                     |s, ctx| {
                         s.select_single("n_chuang");
-                        s.apply_pronunciation("chang2", ctx);
+                        s.set_lyric_and_pronunciation("长", "chang2", ctx);
                     },
                     ctx,
                 );
@@ -203,7 +203,7 @@ impl Editor {
                     note_long,
                     |s, ctx| {
                         s.select_single("n_chuang");
-                        s.apply_pronunciation("zhang3", ctx);
+                        s.set_lyric_and_pronunciation("长", "zhang3", ctx);
                     },
                     ctx,
                 );

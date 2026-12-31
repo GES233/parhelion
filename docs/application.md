@@ -62,7 +62,13 @@ fn demo() -> Result<(), parhelion_app::AppError> {
 
 - `PinHost.digest`：稳定底料摘要函数；
 - `PinHost.voicebank_digest` / `phonology_digest`：可选声库/音系摘要；
-- `PinHost.phonemes`：由 `NoteContent` 映射到内核音素字符串序列的纯闭包；
+- `PinHost.phonemes`：轨道级音素 probe 端口（`TrackPhonemeProbeFn<'a>`，即
+  `Arc<dyn Fn(&str, &[NoteView]) -> TrackPhonemeProbe + Send + Sync>`），参数为 `track_id` 与该轨
+  音符列表，一次返回 `by_note`（按音符 id 的音素码序列）、`failed_notes`（失败原因）与
+  `model_errors`。应用层每次检查预计算一次并复用为内核 `NotePhonemes` oracle：`model_errors`
+  通过内核 `ProbeInput.model_errors` 生成显式 `ModelProbe` 检查项，失败音符上的时长手调判为
+  非生效且原因映射为 `ModelProbe`（不误报音符不存在），其他健康手调照常准入 lowering。
+  probe 由宿主按该轨绑定的引擎/图注入，底料推导本身不运行 G2P；
 - `PinHost.mint_id`：workspace 作用域 patch ID 铸造函数（如 host 的 `WorkspaceScopedMinter`）。
 
 窄用例覆盖：

@@ -175,12 +175,7 @@ impl NoteDraft {
             explicit_phonemes: if self.explicit_text.trim().is_empty() {
                 None
             } else {
-                Some(
-                    self.explicit_text
-                        .split_whitespace()
-                        .map(|code| ("zh".to_owned(), code.to_owned()))
-                        .collect(),
-                )
+                Some(phonetics::explicit_phonemes_from_input(&self.explicit_text))
             },
             melisma_flag: self.melisma,
         }

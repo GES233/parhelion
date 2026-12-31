@@ -321,32 +321,38 @@ impl Editor {
             egui::TextEdit::singleline(&mut draft.explicit_text)
                 .font(mono_font(11.5))
                 .hint_text(rich(
-                    "留空按词典发音；也可填 IPA：tʂʰ uɑ ŋ",
+                    "留空按词典发音；可填拼音如 yue4 或 IPA：tʂʰ uɑ ŋ",
                     10.5,
                     TEXT_MUTED,
                 ))
                 .desired_width(ui.available_width()),
         );
 
-        // 多音字读音快捷切换只对「长」字显示：避免在「云」上误点按钮把歌词改写成「长」。
-        if draft.lyric.trim() == "长" {
-            ui.add_space(3.0);
-            ui.label(rich(
-                "多音字「长」对照：弯音不动、时长待确认",
-                11.0,
-                TEXT_MUTED,
-            ));
-            ui.horizontal(|ui| {
-                if small_button(ui, "读 cháng（长短）", true).clicked() {
+        let lyric_chars: Vec<char> = draft.lyric.trim().chars().collect();
+        if lyric_chars.len() == 1 {
+            let candidates = phonetics::polyphone_candidates(lyric_chars[0]);
+            if candidates.len() > 1 {
+                ui.add_space(3.0);
+                ui.label(rich(
+                    format!("多音字「{}」候选读音 · 写入显式音素不改词", lyric_chars[0]),
+                    11.0,
+                    TEXT_MUTED,
+                ));
+                let can_edit = self.preview_node.is_none();
+                let mut chosen: Option<String> = None;
+                ui.horizontal_wrapped(|ui| {
+                    for py in &candidates {
+                        if small_button(ui, format!("读 {py}"), can_edit).clicked() {
+                            chosen = Some(py.clone());
+                        }
+                    }
+                });
+                if let Some(py) = chosen {
                     self.editing.draft = Some(draft.clone());
-                    self.apply_pronunciation("chang2", ctx);
+                    self.apply_pronunciation(&py, ctx);
                     return;
                 }
-                if small_button(ui, "读 zhǎng（生长）", true).clicked() {
-                    self.editing.draft = Some(draft.clone());
-                    self.apply_pronunciation("zhang3", ctx);
-                }
-            });
+            }
         }
 
         section_divider(ui);

@@ -80,7 +80,30 @@ impl Editor {
         self.editing.draft = self.make_draft(&self.editing.track.clone(), note_id);
     }
 
+    /// 仅覆盖选中音符的读音（写入显式音素），保留音符当前歌词不变。
     pub fn apply_pronunciation(&mut self, pinyin: &str, ctx: &egui::Context) {
+        self.apply_pronunciation_inner(None, pinyin, ctx);
+    }
+
+    #[cfg(feature = "demo-harness")]
+    pub(crate) fn set_lyric_and_pronunciation(
+        &mut self,
+        lyric: &str,
+        pinyin: &str,
+        ctx: &egui::Context,
+    ) {
+        self.apply_pronunciation_inner(Some(lyric.to_owned()), pinyin, ctx);
+    }
+
+    fn apply_pronunciation_inner(
+        &mut self,
+        force_lyric: Option<String>,
+        pinyin: &str,
+        ctx: &egui::Context,
+    ) {
+        if self.preview_node.is_some() {
+            return;
+        }
         let Some(note_id) = self.editing.selected.first().cloned() else {
             return;
         };
@@ -89,7 +112,9 @@ impl Editor {
             return;
         };
         let mut content = note.content();
-        content.lyric = Some("长".to_owned());
+        if let Some(lyric) = force_lyric.as_ref() {
+            content.lyric = Some(lyric.clone());
+        }
         content.explicit_phonemes = phonetics::explicit_codes_for_pinyin(pinyin);
         let result = self.controller.session.update_note(
             self.displayed_pin,
@@ -97,11 +122,12 @@ impl Editor {
             &note_id,
             content,
         );
-        self.report_edit(
-            result,
-            format!("已切换读音为 {pinyin} · 观察弯音与时长 pin 的不同裁决"),
-            ctx,
-        );
+        let msg = if force_lyric.is_some() {
+            format!("已切换读音为 {pinyin} · 观察弯音与时长 pin 的不同裁决")
+        } else {
+            format!("已切换读音为 {pinyin}（写入显式音素，可清空恢复词典）")
+        };
+        self.report_edit(result, msg, ctx);
         self.editing.draft = self.make_draft(&self.editing.track.clone(), &note_id);
     }
 
@@ -272,5 +298,63 @@ impl Editor {
             .selected
             .first()
             .and_then(|id| self.make_draft(&self.editing.track.clone(), id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DemoScene;
+    use crate::app::scenes::scene_session;
+
+    #[test]
+    fn pronunciation_override_preserves_selected_note_lyric_and_is_undoable() {
+        let ctx = egui::Context::default();
+        let session = scene_session(DemoScene::Studio, &Editor::with_audio_mode(true).pin_host());
+        let mut editor = Editor::with_audio_mode(true);
+        editor.install_project(session, "lead".into(), "test.json".into(), true);
+        editor
+            .controller
+            .session
+            .insert_note(
+                editor.controller.session.history_pin(),
+                "lead",
+                parhelion_app::NewNote::new("poly_yue", 20000, 20480, 60),
+            )
+            .unwrap();
+        editor
+            .controller
+            .session
+            .update_note(
+                editor.controller.session.history_pin(),
+                "lead",
+                "poly_yue",
+                parhelion_app::NoteContent {
+                    pitch: 60.into(),
+                    lyric: Some("乐".to_owned()),
+                    explicit_phonemes: None,
+                    melisma_flag: false,
+                },
+            )
+            .unwrap();
+        editor.displayed_pin = editor.controller.session.history_pin();
+        editor.select_single("poly_yue");
+
+        editor.apply_pronunciation("yue4", &ctx);
+        let snap = editor.controller.session.snapshot();
+        let note = snap.track("lead").unwrap().note("poly_yue").unwrap();
+        assert_eq!(note.content.lyric.as_deref(), Some("乐"));
+        assert_eq!(
+            note.content.explicit_phonemes,
+            phonetics::explicit_codes_for_pinyin("yue4")
+        );
+        assert_eq!(editor.editing.draft.as_ref().unwrap().lyric, "乐");
+
+        let pin = editor.controller.session.history_pin();
+        editor.controller.session.undo(pin).unwrap();
+        let undone = editor.controller.session.snapshot();
+        let n2 = undone.track("lead").unwrap().note("poly_yue").unwrap();
+        assert_eq!(n2.content.lyric.as_deref(), Some("乐"));
+        assert!(n2.content.explicit_phonemes.is_none());
     }
 }

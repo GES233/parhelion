@@ -24,7 +24,7 @@ rustup run 1.91.0 cargo clippy --workspace --all-targets --all-features --offlin
 `--offline` 要求依赖已获取，首次构建仍需可用的 crates.io registry。
 
 当前 NeumeCore 向量基线 **721/721**（22 个 suite，来源提交 `809a3e7`），另含 Rust 单元测试、
-20 项应用层集成测试与 `tests/vertical_slice.rs` 的 2 条跨层场景。向量元数据见
+21 项应用层集成测试与 `tests/vertical_slice.rs` 的 2 条跨层场景。向量元数据见
 `conformance/vectors/README.md`，分项条数以各回放测试断言为准（文档不重复抄录易漂移的计数）。
 
 ## 2. 目录与依赖边界
@@ -99,8 +99,9 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 未完成工作：
 
 - **Studio G6 / G7**：见 `demos/editor/graph-plan.md`（G1–G5.7 已完成无头验收，JSON v6 持久化、
-  目标依赖核验、选择性生成归档已接入；G6 的历史画布与工程时间轴变速/变拍编辑已落地，节点/端口
-  连线编辑与 G7 DiffSinger 待做；GUI 与声卡人工验证待做）。编辑器功能与工具链用法见
+  目标依赖核验、选择性生成归档已接入；G6 的历史画布与工程时间轴变速/变拍编辑已落地，DAG 算子注册、
+  节点 `params`/`Edit::Parameter` 参数手势与 G2P 独立 Step（含 pin 轨道级 probe 归图）已落地
+  （`chimera-refactor` 前置），节点/端口连线编辑 UI 与 G7 DiffSinger 待做；GUI 与声卡人工验证待做）。编辑器功能与工具链用法见
   `demos/editor/README.md`（独立 workspace，可用 Chimera 物理建模多轨试听与 48kHz WAV 导出，
   支持 IME 改词与 `--gallery` / `--play-ctl` 确定性回读）。
 

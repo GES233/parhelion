@@ -1,7 +1,16 @@
-# G2P 独立 DAG Step 与声库参数手势统一施工方案（chimera-refactor 前置）
+# G2P 独立 DAG Step 与声库参数手势统一（chimera-refactor 前置）
 
-> 状态：已按所有者意见收敛（方案甲 + 参数手势统一），在独立分支 `refactor/g2p-dag-step` 推进，
-> 作为后续 `chimera-refactor` 的前置。
+> 状态：**已按本方案在独立分支 `refactor/g2p-dag-step` 落地**（方案文档 `3f4b6b7`、Commit A `981d8c2`、
+> Commit B `606aad5`，及多音字 UI 与文档收尾提交），作为后续 `chimera-refactor` 的前置。
+> §1 为施工前现状核对快照（用于理解动机），当前行为以代码、`demos/editor/README.md` 与
+> `docs/application.md` 为准。
+>
+> 落地接口与下文设计的两处命名差异（以代码为准）：
+> - `PinHost.phonemes` 字段类型为别名 `TrackPhonemeProbeFn<'a>`（内部为
+>   `Arc<dyn Fn(&str, &[NoteView]) -> TrackPhonemeProbe + Send + Sync + 'a>`，入参音符用带 id 的 `NoteView`）；
+> - `AcousticAdapter::probe_track_phonemes` 的 `notes` 参数同为 `&[parhelion_app::NoteView]`；
+> - 轨道级 `TrackPhonemeProbe` 除 `model_errors` 外还带 `failed_notes` 表，供 app 层精确把失败音符的
+>   可表达性 `UnknownNote` 标签改写为对应原因的 `ModelProbe`。
 >
 > 核心定位（所有者原话归纳）：**声库决定需要哪些数据、以及数据怎么变成音频的 DAG 声明**；G2P 就是
 > 这份 DAG 里的一步（`Score → Phonemes`），不是编辑器层的全局预处理函数，也不另建通用 G2P provider
@@ -40,7 +49,7 @@
 5. **用户的测试歌不入代码/默认场景**：不自动注入示例、不动用户的歌词 JSON；测试里的字表覆盖断言
    直接用普通字符串字面量写在测试代码中，不读 `target/` 或 `target-port/` 文件。
 
-## 1. 现状关键事实（已核对行号）
+## 1. 现状关键事实（改造前核对快照）
 
 - `AcousticAdapter`（`demos/editor/src/adapter/mod.rs:363-380`）目前只有 `id` / `display_name` /
   `dag_spec` / `extra_inputs` / `voicebank_digest` / `phonology_digest` /
@@ -168,12 +177,13 @@ fn probe_track_phonemes(
    - 一致时调用共享 G2P 纯函数填 `TrackPhonemeProbe`。
 4. **`PinHost` 与 `pins.rs` 适配（`crates/app`）**：
    - 新增 `TrackPhonemeProbe { by_note: BTreeMap<String, Vec<String>>, failed_notes: BTreeMap<String, String>, model_errors: Vec<String> }`
-     （`Clone, Debug, Default, Eq, PartialEq`），加构造函数 `unsupported(track_id, msg)`。
-   - `PinHost.phonemes` 改为 `Arc<dyn Fn(&str, &[NoteContent]) -> TrackPhonemeProbe + Send + Sync>`
-     （参数 `track_id` + 全轨 `NoteContent`）。
-   - `pins.rs` 在原来 5 处构造 `ph` 的作用域入口预计算一次 `probe = (host.phonemes)(track_id, &contents)`，
-     `ph` 从 `probe.by_note` 查表；两处 `ProbeInput::default()` 换为带 `probe.model_errors.clone()` 的
-     `ProbeInput`；对 `failed_notes` 中音符因 `phoneme_length == None` 产生的 `UnknownNote` 类检查项
+     （`Clone, Debug, Default, Eq, PartialEq`），加构造函数 `unsupported(message)`。
+   - `PinHost.phonemes` 改为 `TrackPhonemeProbeFn<'a>`（`Arc<dyn Fn(&str, &[NoteView]) -> TrackPhonemeProbe + Send + Sync + 'a>`），
+     参数为 `track_id` + 全轨 `NoteView` 列表。
+   - `pins.rs` 在原来 5 处构造 `ph` 的作用域入口预计算一次 `probe`（`run_track_probe`），`ph` 从
+     `probe.by_note` 查表；整轨 `strict` 检查的 `ProbeInput` 带 `probe.model_errors`（使 `track_passed`
+     如实为 false 并计入模型 issue），而 `admitted_patches` lowering 的 `checked_probe` 保持空
+     `model_errors`（避免另一音符的歌词错误连坐健康手调）；对 `failed_notes` 中音符因 `phoneme_length == None` 产生的 `UnknownNote` 类检查项
      在映射为 `PinIssueView` 时改写为 `PinIssueReason::ModelProbe(failed_notes[note_id])`（同时不进入
      生效 lowering 集，`track_passed` 为 false）。内核 crate 文件不改。
    - `Editor` / 控制器构造 `PinHost` 时，`phonemes` 闭包捕获当前 `AdapterRegistry`（或各 adapter

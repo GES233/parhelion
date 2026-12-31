@@ -20,7 +20,7 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 
 生成图已支持无界面编辑、变更重放、按目标执行、端口覆盖、缓存与两阶段检查。顶部基底唱法只改当前轨，支持撤销、重做和历史试听；未绑定的轨道沿用工程默认唱法。Chimera 试听、导出与录制共用八节点图。工程 JSON v6 保存完整历史窗口与图版本分支，重开恢复保留窗口内的撤销/分支历史与图绑定。后续验收见[双 DAG 施工计划](graph-plan.md)。
 
-- `src/main.rs` 负责启动与帧编排。`src/app/` 放编辑器状态、会话控制和操作：`state.rs` 组织选区、拖拽、视口、播放、缓存等状态；`controller.rs` 的 `SessionController` 持有会话和轨道生成图档案，桌面端与无头端共用这一实现；`actions/` 下的 `note_actions.rs`、`pin_actions.rs`、`history_actions.rs` 和 `generated_actions.rs` 负责写入与反馈。
+- `src/main.rs` 负责启动与帧编排。`src/app/` 放编辑器状态、会话控制和操作：`state.rs` 组织选区、拖拽、视口、播放、缓存等状态；`controller.rs` 的 `SessionController` 持有会话、轨道生成图档案与 `AdapterRegistry`，桌面端与无头端共用这一实现；`actions/` 下的 `note_actions.rs`、`pin_actions.rs`、`history_actions.rs` 和 `generated_actions.rs` 负责写入与反馈。
 - `src/app/files.rs` 的 `install_project` 统一处理打开 JSON 和确认导入 MIDI 后的状态切换。仅预览时不切换会话。
 - `src/ui/` 放界面层：`theme.rs`、`icons.rs` 提供视觉 token 与图标，`chrome.rs`、`sidebar.rs` 是顶栏与侧栏，`roll/` 是钢琴卷帘（`roll/canvas.rs` 组织图层，`canvas/layers.rs` 只读绘制，`canvas/pointer.rs` 处理输入），`inspector/` 分开属性、对账列表、单项和页脚，`note_strip.rs` 是历史卡片与音轨概览共用的音符条带预览组件，`curve_channels.rs` 是自定义标量曲线的元数据注册表、spec 工厂与通用泳道。
 - `src/audio/` 放声乐与音频：`mix.rs` 离线混音，`synth.rs` 合成与播放，`curve.rs` 音高曲线求值，`phonetics.rs` 歌词与音素桥接。
@@ -58,7 +58,9 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   「按比例收进音符时长」多笔也只落一条历史边，验证按钮只读不改数据（对账验证/收进会先刷新缓存）；
   痊愈后有真 A/B 对比；
 - 右侧属性面板：音高数值、`-1/+1` 与连音延续即时生效（数值拖动松手一次写入），歌词在回车或失焦时提交，
-  显式音素可手动应用；音素时长用可点选的音素标签直接切换目标段，以毫秒拖动、松手生效（旁显对应拍数），
+  显式音素可填 IPA（如 `tʂʰ uɑ ŋ`）或单个带调拼音（如 `yue4`、`yuè`）手动应用；多音字给出通用候选
+  拼音按钮（默认音 + 词组表出现过的读音），点击只写入显式音素覆盖，**不改写歌词字**，清空即恢复词表发音；
+  音素时长用可点选的音素标签直接切换目标段，以毫秒拖动、松手生效（旁显对应拍数），
   按对应拍数换算毫秒；头部不展示内部音符 ID；
 - 历史分支：点「历史」查看版本派生关系，拖动画布浏览，点「定位当前」回到编辑位置。
   同一父版本派生的分支分行展示，历史窗口压缩后允许多个起点。点击卡片只读预览快照（左栏同步快照音符数与手调
@@ -68,6 +70,8 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   checkpoint、身份墓碑及原签名手调；收集所有历史分支引用的图，当前已撤销绑定或轨道也不遗漏。
   无需声库即可打开并继续编辑，不调用推理、音素、摘要或 ID 分配端口；手调有效性留待显式检查。
   默认图与各节点的版本、内容摘要也一并保存；未发布旧格式明确拒绝，不做迁移。沿用内核历史窗口，不恢复此前已被压缩淘汰的历史；
+  图节点参数统一走 `StageNodeSpec.params` 与 G1 `Edit::Parameter`：算子声明并校验参数 schema（未知参数或非法值
+  在提交前拒绝、不落历史边），顶栏「声道体格」与「基底唱法」两个下拉都修改当前轨图并各落一条可撤销历史边；
   顶栏 `BPM` 修改 tick 0 初始速度，拖动时只预览数值，松手（或输入回车/失焦）一次写入内核全局速度轨（1 次拖动 = 1 步可撤销 History）；
   顶栏拍号按钮（显示当前位置拍号，如 `4/4`）打开「速度与拍号 · 工程时间轴」窗口，按 tick 增删改分段速度、按小节号增删改拍号；
   标尺按当前拍号绘制小节线/小节号/拍刻度并标出拍号与速度变化点；试听与 WAV 导出共用分段速度映射，音符 tick 不因变速/变拍重写；
@@ -84,8 +88,18 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 - 歌声试听与混音：点击「试听」或 `Space` 用 Chimera 物理建模声道在后台分轨合成所有声乐轨
   并做立体声混音（主唱居中，和声偏左 + Haas 拉宽与房间混响），支持女声/男声/童声、基底
   唱法与试听倍率切换、随时取消；「导出 WAV」写出最近一次渲染的 **48kHz 立体声 PCM16 WAV**。
-  默认内置示例词典，可用环境变量 `CHIMERA_MANDARIN_DICT` 指定完整普通话词典；无音频输出
-  设备时仍完成 PCM 渲染并提示，可正常导出 WAV。
+
+- **G2P Step 与普通话词表**：歌词 → 音素是默认 DAG 的独立节点 `chimera.phonemize`（`Score → Phonemes`），
+  算子由 `ChimeraAdapter::register_stages` 提供（各引擎节点算子注册到 `AdapterRegistry`，不再由中央
+  `match` 写死）。Chimera G2P 内嵌 mozillazg `pinyin-data` / `phrase-pinyin-data` 全量词表（26,712 个单字 +
+  8,941 个多音词组，MIT 许可，见 `src/audio/MANDARIN-PINYIN-LICENSE.txt`），后叠加
+  `mandarin_builtin.tsv`（保留示例曲默认音），再叠加 `CHIMERA_MANDARIN_DICT` 外部词典（进程内固定，
+  修改后需重启）。连续汉字按词组最长匹配做跨音符多音字消歧，严格 1 音符 1 音节，显式音素优先级最高；
+  上下文取自未按播放起点裁剪的完整轨音符，从句中点试听与从头播同一字读音一致。时长 pin 的音素 probe
+  与 G2P Step 共用同一实现并跟随当前轨图实例。**词典未收录的汉字显式报错**（pin 检查出 `ModelProbe`
+  且不生效，试听 G2P 阶段报错不产 PCM），不再静默唱 `a`；多音字仅改变读音不改 pin 底料 schema，
+  词典或 G2P 版本戳变化经窄化的 `phonology_digest` 显式触发复核/repatch（无关代码重编译不再改变
+  `phonology_digest` / `voicebank_digest`，旧依赖锁定的图节点仍需在「执行依赖」显式确认）。
 
 字体：内嵌 Inter、JetBrains Mono、Noto Sans SC 的 OFL 子集（`assets/fonts/` 附许可），
 额外汉字与 IPA 扩展字符回退到宿主系统字体。`PARHELION_FONT` 可指定额外 CJK 字体路径；
