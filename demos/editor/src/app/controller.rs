@@ -25,10 +25,21 @@ impl SessionController {
         registry
             .register(Arc::new(ChimeraAdapter::new()))
             .map_err(|err| AppError::InvariantViolation(format!("默认引擎注册失败: {err}")))?;
+        Self::with_adapters(session, registry)
+    }
 
+    pub(crate) fn with_adapters(
+        session: SvsSession,
+        adapters: AdapterRegistry,
+    ) -> Result<Self, AppError> {
+        if adapters.default_adapter().is_none() {
+            return Err(AppError::InvariantViolation(
+                "AdapterRegistry 至少需要注册一个声学引擎".into(),
+            ));
+        }
         Ok(Self {
             track_graphs: Default::default(),
-            adapters: registry,
+            adapters,
             session,
         })
     }

@@ -426,6 +426,14 @@ impl AdapterRegistry {
         self.adapters.get(id).cloned()
     }
 
+    pub fn default_id(&self) -> Option<&'static str> {
+        self.adapters.keys().next().copied()
+    }
+
+    pub fn default_adapter(&self) -> Option<Arc<dyn AcousticAdapter>> {
+        self.adapters.values().next().cloned()
+    }
+
     pub fn build_stage_registry(
         &self,
         job: &crate::pipeline::RenderJob,

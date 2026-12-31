@@ -1,6 +1,5 @@
 use super::SessionController;
 use crate::adapter::AcousticAdapter;
-use crate::adapter::chimera::ChimeraAdapter;
 use crate::adapter::graph::{
     Edit, GraphInstance,
     archive::{GraphArchive, Template},
@@ -8,8 +7,24 @@ use crate::adapter::graph::{
 use crate::pipeline::PitchEngineKind;
 use parhelion_app::{AppError, EditOutcome, HistoryPin, TrackView};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 impl SessionController {
+    pub(crate) fn adapter_for_track(
+        &self,
+        track_id: &str,
+    ) -> Result<Arc<dyn AcousticAdapter>, String> {
+        let provider = self.track_provider_for(track_id);
+        self.adapters
+            .get(&provider)
+            .or_else(|| self.adapters.default_adapter())
+            .ok_or_else(|| format!("未找到轨道 {track_id} 对应的声学引擎：{provider}"))
+    }
+
+    pub(crate) fn default_graph_for_track(&self, track_id: &str) -> Result<GraphInstance, String> {
+        self.adapter_for_track(track_id)?.dag_spec().instantiate()
+    }
+
     /// Replace a template in one graph revision; the source template and old branches remain intact.
     pub(crate) fn replace_template(
         &mut self,
@@ -22,15 +37,12 @@ impl SessionController {
         let track = snapshot.track(id).ok_or_else(|| AppError::TrackNotFound {
             track_id: id.into(),
         })?;
-        let current = self
-            .graph_for(track)
-            .map_err(AppError::Rejected)?
-            .unwrap_or(
-                ChimeraAdapter::new()
-                    .dag_spec()
-                    .instantiate()
-                    .map_err(AppError::Rejected)?,
-            );
+        let current = match self.graph_for(track).map_err(AppError::Rejected)? {
+            Some(graph) => graph,
+            None => self
+                .default_graph_for_track(id)
+                .map_err(AppError::Rejected)?,
+        };
         let mut edits: Vec<_> = current
             .spec()
             .stages
@@ -83,15 +95,12 @@ impl SessionController {
         let track = snapshot.track(id).ok_or_else(|| AppError::TrackNotFound {
             track_id: id.into(),
         })?;
-        let mut candidate = self
-            .graph_for(track)
-            .map_err(AppError::Rejected)?
-            .unwrap_or_else(|| {
-                ChimeraAdapter::new()
-                    .dag_spec()
-                    .instantiate()
-                    .expect("default chimera graph instantiates")
-            });
+        let mut candidate = match self.graph_for(track).map_err(AppError::Rejected)? {
+            Some(graph) => graph,
+            None => self
+                .default_graph_for_track(id)
+                .map_err(AppError::Rejected)?,
+        };
         candidate
             .commit(edits.clone())
             .map_err(AppError::Rejected)?;
@@ -112,7 +121,7 @@ impl SessionController {
                 .unwrap_or(0)
                 .checked_add(1)
                 .ok_or_else(|| AppError::Rejected("生成图身份耗尽".into()))?;
-            let adapter = ChimeraAdapter::new();
+            let adapter = self.adapter_for_track(id).map_err(AppError::Rejected)?;
             GraphArchive::new(
                 graph_id,
                 Template {
@@ -144,11 +153,7 @@ impl SessionController {
     ) -> Result<(crate::adapter::StageNodeSpec, PitchEngineKind), String> {
         let graph = match self.graph_for(track)? {
             Some(graph) => graph,
-            None => {
-                static TEMPLATE: std::sync::LazyLock<Result<GraphInstance, String>> =
-                    std::sync::LazyLock::new(|| ChimeraAdapter::new().dag_spec().instantiate());
-                TEMPLATE.clone()?
-            }
+            None => self.default_graph_for_track(&track.id)?,
         };
         let node = graph
             .spec()
@@ -170,7 +175,12 @@ impl SessionController {
         self.track_graphs
             .get(track_id)
             .map(|archive| archive.provider().to_owned())
-            .unwrap_or_else(|| "chimera.physical".to_owned())
+            .unwrap_or_else(|| {
+                self.adapters
+                    .default_id()
+                    .unwrap_or("chimera.physical")
+                    .to_owned()
+            })
     }
 
     pub(crate) fn set_node_parameters(
@@ -234,6 +244,7 @@ impl SessionController {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapter::chimera::ChimeraAdapter;
     use parhelion_app::{NewNote, PinDraft, PinHost, SvsSession};
 
     #[test]

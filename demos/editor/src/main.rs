@@ -564,6 +564,7 @@ impl Editor {
                 let provider = providers
                     .get(track_id)
                     .map(String::as_str)
+                    .or_else(|| adapters.default_id())
                     .unwrap_or("chimera.physical");
                 let Some(adapter) = adapters.get(provider) else {
                     return parhelion_app::TrackPhonemeProbe::unsupported(format!(

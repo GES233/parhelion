@@ -3,17 +3,20 @@ use project::generated::Fact;
 
 impl Editor {
     pub(crate) fn execution_dependencies_menu(&mut self, ui: &mut egui::Ui) {
-        use crate::adapter::{AcousticAdapter, chimera::ChimeraAdapter, dependencies, graph::Edit};
+        use crate::adapter::{dependencies, graph::Edit};
         let snapshot = self.display_snapshot();
         let Some(track) = snapshot.track(&self.editing.track) else {
             return;
         };
         let graph = match self.controller.graph_for(track) {
             Ok(Some(graph)) => graph,
-            Ok(None) => ChimeraAdapter::new()
-                .dag_spec()
-                .instantiate()
-                .expect("built-in graph"),
+            Ok(None) => match self.controller.default_graph_for_track(&track.id) {
+                Ok(graph) => graph,
+                Err(error) => {
+                    ui.label(error);
+                    return;
+                }
+            },
             Err(error) => {
                 ui.label(error);
                 return;
@@ -71,11 +74,18 @@ impl Editor {
             )
             .clicked()
         {
-            let template = ChimeraAdapter::new().dag_spec();
-            let result =
-                self.controller
-                    .replace_template(snapshot.history_pin, &track.id, &template);
-            self.report_edit(result, "已记录模板更换；原分支仍可重访");
+            match self.controller.adapter_for_track(&track.id) {
+                Ok(adapter) => {
+                    let template = adapter.dag_spec();
+                    let result = self.controller.replace_template(
+                        snapshot.history_pin,
+                        &track.id,
+                        &template,
+                    );
+                    self.report_edit(result, "已记录模板更换；原分支仍可重访");
+                }
+                Err(error) => self.flash(error, StatusKind::Error),
+            }
         }
     }
 

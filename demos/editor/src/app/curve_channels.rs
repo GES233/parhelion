@@ -221,10 +221,12 @@ impl EditorApp {
             .unwrap_or_else(|| kind.label().to_owned())
     }
 
-    /// 当前激活声学引擎（桌面端固定 Chimera）声明消费的自定义曲线通道列表。
+    /// 当前激活轨道对应声学引擎声明消费的自定义曲线通道列表。
     pub(crate) fn current_engine_supported_curve_channels(&self) -> Vec<String> {
-        use crate::adapter::AcousticAdapter;
-        crate::adapter::chimera::ChimeraAdapter::new().supported_curve_channels()
+        self.controller
+            .adapter_for_track(&self.editing.track)
+            .map(|adapter| adapter.supported_curve_channels())
+            .unwrap_or_default()
     }
 
     /// 在替换 `session`（`install_project` / `load_scene`）后把宿主自定义 specs 装回会话。
