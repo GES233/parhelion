@@ -27,6 +27,9 @@ impl Editor {
         self.files.generated_dirty = false;
         let host = self.pin_host();
         self.controller.session = scene_session(scene, &host);
+        if let Err(error) = self.restore_custom_curve_channels() {
+            self.set_status(error, StatusKind::Error);
+        }
         self.controller.track_graphs.clear();
         self.scene = scene;
         self.editing.track = "lead".to_owned();

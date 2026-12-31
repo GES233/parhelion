@@ -9,7 +9,10 @@ impl Editor {
         check
             .pins
             .iter()
-            .find(|p| p.note_id == note_id && p.kind == PinKind::PitchOffset)
+            .find(|p| {
+                p.note_id == note_id
+                    && p.channel == parhelion::pin_lifecycle::pin_channel::PITCH_OFFSET
+            })
             .map(|p| p.points.clone())
             .unwrap_or_default()
     }

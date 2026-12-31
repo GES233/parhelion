@@ -1,5 +1,19 @@
 use crate::*;
 
+/// 「按比例收进音符时长」只收集内置 `pitch_offset` 通道的 Inapplicable pin；
+/// 自定义曲线即使越界（Inapplicable）也不混入批次（应用层同样只允许 `pitch_offset`）。
+pub(crate) fn rescalable_pitch_pin_ids(check: &parhelion_app::PinCheckReport) -> Vec<String> {
+    check
+        .pins
+        .iter()
+        .filter(|p| {
+            p.status == PinStatus::Inapplicable
+                && p.channel == parhelion::pin_lifecycle::pin_channel::PITCH_OFFSET
+        })
+        .map(|p| p.id.clone())
+        .collect()
+}
+
 impl Editor {
     pub fn apply_pitch_preset(&mut self, kind: &str, ctx: &egui::Context) {
         let Some(note_id) = self.editing.selected.first().cloned() else {
@@ -188,7 +202,17 @@ impl Editor {
         }
     }
 
-    pub fn rescale_all_degraded(&mut self, ctx: &egui::Context) {
+    /// 按精确 `channel` 卸载某音符的一笔手调（不影响同音符其他通道）；一次调用至多一条历史边。
+    pub(crate) fn discard_channel_pin(
+        &mut self,
+        track_id: &str,
+        note_id: &str,
+        channel: &str,
+        ctx: &egui::Context,
+    ) {
+        if self.preview_node.is_some() {
+            return;
+        }
         self.refresh_caches();
         let ids: Vec<String> = self
             .cache
@@ -198,10 +222,33 @@ impl Editor {
                 check
                     .pins
                     .iter()
-                    .filter(|p| p.status == PinStatus::Inapplicable)
+                    .filter(|p| p.note_id == note_id && p.channel == channel)
                     .map(|p| p.id.clone())
                     .collect()
             })
+            .unwrap_or_default();
+        if ids.is_empty() {
+            return;
+        }
+        let label = self.pin_display_label(channel, parhelion_app::PinKind::PitchOffset);
+        let result =
+            self.controller
+                .session
+                .discard_pins(self.displayed_pin, track_id, &ids, "discard_pin");
+        self.report_edit(result, format!("已移除「{label}」手调（可撤销）"), ctx);
+        self.refresh_caches();
+    }
+
+    pub fn rescale_all_degraded(&mut self, ctx: &egui::Context) {
+        if self.preview_node.is_some() {
+            return;
+        }
+        self.refresh_caches();
+        let ids: Vec<String> = self
+            .cache
+            .check_cache
+            .as_ref()
+            .map(rescalable_pitch_pin_ids)
             .unwrap_or_default();
         if ids.is_empty() {
             return;

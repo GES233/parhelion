@@ -2,7 +2,11 @@ use crate::*;
 
 fn pin_model_json(pin: &parhelion_app::PinView) -> Option<serde_json::Value> {
     let (kind, duration) = match pin.kind {
-        parhelion_app::PinKind::PitchOffset => ("pitch_offset", serde_json::Value::Null),
+        parhelion_app::PinKind::PitchOffset
+            if pin.channel == parhelion::pin_lifecycle::pin_channel::PITCH_OFFSET =>
+        {
+            ("pitch_offset", serde_json::Value::Null)
+        }
         parhelion_app::PinKind::ScorePitch => ("score_pitch", serde_json::Value::Null),
         parhelion_app::PinKind::Duration => {
             let seg = pin.durations.first()?;
@@ -11,7 +15,7 @@ fn pin_model_json(pin: &parhelion_app::PinView) -> Option<serde_json::Value> {
                 serde_json::json!([seg.index, seg.duration_tick]),
             )
         }
-        parhelion_app::PinKind::PitchCurve | parhelion_app::PinKind::ModelOutput => return None,
+        _ => return None,
     };
     Some(serde_json::json!({
         "note_id": pin.note_id,
@@ -142,7 +146,12 @@ impl Editor {
             "px_per_tick": geom.px_per_tick,
             "top_pitch_f": self.top_pitch_f(),
             "token_timings": self.cache.token_timing_map,
-            "bottom_lane": format!("{:?}", self.panels.bottom_lane),
+            "bottom_lane": match &self.panels.bottom_lane {
+                BottomLane::PitchOffset => "PitchOffset".to_owned(),
+                BottomLane::Duration => "Duration".to_owned(),
+                BottomLane::Hidden => "Hidden".to_owned(),
+                BottomLane::Custom(channel) => format!("custom:{channel}"),
+            },
             "phoneme_ipa_mode": self.panels.phoneme_ipa_mode,
             "ui_rects": self.ui_hit_rects.iter().map(|(k, r)| (k.clone(), [r.min.x, r.min.y, r.max.x, r.max.y])).collect::<std::collections::BTreeMap<_, _>>(),
             "notes": notes,

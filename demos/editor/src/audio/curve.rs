@@ -5,6 +5,7 @@
 //! （逐笔通过严格检查后准入生效的手调），未生效 pin 只画幽灵虚线。
 
 use chimera::phonetics::sing::midi_to_hz;
+use parhelion::temporal::coord::Coord;
 use parhelion_app::{CurvePoint, LocalPoint, NoteView};
 
 use crate::pipeline::{LEAD_IN_SEC, PitchCurve, PitchEngineKind, TimelineNote};
@@ -216,6 +217,50 @@ pub fn pchip_eval(points: &[(f64, f32)], t: f64) -> f32 {
     let h01 = -2.0 * s3 + 3.0 * s2;
     let h11 = s3 - s2;
     (h00 * y0 + h10 * span * m[idx] + h01 * y1 + h11 * span * m[idx + 1]) as f32
+}
+
+/// 将自定义标量曲线 `lowered_curve(channel)` 的 `(乐谱绝对 tick, 精确 Coord 值)` 点列
+/// 栅格化为与 `frame_times_sec` 对齐的逐帧采样值。
+///
+/// - `points` 为空（或映射后无有限时刻点）时逐帧返回 `None`；
+/// - 多点先经 `tick_to_sec` 转为秒、按秒排序并对同秒点去重，再复用 [`pchip_eval`] 做单调三次插值；
+/// - 单点保持常量；超出首尾点时刻夹紧到端点值；
+/// - 精确 `Coord` 只在采样边界转 `f32`，逐帧结果保证有限、无 `NaN`（非有限帧时刻返回 `None`）。
+///   本函数不指定时间换算模型，调用方应传入与试听管线一致的 `tick_to_sec`（如经 warp 的映射）。
+#[allow(dead_code)] // 宿主/引擎接线端口：当前 Chimera 默认不消费自定义通道，由引擎接入时使用。
+pub fn sample_scalar_curve_frames(
+    points: &[(i64, Coord)],
+    tick_to_sec: &dyn Fn(i64) -> f64,
+    frame_times_sec: &[f64],
+) -> Vec<Option<f32>> {
+    if points.is_empty() {
+        return vec![None; frame_times_sec.len()];
+    }
+    let coord_f64 = |c: &Coord| {
+        let n = c.numer().to_string().parse::<f64>().unwrap_or(f64::NAN);
+        let d = c.denom().to_string().parse::<f64>().unwrap_or(f64::NAN);
+        n / d
+    };
+    let mut mapped: Vec<(f64, f32)> = points
+        .iter()
+        .map(|(tick, value)| (tick_to_sec(*tick), coord_f64(value) as f32))
+        .filter(|(t, v)| t.is_finite() && v.is_finite())
+        .collect();
+    mapped.sort_by(|a, b| a.0.total_cmp(&b.0));
+    mapped.dedup_by(|a, b| a.0 == b.0);
+    if mapped.is_empty() {
+        return vec![None; frame_times_sec.len()];
+    }
+    frame_times_sec
+        .iter()
+        .map(|&t| {
+            if !t.is_finite() {
+                return None;
+            }
+            let v = pchip_eval(&mapped, t);
+            v.is_finite().then_some(v)
+        })
+        .collect()
 }
 
 /// 音符内的手调半音偏移：字首平滑渐入、点间 PCHIP 精确过点，末点后保持末点偏移，
@@ -522,6 +567,70 @@ mod tests {
         let l = offset_value_at(&tr, end_note - 1e-4);
         let r = offset_value_at(&tr, end_note + 1e-4);
         assert!((l - r).abs() < 0.01, "boundary jump: left={l} right={r}");
+    }
+
+    fn c(v: i64, d: i64) -> Coord {
+        Coord::new(num_bigint::BigInt::from(v), num_bigint::BigInt::from(d))
+    }
+
+    #[test]
+    fn scalar_frames_empty_points_returns_none_for_every_frame() {
+        let out = sample_scalar_curve_frames(&[], &|t| t as f64 * 0.01, &[0.0, 1.0, 2.5]);
+        assert_eq!(out, vec![None, None, None]);
+    }
+
+    #[test]
+    fn scalar_frames_single_point_holds_constant_everywhere() {
+        let pts = vec![(480, c(3, 4))];
+        let out = sample_scalar_curve_frames(&pts, &|t| t as f64 / 480.0, &[-1.0, 0.5, 1.0, 9.0]);
+        for v in out {
+            assert!((v.unwrap() - 0.75).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn scalar_frames_clamps_before_first_and_after_last_point() {
+        // 故意乱序给点，验证内部按 tick_to_sec 排序。
+        let pts = vec![(960, c(3, 1)), (0, c(-1, 1)), (480, c(1, 1))];
+        let map = |t: i64| t as f64 / 480.0; // 0s, 1s, 2s
+        let out = sample_scalar_curve_frames(&pts, &map, &[-0.5, 0.0, 2.0, 5.0]);
+        assert!((out[0].unwrap() + 1.0).abs() < 1e-6);
+        assert!((out[1].unwrap() + 1.0).abs() < 1e-6);
+        assert!((out[2].unwrap() - 3.0).abs() < 1e-6);
+        assert!((out[3].unwrap() - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn scalar_frames_pchip_monotone_through_nodes_and_finite_no_nan() {
+        let pts = vec![
+            (0, c(0, 1)),
+            (480, c(1, 2)),
+            (960, c(3, 4)),
+            (1440, c(2, 1)),
+        ];
+        let map = |t: i64| t as f64 / 480.0; // nodes at 0, 1, 2, 3 sec
+        let times: Vec<f64> = (0..=300)
+            .map(|i| -0.5 + f64::from(i) * (4.0 / 300.0))
+            .collect();
+        let out = sample_scalar_curve_frames(&pts, &map, &times);
+        for v in &out {
+            assert!(v.is_some_and(|x| x.is_finite()), "non-finite frame sample");
+        }
+        // 经过节点时刻附近精确命中节点值（含 0.5/0.75/2.0）。
+        for (t, expected) in [(0.0, 0.0), (1.0, 0.5), (2.0, 0.75), (3.0, 2.0)] {
+            let got = sample_scalar_curve_frames(&pts, &map, &[t])[0].unwrap();
+            assert!(
+                (got - expected).abs() < 1e-5,
+                "node {t}: {got} != {expected}"
+            );
+        }
+        // 0..=1s 单调不减区间不 overshoot、单调递增。
+        let mono_times: Vec<f64> = (0..=200).map(|i| f64::from(i) / 200.0).collect();
+        let mono = sample_scalar_curve_frames(&pts, &map, &mono_times);
+        for pair in mono.windows(2) {
+            assert!(pair[1].unwrap() >= pair[0].unwrap() - 1e-6);
+            assert!(pair[0].unwrap() >= -1e-6 && pair[1].unwrap() <= 0.5 + 1e-6);
+        }
     }
 
     #[test]

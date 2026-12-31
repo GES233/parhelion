@@ -365,6 +365,11 @@ pub trait AcousticAdapter: Send + Sync {
     fn extra_inputs(&self) -> Vec<ExtraInputSpec>;
     fn voicebank_digest(&self) -> Option<String>;
     fn phonology_digest(&self) -> Option<String>;
+    /// 引擎声明消费的自定义标量曲线通道 id 列表；默认不消费任何自定义通道。
+    /// 只用于宿主 UI 标注与引擎接线参考，不进入 `StageNodeSpec` 序列化或生成归档哈希。
+    fn supported_curve_channels(&self) -> Vec<String> {
+        Vec::new()
+    }
     fn render_waveform(
         &self,
         request: &RenderRequest,

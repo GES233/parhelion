@@ -453,7 +453,7 @@ impl HeroDirector {
                 if self.once("draw_stroke_commit_check", f == draw_end_f + 4) {
                     let c0 = self.live_check(editor);
                     let has_pitch_pin = c0.pins.iter().any(|p| {
-                        p.kind == parhelion_app::PinKind::PitchOffset
+                        p.channel == parhelion::pin_lifecycle::pin_channel::PITCH_OFFSET
                             && p.status == PinStatus::Effective
                     });
                     if !has_pitch_pin {

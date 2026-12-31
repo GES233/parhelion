@@ -34,8 +34,13 @@ impl Editor {
             .corner_radius(cr(6.0))
             .inner_margin(egui::Margin::symmetric(10, 8));
 
+        let custom_pv = pin_view
+            .as_ref()
+            .filter(|p| is_custom_scalar_pin(p))
+            .cloned();
         let mut toggle_clicked = false;
         let mut start_explain = false;
+        let mut remove_custom_clicked = false;
         let mut target_note_id = item.note_id.clone();
         let shown = frame.show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -61,8 +66,12 @@ impl Editor {
                 } else {
                     ui.allocate_exact_size(Vec2::new(22.0, 20.0), Sense::hover());
                 }
+                let item_channel = pin_view.as_ref().map(|p| p.channel.as_str()).unwrap_or("");
                 ui.label(rich_semi(
-                    format!("{} · 「{target_lyric}」", item.kind.label()),
+                    format!(
+                        "{} · 「{target_lyric}」",
+                        self.pin_display_label(item_channel, item.kind)
+                    ),
                     13.0,
                     TEXT_PRIMARY,
                 ));
@@ -91,7 +100,7 @@ impl Editor {
                 let why = pv
                     .reasons
                     .iter()
-                    .map(reason_short_zh)
+                    .map(|r| reason_short_zh(r, &pv.channel))
                     .collect::<Vec<_>>()
                     .join("；");
                 ui.add(egui::Label::new(rich(format!("原因：{why}"), 11.0, TEXT_SECONDARY)).wrap());
@@ -107,7 +116,81 @@ impl Editor {
 
             ui.add_space(3.0);
 
-            match item.action {
+            if let Some(pv) = &custom_pv {
+                    ui.label(rich_mono(format!("通道：{}", pv.channel), 10.5, TEXT_SECONDARY));
+                    ui.label(rich(
+                        format!("{} 个控制点 · 字内偏移", pv.scalar_points.len()),
+                        11.5,
+                        TEXT_PRIMARY,
+                    ));
+                    match item.action {
+                        RepatchAction::Keep => {
+                            if !pv.scalar_points.is_empty() {
+                                let mut offs: Vec<String> = pv
+                                    .scalar_points
+                                    .iter()
+                                    .take(4)
+                                    .map(|(off, _)| off.to_string())
+                                    .collect();
+                                if pv.scalar_points.len() > 4 {
+                                    offs.push(format!("…共{}点", pv.scalar_points.len()));
+                                }
+                                ui.label(rich(
+                                    format!("位置：{} tick", offs.join(" / ")),
+                                    11.5,
+                                    TEXT_PRIMARY,
+                                ));
+                            }
+                            ui.add(egui::Label::new(rich(
+                                "精确数值与字内偏移不变，随字首位置对齐。",
+                                11.5,
+                                TEXT_SECONDARY,
+                            )).wrap());
+                        }
+                        RepatchAction::Redirect => {
+                            ui.add(egui::Label::new(rich(
+                                "按内核重定向结果改挂，字内偏移与数值不变。",
+                                11.5,
+                                TEXT_SECONDARY,
+                            )).wrap());
+                        }
+                        RepatchAction::Degrade => {
+                            if let Some(reason) = &item.reason {
+                                ui.add(egui::Label::new(rich(
+                                    reason_text_zh(reason, &pv.channel),
+                                    12.0,
+                                    TEXT_PRIMARY,
+                                )).wrap());
+                            }
+                            if self.panels.developer_mode {
+                                ui.label(rich_mono(
+                                    format!("原始手调：{} 个点未删改", pv.scalar_points.len()),
+                                    10.0,
+                                    TEXT_MUTED,
+                                ));
+                            }
+                            ui.add_space(3.0);
+                            ui.add(egui::Label::new(rich(
+                                "不可按比例收进，可移除该手调。",
+                                11.0,
+                                TEXT_SECONDARY,
+                            )).wrap());
+                            let rm = small_button(ui, "移除该手调", self.preview_node.is_none());
+                            self.ui_hit_rects
+                                .insert(format!("receipt_remove_custom_{idx}"), rm.rect);
+                            if rm.clicked() {
+                                remove_custom_clicked = true;
+                            }
+                        }
+                    }
+                    if !curve_channel_consumed(
+                        &pv.channel,
+                        &self.current_engine_supported_curve_channels(),
+                    ) {
+                        ui.label(rich(CURVE_NOT_CONSUMED_HINT, 10.5, TEXT_MUTED));
+                    }
+            } else {
+                match item.action {
                 RepatchAction::Keep => {
                     if !item.points.is_empty() {
                         let (line_pos, line_val) = points_summary_lines(&item.points);
@@ -330,7 +413,11 @@ impl Editor {
                 }
                 RepatchAction::Degrade => {
                     if let Some(reason) = &item.reason {
-                        ui.add(egui::Label::new(rich(reason_text_zh(reason), 12.0, TEXT_PRIMARY)).wrap());
+                        ui.add(egui::Label::new(rich(
+                            reason_text_zh(reason, pin_view.as_ref().map_or(pin_channel::PITCH_OFFSET, |p| p.channel.as_str())),
+                            12.0,
+                            TEXT_PRIMARY,
+                        )).wrap());
                     }
                     if self.panels.developer_mode {
                         ui.label(rich_mono(
@@ -485,8 +572,13 @@ impl Editor {
                         TEXT_SECONDARY,
                     )).wrap());
                 }
+                }
             }
         });
+
+        if remove_custom_clicked && let Some(pv) = &custom_pv {
+            self.discard_channel_pin(&self.editing.track.clone(), &pv.note_id, &pv.channel, ctx);
+        }
 
         // 卡片外高亮：spotlight 与 explain 共用平滑渐隐 alpha，绝不瞬跳
         let now = self.now_seconds(ctx);

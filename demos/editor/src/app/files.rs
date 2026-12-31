@@ -13,6 +13,9 @@ impl Editor {
         self.files.generated_dirty = false;
         self.reset_transient_session_state();
         self.controller.session = session;
+        if let Err(error) = self.restore_custom_curve_channels() {
+            self.set_status(error, StatusKind::Error);
+        }
         self.controller.track_graphs.clear();
         self.displayed_pin = self.controller.session.history_pin();
         self.editing = EditingState {

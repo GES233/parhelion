@@ -50,10 +50,22 @@ impl Editor {
                     .items
                     .iter()
                     .any(|i| i.action == RepatchAction::Degrade);
-                let tip = if !has_checkable {
+                let has_rescalable_deg = plan.items.iter().any(|i| {
+                    i.action == RepatchAction::Degrade
+                        && check
+                            .pin(&i.old_patch_id)
+                            .is_some_and(|p| p.channel == pin_channel::PITCH_OFFSET)
+                });
+                let tip = if !has_checkable && has_rescalable_deg {
                     "超范围项无勾选，点下方主按钮收进即可。"
+                } else if !has_checkable {
+                    "自定义曲线超范围不自动截断，可在卡片中移除该手调。"
                 } else if has_deg {
-                    "上方勾选后一起确认；超范围项点下方收进。"
+                    if has_rescalable_deg {
+                        "上方勾选后一起确认；超范围项点下方收进。"
+                    } else {
+                        "上方勾选后一起确认；自定义超范围项可在卡片中移除。"
+                    }
                 } else {
                     "勾选的项一起确认；未勾选不动，可撤销。"
                 };

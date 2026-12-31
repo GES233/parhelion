@@ -1,4 +1,6 @@
+use crate::ui::curve_channels::ScalarCurveMeta;
 use crate::*;
+use parhelion::temporal::coord::Coord;
 
 pub(crate) struct EditingState {
     pub track_dialog: Option<crate::ui::sidebar::TrackDialog>,
@@ -59,11 +61,23 @@ impl Viewport {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct ScalarCurveDrag {
+    pub track_id: String,
+    pub channel: String,
+    pub note_id: String,
+    /// 工作副本点列：`(字内偏移 tick, 精确 Coord 值)`，仅松手时提交一次。
+    pub points: Vec<(i64, Coord)>,
+    pub dragging_index: Option<usize>,
+    pub expected: HistoryPin,
+}
+
 pub(crate) struct DragState {
     pub last_roll_click: Option<(Pos2, f64, Option<String>)>,
     pub last_lane_click: Option<(Pos2, f64)>,
     pub note_drag: Option<NoteDragState>,
     pub param_drag: Option<ParamPointDrag>,
+    pub scalar_curve_drag: Option<ScalarCurveDrag>,
     pub curve_stroke: Option<CurveStroke>,
     pub pan_drag: Option<(Pos2, f64, i64)>,
     pub marquee: Option<MarqueeState>,
@@ -77,6 +91,7 @@ impl DragState {
             last_lane_click: None,
             note_drag: None,
             param_drag: None,
+            scalar_curve_drag: None,
             curve_stroke: None,
             pan_drag: None,
             marquee: None,
@@ -254,6 +269,7 @@ impl ReceiptState {
 pub(crate) struct PanelState {
     pub tool: ToolMode,
     pub bottom_lane: BottomLane,
+    pub scalar_curve_metas: Vec<ScalarCurveMeta>,
     pub inspector_tab: InspectorTab,
     pub inspector_scroll_offset: Option<f32>,
     pub developer_mode: bool,
@@ -270,6 +286,7 @@ impl PanelState {
         Self {
             tool: ToolMode::Select,
             bottom_lane: BottomLane::PitchOffset,
+            scalar_curve_metas: Vec::new(),
             inspector_tab: InspectorTab::Props,
             inspector_scroll_offset: None,
             developer_mode: false,

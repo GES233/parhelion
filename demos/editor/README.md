@@ -20,9 +20,9 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 
 生成图已支持无界面编辑、变更重放、按目标执行、端口覆盖、缓存与两阶段检查。顶部基底唱法只改当前轨，支持撤销、重做和历史试听；未绑定的轨道沿用工程默认唱法。Chimera 试听、导出与录制共用八节点图。工程 JSON v6 保存完整历史窗口与图版本分支，重开恢复保留窗口内的撤销/分支历史与图绑定。后续验收见[双 DAG 施工计划](graph-plan.md)。
 
-- `src/main.rs` 负责启动与帧编排。`src/app/` 放编辑器状态、会话控制和操作：`state.rs` 组织选区、拖拽、视口、播放、缓存等状态；`controller.rs` 的 `SessionController` 持有会话和适配器注册表，桌面端与无头端共用这一实现；`actions/` 下的 `note_actions.rs`、`pin_actions.rs`、`history_actions.rs` 和 `generated_actions.rs` 负责写入与反馈。
+- `src/main.rs` 负责启动与帧编排。`src/app/` 放编辑器状态、会话控制和操作：`state.rs` 组织选区、拖拽、视口、播放、缓存等状态；`controller.rs` 的 `SessionController` 持有会话和轨道生成图档案，桌面端与无头端共用这一实现；`actions/` 下的 `note_actions.rs`、`pin_actions.rs`、`history_actions.rs` 和 `generated_actions.rs` 负责写入与反馈。
 - `src/app/files.rs` 的 `install_project` 统一处理打开 JSON 和确认导入 MIDI 后的状态切换。仅预览时不切换会话。
-- `src/ui/` 放界面层：`theme.rs`、`icons.rs` 提供视觉 token 与图标，`chrome.rs`、`sidebar.rs` 是顶栏与侧栏，`roll/` 是钢琴卷帘（`roll/canvas.rs` 组织图层，`canvas/layers.rs` 只读绘制，`canvas/pointer.rs` 处理输入），`inspector/` 分开属性、对账列表、单项和页脚，`note_strip.rs` 是历史卡片与音轨概览共用的音符条带预览组件。
+- `src/ui/` 放界面层：`theme.rs`、`icons.rs` 提供视觉 token 与图标，`chrome.rs`、`sidebar.rs` 是顶栏与侧栏，`roll/` 是钢琴卷帘（`roll/canvas.rs` 组织图层，`canvas/layers.rs` 只读绘制，`canvas/pointer.rs` 处理输入），`inspector/` 分开属性、对账列表、单项和页脚，`note_strip.rs` 是历史卡片与音轨概览共用的音符条带预览组件，`curve_channels.rs` 是自定义标量曲线的元数据注册表、spec 工厂与通用泳道。
 - `src/audio/` 放声乐与音频：`mix.rs` 离线混音，`synth.rs` 合成与播放，`curve.rs` 音高曲线求值，`phonetics.rs` 歌词与音素桥接。
 - `src/media/` 包含试听与导出共享的 `pipeline`，以及仅随 `demo-harness` 编译的 `Recorder`。录制器内部的 `automation` 管理截图和事件回放，`hero` 编排导览分镜。
 - `src/project/` 放工程与 MIDI：`mod.rs` 保存 JSON v6，`midi.rs` 负责 SMF 导入导出，`generated.rs` 与 `history.rs` 负责生成产物归档和历史载荷编码。
@@ -88,6 +88,51 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 字体：内嵌 Inter、JetBrains Mono、Noto Sans SC 的 OFL 子集（`assets/fonts/` 附许可），
 额外汉字与 IPA 扩展字符回退到宿主系统字体。`PARHELION_FONT` 可指定额外 CJK 字体路径；
 `python tools/build_fonts.py --src-dir <源 TTF 目录>` 可重新生成子集（纯开发工具）。
+
+## 自定义曲线通道
+
+宿主（引擎插件或演示代码）可通过 `Editor::register_custom_curve_channel(spec, meta)` 注册自定义标量曲线通道，
+无需改动内置 `pitch` / `pitch_offset` / `duration` 三个通道的绘制与交互路径。
+
+- **元数据与注册**：`ScalarCurveMeta`（`ui/curve_channels.rs`）字段为 `channel`（精确通道 id，须与 `spec.id` 一致）、
+  `label`（底部 tab 与 Inspector 卡片标题）、`unit_label`（左 gutter 单位）、`min_value` / `max_value`（泳道显示量程与鼠标值域）、
+  `zero_value`（参考虚线位置与量化锚点）、`value_step`（鼠标输入量化步长）。`register_custom_curve_channel` 拒绝空白 id、
+  内置三通道名、`meta.channel != spec.id`、非有限或 `min >= max` 的量程及重复注册；成功后把
+  `SvsSession::with_custom_curve_channels(custom_specs)` 传给会话 `set_curve_channels` 并刷新检查缓存。
+- **宿主持久与自动重装**：编辑器把自定义 `custom_curve_specs` 与 `panels.scalar_curve_metas` 保存在 `Editor` 上，
+  `install_project` / `load_scene` 替换 `SvsSession` 后自动调用 `restore_custom_curve_channels` 把同一组 specs 装回新会话。
+  自定义 spec 含闭包不进工程 JSON v6；自定义 pin 的 `(channel, PitchOffsetV2)` 随历史与 JSON v6 存档往返，
+  重开后 `lowered_curve` 和 Inspector/对账仍能解析。默认启动不预置演示自定义通道（`scalar_curve_metas` 为空、
+  `bottom_lane` 仍为 `BottomLane::PitchOffset`）；`scalar_curve_spec(channel)` 提供 `SCORE_REGION_V1` 底料 +
+  `PitchOffsetV2` 载体 + `lower_pitch_v2` lowering 的标准 spec 工厂（`matches` 与 `pitch_offset` 重叠但应用层按 channel 解析，安全）。
+- **底部 tab 与泳道交互**：自定义 tab 排在「音素时长」之后、「收起/展开」之前，hit rect 为 `lane_curve:<channel>`
+  （`lane_pitch` / `lane_duration` 不变）。在 `draw_scalar_curve_lane` 中：
+  - 生效曲线读 `check.lowered_curve(channel)`（乐谱**绝对 tick** 精确 `Coord` 点列，不重复加 `note.start_tick`）；
+    未生效/冲突 pin 画幽灵虚线与圆点，坐标用 `pin.scalar_points`（**字内偏移**）加 `note.start_tick`；
+    当前生效 pin 的控制点可拖拽；
+  - 左键拖动圆点只改 y 值（`lane_y_to_value` → 按 `value_step` 量化夹量程 → `value_to_coord` 固定分母 1000 的精确 `Coord`），
+    拖动中只画本地 `scalar_curve_drag` 工作副本，松手才一次提交（一次拖动至多一条历史边，无变化不落边）；
+  - 双击音符内空白处在该字内偏移插入一个点（同偏移去重）；右键点圆点删点，删最后一点时卸载该 channel 整笔 pin；
+  - 历史只读预览态（`preview_node` 非空）下拖点、加点、删点均拒绝；某通道已注册 session 但没有 `meta` 时不生成底部 tab，
+    数据仍在 Inspector 与对账单保留。`value_to_lane_y` / `lane_y_to_value` 是互逆线性映射（`max_value` 在顶部），
+    浮点只出现在 UI 像素与鼠标边界。
+- **Inspector 与对账隔离**：自定义 pin 的 `kind` 虽为 `PinKind::PitchOffset`，全 UI 按 `pin.channel` 判断通道——
+  不进入钢琴卷帘的音高/偏移叠加（`is_roll_overlay_ghost_pin` 只收 `pitch_offset`），也不进内置 `points` 音高迷你曲线分支。
+  Inspector 卡片标题优先取 `meta.label`（无 meta 回退 `kind.label()`），显示状态徽章、精确通道名、`scalar_points.len()` 点数、
+  自定义 `PitchOutOfRange` 文案（「字内偏移超出音符范围」）与「清除该手调」（`discard_pins` 只删该 channel，一次撤销恢复，
+  不影响同音符内置 `pitch_offset`），并提供「打开泳道」按钮。对账卡复用 `Keep`/`Redirect`/`Degrade` 框架与
+  `preview_repatch`/`apply_repatch`（底层 `*_by_channel` 不触发 `DuplicateChannel`），不伪造 `Redirect`；
+  「按比例收进音符时长」只收集 `channel == pitch_offset` 的越界项，纯自定义越界时不显示重排主按钮，改为提示
+  「不可按比例收进，可移除该手调」及卡片内「移除该手调」按钮；预览态下所有清除/对账/重排按钮只读禁用。
+- **栅格化与引擎消费声明**：`audio/curve.rs` 提供纯函数
+  `sample_scalar_curve_frames(points: &[(i64, Coord)], tick_to_sec: &dyn Fn(i64) -> f64, frame_times_sec: &[f64]) -> Vec<Option<f32>>`
+  ——`points` 传 `lowered_curve` 的 `(乐谱绝对 tick, 精确值)`，`tick_to_sec` 由调用方传入与试听管线一致的 tick→秒映射；
+  空点返回全 `None`，单点保持常量，多点转秒排序去重后用 PCHIP（`pchip_eval`）插值并夹紧首尾端点值，返回有限无 NaN 的逐帧 `Option<f32>`。
+  引擎适配器通过 `AcousticAdapter::supported_curve_channels(&self) -> Vec<String>` 声明消费的自定义通道名（默认空列表；
+  不放进 `StageNodeSpec`、不改 serde 与 `GeneratedArchive` 摘要）。未来接入时引擎 override 该列表，把采样结果接入现有 DAG 端口或
+  `RenderRequest.extra_inputs`（参考 `ChimeraAdapter` 消费 `EXTRA_VOICE_BODY` 的方式）。当前激活的 Chimera 默认不消费任何自定义
+  标量通道，因此自定义泳道右上角与 Inspector 自定义卡会显示中性提示「当前引擎不消费 · 手调保留」，而 `PinStatus` 与
+  `lowered_curve` 照常工作（`Effective` 只代表内核 lowering 准入，不代表模型已消费），不为演示伪造影响 PCM 的假控制。
 
 ## 快捷键
 

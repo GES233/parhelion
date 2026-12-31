@@ -77,6 +77,60 @@ fn demo() -> Result<(), parhelion_app::AppError> {
   `rescale_pitch_pins_into_notes`：多笔先算完全部草稿再一次 `upsert_pins` 提交，只落一条
   历史边；任一笔非法整批不改。内核从不自动截断或压缩越界点。
 
+## 自定义曲线通道
+
+`SvsSession` 持有一份曲线通道注册表（`curve_channels: Vec<SvsCurveSpec>`），默认是内置三通道
+`pitch` / `pitch_offset` / `duration`（`pin_channel` 常量模块）。自定义标量曲线通道遵循以下契约：
+
+- **草稿与载荷**：`PinDraft::Curve { channel, points }` 写入自定义标量曲线。`channel` 精确字符串
+  匹配（不做大小写折叠），必须非空白且不等于内置三通道名；命名空间约定为 `"<来源>/<名称>"`
+  （如 `"chimera/..."`、`"demo/detune"`），避免不同引擎各自定义同名而量纲不同的通道。`points` 是
+  `(字内偏移 tick, 精确 Coord 值)` 序列，必须非空、偏移 `>= 0` 且严格递增不重复。
+  SVS 自定义曲线统一以 `PinPayload::PitchOffsetV2(Vec<(BigInt, Coord)>)` 作载荷载体，`EditPatch.channel`
+  写自定义通道名；同音符同通道槽位去重键为 `(track_id, note_id, channel)`，两个共用 `PitchOffsetV2`
+  载体的不同自定义通道互不覆盖。
+- **视图与坐标隔离**：`PinView.channel` 是精确通道名，`PinView.scalar_points` 填自定义曲线的
+  `(字内偏移, 精确值)` 点列（内置 `pitch_offset` 的 `scalar_points` 为空、走 `points`）。自定义曲线
+  的 `PinView.points` 为空、`kind()`/`PinView.kind` 返回 `PinKind::PitchOffset` 仅为兼容字段，
+  消费方判断「是不是内置音高偏移 pin」必须比较 `channel == pin_channel::PITCH_OFFSET`，不能看 `kind`。
+  `PinCheckReport.lowered_value_points` 收集 `Effective` 准入曲线的 `LoweredPayload::ValuePoints` 桶；
+  `lowered_curve(channel)` 返回 `Vec<(note_id, Vec<(乐谱绝对 tick, Coord)>)>`（已由 `spec.lower` 加过
+  `note.start_tick`，不要重复相加），不混入 `lowered_pitch_offsets` 等内置桶。`PinIssueView.channel`
+  同样携带精确通道名。自定义曲线 pin 随历史撤销/重做往返（`upsert_pin` 一次至多一条历史边），
+  其 `channel` 与 `PitchOffsetV2` 载荷也随 `archive` 持久化往返。
+- **注册表 API**：`SvsSession::with_custom_curve_channels(custom: Vec<SvsCurveSpec>) -> Vec<SvsCurveSpec>`
+  把自定义 spec 放在前、按序拼上 `default_curve_channels()` 内置三通道；`set_curve_channels(channels)`
+  校验 id 非空白、不重复，且列表末尾三个 spec 的 id 依次是 `pitch`/`pitch_offset`/`duration`（自定义
+  spec 不得占用内置 id），不合法时返回 `AppError::Rejected` 且不改变原注册表；`curve_channels()`
+  只读返回当前注册表。
+- **存档恢复硬契约（宿主必守）**：自定义 `SvsCurveSpec` 含闭包，**不进工程 JSON，也不进 `SessionArchive`**；
+  存档只保存 pin 的 `channel` 与载荷。`SvsSession::from_archive`（以及 `new`）只装默认三通道，恢复含
+  自定义 pin 的存档时必须用 `from_archive_with_channels(archive, SvsSession::with_custom_curve_channels(custom))`，
+  或 `from_archive` 后立即 `set_curve_channels(...)` 重装**同一组** spec；漏装时内核按 channel
+  解析 spec 会返回 `UnknownChannel`，自定义 pin 无法正常检查与 lowering。
+- **`SvsCurveSpec` 约束**：`describe` 返回的 `base_schema` 只能选 `base_schema::SCORE_REGION_V1`
+  （`score_region_v1`）或 `base_schema::PHONEME_CORRESPONDENCE_V1`（`phoneme_correspondence_v1`）——
+  内核 `inspect_support` 只查固定 `base_support_keys()` 表，不支持自造底料 schema；`carrier` 用
+  `carrier::SCORE`，`support_anchor_key` 用对应的 `SCORE_REGION_ANCHOR_KEY`（音素底料对齐默认音素通道），
+  `derive_base` 用 `derive_base_with(&default_base_providers(), ctx, note_id, desc)`。
+  `expressible` 对 `PitchOffsetV2` 值调用 `check_pitch_offsets` 检查 `0 <= offset_tick < note_span`；
+  越界返回 `PitchOffsetOutOfRange`，应用层映射为 `PinIssueReason::PitchOutOfRange` 与
+  `PinStatus::Inapplicable`（内核不新增自定义值域错误变体，量程上下限是宿主 UI 的显示/输入约束）。
+  `spec.lower` 用 `lower_pitch_v2(note.start_tick, values)` 返回 `LoweredPayload::ValuePoints(channel_id, values)`。
+- **按 channel 解析，避开 `DuplicateChannel`**：自定义 spec 的 `matches` 若匹配 `PitchOffsetV2(_)`，会与默认
+  `pitch_offset` spec 谓词重叠。内核按载荷谓词猜 spec 的 `find_for_payload` 路径（`expressible_with_channels`、
+  `prepare_repatch`/`run_repatch` 等）在多 spec 匹配时报 `DuplicateChannel`。`SvsSession` 内部已统一改走
+  `expressible_on_channel` 与 `prepare_repatch_by_channel` / `run_repatch_by_channel`（按 `channel` 解析
+  spec 后调用 `expressible`/`redirect` 回调），因此 `upsert_pin(s)`、`inspect_pins`、`preview_repatch`、
+  `apply_repatch` 对多个共用 `PitchOffsetV2` 载体的自定义通道安全；宿主直接调内核 repatch 函数处理
+  自定义注册表时也必须使用 `*_by_channel` 入口。
+- **重排隔离与对账**：`rescale_pitch_pin_into_note` / `rescale_pitch_pins_into_notes` 只支持内置
+  `pitch_offset` 通道（内部核对 `old.channel == pin_channel::PITCH_OFFSET`），传入自定义 pin id 返回
+  `AppError::Rejected("只有音高偏移通道支持按比例收进音符时长")`，多笔批量时任一笔非 `pitch_offset`
+  整批原子拒绝、不改状态。自定义曲线越界得到 `Inapplicable` 后由对账/卸载处理：
+  `preview_repatch`/`apply_repatch` 按 `RepatchPlan` 自然给出 `Keep`/`Redirect`/`Degrade`（自定义 spec
+  的 `redirect` 为 `None` 时不会伪造机械改挂目标），或 `discard_pins` 显式卸载；全 `Degrade` 仍零历史边。
+
 ## 历史视图与游标语义
 
 - `undo`/`redo` 复用内核 `History` 的 `cursor` 扫掠规则（数值 `cursor ± 1`），语义以

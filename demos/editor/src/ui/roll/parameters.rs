@@ -2,7 +2,7 @@ use super::*;
 
 impl Editor {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw_bottom_lane(
+    pub(crate) fn draw_bottom_lane(
         &mut self,
         ui: &mut egui::Ui,
         header: Rect,
@@ -24,14 +24,21 @@ impl Editor {
         );
 
         let gutter = Rect::from_min_max(header.left_top(), Pos2::new(geom.left, header.bottom()));
+        let gutter_label = match &self.panels.bottom_lane {
+            BottomLane::PitchOffset => "半音".to_owned(),
+            BottomLane::Duration => "音素".to_owned(),
+            BottomLane::Hidden => "泳道".to_owned(),
+            BottomLane::Custom(channel) => self
+                .panels
+                .scalar_curve_metas
+                .iter()
+                .find(|m| &m.channel == channel)
+                .map_or_else(|| "曲线".to_owned(), |m| m.unit_label.clone()),
+        };
         painter.text(
             gutter.center(),
             Align2::CENTER_CENTER,
-            match self.panels.bottom_lane {
-                BottomLane::PitchOffset => "半音",
-                BottomLane::Duration => "音素",
-                BottomLane::Hidden => "泳道",
-            },
+            gutter_label,
             sans_font(10.5),
             TEXT_MUTED,
         );
@@ -62,6 +69,18 @@ impl Editor {
             .insert("lane_duration".to_owned(), ldu.rect);
         if ldu.clicked() {
             self.panels.bottom_lane = BottomLane::Duration;
+        }
+        for meta in &self.panels.scalar_curve_metas {
+            let active = matches!(
+                &self.panels.bottom_lane,
+                BottomLane::Custom(ch) if ch == &meta.channel
+            );
+            let tab = lane_tab(&mut row, &meta.label, active);
+            self.ui_hit_rects
+                .insert(format!("lane_curve:{}", meta.channel), tab.rect);
+            if tab.clicked() {
+                self.panels.bottom_lane = BottomLane::Custom(meta.channel.clone());
+            }
         }
         if button_styled(
             &mut row,
@@ -135,12 +154,12 @@ impl Editor {
                 let has_pins = check
                     .pins_for_note(&sel)
                     .iter()
-                    .any(|p| p.kind == PinKind::Duration);
+                    .any(|p| p.channel == parhelion::pin_lifecycle::pin_channel::DURATION);
                 if small_button(&mut rui, "清除手调", has_pins).clicked() {
                     let ids: Vec<String> = check
                         .pins_for_note(&sel)
                         .iter()
-                        .filter(|p| p.kind == PinKind::Duration)
+                        .filter(|p| p.channel == parhelion::pin_lifecycle::pin_channel::DURATION)
                         .map(|p| p.id.clone())
                         .collect();
                     let res = self.controller.session.discard_pins(
@@ -212,12 +231,34 @@ impl Editor {
             Stroke::new(1.0, BORDER_SUBTLE),
         );
 
-        match self.panels.bottom_lane {
+        match &self.panels.bottom_lane {
             BottomLane::Hidden => {}
             BottomLane::PitchOffset => {
                 self.draw_pitch_offset_lane(ui, body, geom, ctx, notes, check)
             }
             BottomLane::Duration => self.draw_duration_lane(ui, body, geom, ctx, notes, check),
+            BottomLane::Custom(channel) => {
+                let meta = self
+                    .panels
+                    .scalar_curve_metas
+                    .iter()
+                    .find(|m| &m.channel == channel)
+                    .cloned();
+                match meta {
+                    Some(meta) => {
+                        self.draw_scalar_curve_lane(ui, body, geom, ctx, notes, check, &meta)
+                    }
+                    None => {
+                        painter.text(
+                            body.center(),
+                            Align2::CENTER_CENTER,
+                            format!("自定义曲线通道 {channel} 缺少元数据，仅保留手调数据"),
+                            sans_font(11.0),
+                            TEXT_MUTED,
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -299,16 +340,17 @@ impl Editor {
             );
         }
 
+        let pitch_ch = parhelion::pin_lifecycle::pin_channel::PITCH_OFFSET;
         let unapplied_pitch = check
             .pins
             .iter()
-            .filter(|p| p.kind == PinKind::PitchOffset && p.status != PinStatus::Effective)
+            .filter(|p| p.channel == pitch_ch && p.status != PinStatus::Effective)
             .count();
         if unapplied_pitch > 0 {
             let eff_pitch = check
                 .pins
                 .iter()
-                .filter(|p| p.kind == PinKind::PitchOffset && p.status == PinStatus::Effective)
+                .filter(|p| p.channel == pitch_ch && p.status == PinStatus::Effective)
                 .count();
             let text = if eff_pitch > 0 {
                 format!("{unapplied_pitch} 笔音高未生效（虚线不发声） · {eff_pitch} 笔照常生效")
@@ -339,7 +381,7 @@ impl Editor {
 
         let mut dot_hits: Vec<(Pos2, String, usize, Vec<LocalPoint>)> = Vec::new();
         for pin in &check.pins {
-            if pin.kind != PinKind::PitchOffset {
+            if pin.channel != pitch_ch {
                 continue;
             }
             let Some(note) = notes.iter().find(|n| n.id == pin.note_id) else {
@@ -514,7 +556,7 @@ impl Editor {
                 let pin_ids: Vec<String> = check
                     .pins_for_note(&hit.1)
                     .iter()
-                    .filter(|p| p.kind == PinKind::PitchOffset)
+                    .filter(|p| p.channel == pitch_ch)
                     .map(|p| p.id.clone())
                     .collect();
                 self.controller.session.discard_pins(

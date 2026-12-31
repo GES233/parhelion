@@ -63,10 +63,11 @@ pub enum ToolMode {
     Split,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BottomLane {
     PitchOffset,
     Duration,
+    Custom(String),
     Hidden,
 }
 
@@ -449,6 +450,7 @@ pub struct Editor {
     playback: Playback,
     files: ProjectFiles,
     drags: DragState,
+    custom_curve_specs: Vec<parhelion::pin_lifecycle::SvsCurveSpec>,
     view: Viewport,
     editing: EditingState,
     controller: controller::SessionController,
@@ -533,6 +535,7 @@ impl Editor {
             playback: Playback::new(offline),
             files: ProjectFiles::new(initial_pin),
             drags: DragState::new(),
+            custom_curve_specs: Vec::new(),
             view: Viewport::new(),
             editing: EditingState::new(),
             controller: controller::SessionController::new(session)

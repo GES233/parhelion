@@ -238,8 +238,9 @@ impl Editor {
         }
 
         // 未生效手调幽灵虚线：用与有效曲线相同的 offset_value_at 求值，平滑且形状真实。
+        // 显式按 channel 过滤，只叠加内置 pitch_offset（音高 pitch 正常曲线由上方生效叠加绘制）。
         for pin in &check.pins {
-            if pin.status == PinStatus::Effective || pin.points.is_empty() {
+            if !is_roll_overlay_ghost_pin(pin) {
                 continue;
             }
             let Some(note) = track_notes.iter().find(|n| n.id == pin.note_id) else {

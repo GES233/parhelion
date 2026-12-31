@@ -137,7 +137,10 @@ impl Editor {
             ui.horizontal_wrapped(|ui| {
                 for pin in &note_pins {
                     let (glyph, color, status_label) = pin_status_style(pin.status);
-                    let text = format!("{} · {status_label}", pin.kind.label());
+                    let text = format!(
+                        "{} · {status_label}",
+                        self.pin_display_label(&pin.channel, pin.kind)
+                    );
                     let w = text.chars().count() as f32 * 10.8 + 28.0;
                     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 22.0), Sense::click());
                     ui.painter().rect_filled(rect, cr(10.0), WELL_BG);
@@ -484,50 +487,144 @@ impl Editor {
         }
 
         for pin in &note_pins {
+            let pin_lyric = self
+                .display_snapshot()
+                .note(&self.editing.track, &pin.note_id)
+                .and_then(|n| n.content.lyric.clone())
+                .unwrap_or_else(|| "手调".to_owned());
             well_frame().show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (_, color, _) = pin_status_style(pin.status);
-                    ui.vertical(|ui| {
-                        let pin_lyric = self
-                            .display_snapshot()
-                            .note(&self.editing.track, &pin.note_id)
-                            .and_then(|n| n.content.lyric.clone())
-                            .unwrap_or_else(|| "手调".to_owned());
-                        ui.label(rich(
-                            format!("{} · 「{pin_lyric}」", pin.kind.label()),
-                            12.0,
-                            TEXT_PRIMARY,
-                        ));
-                        ui.label(rich(self.pin_summary_text(pin), 11.5, color));
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if pin.points.is_empty() {
-                            if small_button(ui, "清除", true).clicked() {
-                                let ids = vec![pin.id.clone()];
-                                let res = self.controller.session.discard_pins(
-                                    self.displayed_pin,
-                                    &draft.track_id,
-                                    &ids,
-                                    "discard_pin",
-                                );
-                                self.report_edit(res, "已移除时长手调", ctx);
-                            }
-                        } else {
-                            let (rect, _) =
-                                ui.allocate_exact_size(Vec2::new(74.0, 28.0), Sense::hover());
-                            draw_mini_curve(
-                                ui.painter(),
-                                rect,
-                                &pin.points,
-                                if pin.status == PinStatus::Effective {
-                                    HUMAN_GOLD
-                                } else {
-                                    SAND
-                                },
+                if is_custom_scalar_pin(pin) {
+                    let (sglyph, scol, _) = pin_status_style(pin.status);
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(rich(
+                                format!(
+                                    "{} · 「{pin_lyric}」",
+                                    self.pin_display_label(&pin.channel, pin.kind)
+                                ),
+                                12.0,
+                                TEXT_PRIMARY,
+                            ));
+                            ui.label(rich(self.pin_summary_text(pin), 11.5, scol));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let clear_btn =
+                                small_button(ui, "清除该手调", self.preview_node.is_none());
+                            self.ui_hit_rects.insert(
+                                format!("pin_clear_custom:{}", pin.channel),
+                                clear_btn.rect,
                             );
+                            if clear_btn.clicked() {
+                                self.discard_channel_pin(
+                                    &draft.track_id,
+                                    &pin.note_id,
+                                    &pin.channel,
+                                    ctx,
+                                );
+                            }
+                        });
+                    });
+                    ui.add_space(3.0);
+                    ui.horizontal(|ui| {
+                        let (gr, _) = ui.allocate_exact_size(Vec2::new(14.0, 16.0), Sense::hover());
+                        draw_glyph(ui.painter(), gr.center(), 3.0, sglyph, scol);
+                        ui.label(rich(
+                            crate::ui::theme::pin_status_full_label(pin.status),
+                            11.0,
+                            scol,
+                        ));
+                    });
+                    ui.label(rich_mono(
+                        format!("通道：{}", pin.channel),
+                        10.5,
+                        TEXT_SECONDARY,
+                    ));
+                    ui.label(rich(
+                        format!("点数：{} 个（字内偏移）", pin.scalar_points.len()),
+                        11.0,
+                        TEXT_SECONDARY,
+                    ));
+                    if !pin.reasons.is_empty() {
+                        let why = pin
+                            .reasons
+                            .iter()
+                            .map(|r| reason_short_zh(r, &pin.channel))
+                            .collect::<Vec<_>>()
+                            .join("；");
+                        ui.add(egui::Label::new(rich(format!("原因：{why}"), 11.0, CORAL)).wrap());
+                    }
+                    let meta_label = self
+                        .panels
+                        .scalar_curve_metas
+                        .iter()
+                        .find(|m| m.channel == pin.channel)
+                        .map(|m| m.label.clone());
+                    ui.horizontal_wrapped(|ui| match &meta_label {
+                        Some(label) => {
+                            ui.label(rich(
+                                format!("点编辑请在底部「{label}」泳道进行"),
+                                11.0,
+                                TEXT_SECONDARY,
+                            ));
+                            if small_button(ui, "打开泳道", self.preview_node.is_none()).clicked()
+                            {
+                                self.panels.bottom_lane = BottomLane::Custom(pin.channel.clone());
+                            }
+                        }
+                        None => {
+                            ui.label(rich(
+                                "未注册底部泳道元数据，点数据已保留。",
+                                11.0,
+                                TEXT_MUTED,
+                            ));
                         }
                     });
-                });
+                    if !curve_channel_consumed(
+                        &pin.channel,
+                        &self.current_engine_supported_curve_channels(),
+                    ) {
+                        ui.label(rich(CURVE_NOT_CONSUMED_HINT, 11.0, TEXT_MUTED));
+                    }
+                } else {
+                    ui.horizontal(|ui| {
+                        let (_, color, _) = pin_status_style(pin.status);
+                        ui.vertical(|ui| {
+                            ui.label(rich(
+                                format!("{} · 「{pin_lyric}」", pin.kind.label()),
+                                12.0,
+                                TEXT_PRIMARY,
+                            ));
+                            ui.label(rich(self.pin_summary_text(pin), 11.5, color));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if pin.points.is_empty() {
+                                if small_button(ui, "清除", true).clicked() {
+                                    let ids = vec![pin.id.clone()];
+                                    let res = self.controller.session.discard_pins(
+                                        self.displayed_pin,
+                                        &draft.track_id,
+                                        &ids,
+                                        "discard_pin",
+                                    );
+                                    self.report_edit(res, "已移除时长手调", ctx);
+                                }
+                            } else {
+                                let (rect, _) =
+                                    ui.allocate_exact_size(Vec2::new(74.0, 28.0), Sense::hover());
+                                draw_mini_curve(
+                                    ui.painter(),
+                                    rect,
+                                    &pin.points,
+                                    if pin.status == PinStatus::Effective {
+                                        HUMAN_GOLD
+                                    } else {
+                                        SAND
+                                    },
+                                );
+                            }
+                        });
+                    });
+                }
             });
             ui.add_space(2.0);
         }

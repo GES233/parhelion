@@ -90,12 +90,14 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 内核与应用层基线已闭合：HC-02/HC-03 已落地，`parhelion-app` 暴露 `SvsSession` 窄用例
 （多轨与音符/时值/拆合、手调与 repatch、显式比例重排、速度写入、历史投影与 `archive`
 持久化），内核 `History` 的 undo/redo 保持数值游标扫掠定律。详细 API 契约以
-`docs/application.md` 为准，不在此处重复维护方法清单。
+`docs/application.md` 为准，不在此处重复维护方法清单。P3 曲线通道与手调 UI 泛化已完成：
+`SvsSession` 支持自定义标量曲线注册表与按 channel 解析的检查/lowering/repatch（`PinDraft::Curve`、
+`scalar_points`、`lowered_curve`，契约见 `docs/application.md` 自定义曲线小节）；编辑器提供
+`ScalarCurveMeta` 驱动的底部自定义泳道、Inspector/对账/重排按 channel 隔离与栅格化采样
+（`demos/editor/src/ui/curve_channels.rs`、`audio/curve.rs`），自定义 spec 由宿主在恢复存档后重装。
 
 未完成工作：
 
-- **P3 曲线通道与手调 UI 泛化（当前分支 `refactor/curve-channel-registry`）**：尚未施工，
-  新会话按 `docs/p3-curve-channel-ui.md` 接手（含命名空间、`find_for_payload` 冲突规避、阶段 DoD 与完成后文档收尾）。
 - **Studio G6 / G7**：见 `demos/editor/graph-plan.md`（G1–G5.7 已完成无头验收，JSON v6 持久化、
   目标依赖核验、选择性生成归档已接入；G6 的历史画布已落地，节点/端口连线编辑、工程变速变拍
   事件编辑与 G7 DiffSinger 待做；GUI 与声卡人工验证待做）。编辑器功能与工具链用法见

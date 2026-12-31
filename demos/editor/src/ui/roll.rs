@@ -31,6 +31,14 @@ fn cr(r: f32) -> CornerRadius {
     CornerRadius::same(r.clamp(0.0, 255.0) as u8)
 }
 
+/// 钢琴卷帘只叠加内置 `pitch_offset` 通道的未生效手调幽灵线；自定义曲线即使在
+/// 音符内有点也绝不按 MIDI 半高画进卷帘。
+pub(crate) fn is_roll_overlay_ghost_pin(pin: &parhelion_app::PinView) -> bool {
+    pin.channel == parhelion::pin_lifecycle::pin_channel::PITCH_OFFSET
+        && pin.status != PinStatus::Effective
+        && !pin.points.is_empty()
+}
+
 fn is_black_key(pitch: i64) -> bool {
     matches!(pitch.rem_euclid(12), 1 | 3 | 6 | 8 | 10)
 }
@@ -261,7 +269,12 @@ fn segments_in_view(
         .collect()
 }
 
-fn draw_poly_or_dashed(painter: &egui::Painter, pts: &[Pos2], stroke: Stroke, dashed: bool) {
+pub(crate) fn draw_poly_or_dashed(
+    painter: &egui::Painter,
+    pts: &[Pos2],
+    stroke: Stroke,
+    dashed: bool,
+) {
     if pts.len() < 2 {
         return;
     }
@@ -580,7 +593,7 @@ fn hit_note_at(hit_list: &[(Rect, String)], notes: &[NoteView], pos: Pos2) -> Op
     None
 }
 
-fn local_lane_double(slot: &mut Option<(Pos2, f64)>, pos: Pos2, now: f64) -> bool {
+pub(crate) fn local_lane_double(slot: &mut Option<(Pos2, f64)>, pos: Pos2, now: f64) -> bool {
     let is_double = slot
         .as_ref()
         .is_some_and(|(lp, lt)| now - *lt < 0.32 && lp.distance(pos) < 7.0);

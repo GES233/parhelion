@@ -11,11 +11,19 @@ impl Editor {
                         .and_then(|n| n.content.lyric.clone())
                         .unwrap_or_else(|| "音符".to_owned());
                     ui.label(rich_semi(
-                        format!("{} · 「{lyric}」", pin.kind.label()),
+                        format!(
+                            "{} · 「{lyric}」",
+                            self.pin_display_label(&pin.channel, pin.kind)
+                        ),
                         12.5,
                         TEXT_PRIMARY,
                     ));
-                    ui.label(rich(self.pin_summary_text(pin), 11.5, GOOD_GREEN));
+                    let summary_color = if pin.status == PinStatus::Effective {
+                        GOOD_GREEN
+                    } else {
+                        SAND
+                    };
+                    ui.label(rich(self.pin_summary_text(pin), 11.5, summary_color));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if pin.points.is_empty() {
@@ -30,7 +38,16 @@ impl Editor {
         });
     }
 
-    pub(super) fn pin_summary_text(&self, pin: &PinView) -> String {
+    pub(crate) fn pin_summary_text(&self, pin: &PinView) -> String {
+        if is_custom_scalar_pin(pin) {
+            let status_label = crate::ui::theme::pin_status_short_label(pin.status);
+            return format!(
+                "{} · {} 个控制点 · 通道 {}",
+                status_label,
+                pin.scalar_points.len(),
+                pin.channel
+            );
+        }
         match pin.kind {
             PinKind::PitchOffset => format!("{} 个控制点 · 相对基准半音偏移", pin.points.len()),
             PinKind::ScorePitch => format!("{} 个控制点 · 绝对音高", pin.points.len()),
@@ -86,6 +103,15 @@ impl Editor {
                 .items
                 .iter()
                 .any(|i| i.action == RepatchAction::Degrade);
+            let has_rescalable_degrade = plan.items.iter().any(|i| {
+                i.action == RepatchAction::Degrade
+                    && self
+                        .cache
+                        .check_cache
+                        .as_ref()
+                        .and_then(|c| c.pin(&i.old_patch_id))
+                        .is_some_and(|p| p.channel == pin_channel::PITCH_OFFSET)
+            });
             let can_click = self.preview_node.is_none();
 
             if selected_count > 0 {
@@ -110,7 +136,7 @@ impl Editor {
                     10.5,
                     TEXT_SECONDARY,
                 ));
-                if has_degrade {
+                if has_rescalable_degrade {
                     ui.add_space(4.0);
                     let rsub = button_styled(ui, "把放不下的点按比例收进", false, can_click, false);
                     self.ui_hit_rects
@@ -120,23 +146,32 @@ impl Editor {
                     }
                 }
             } else if has_degrade {
-                // 纯越界（Degrade）场景：主按钮解决问题（比例收进），辅助按钮只验证不改数据，主次分明。
-                let btn = egui::Button::new(rich_semi("按比例收进音符时长", 13.5, TEXT_ON_AMBER))
-                    .fill(HUMAN_GOLD)
-                    .stroke(Stroke::new(1.0, HUMAN_GOLD))
-                    .corner_radius(cr(5.0))
-                    .min_size(Vec2::new(ui.available_width(), 34.0));
-                let rr = add_plain_button(ui, btn, can_click);
-                self.ui_hit_rects
-                    .insert("receipt_rescale".to_owned(), rr.rect);
-                if rr.clicked() {
-                    self.rescale_all_degraded(ctx);
+                if has_rescalable_degrade {
+                    // 纯越界（Degrade）场景：主按钮解决问题（比例收进），辅助按钮只验证不改数据，主次分明。
+                    let btn =
+                        egui::Button::new(rich_semi("按比例收进音符时长", 13.5, TEXT_ON_AMBER))
+                            .fill(HUMAN_GOLD)
+                            .stroke(Stroke::new(1.0, HUMAN_GOLD))
+                            .corner_radius(cr(5.0))
+                            .min_size(Vec2::new(ui.available_width(), 34.0));
+                    let rr = add_plain_button(ui, btn, can_click);
+                    self.ui_hit_rects
+                        .insert("receipt_rescale".to_owned(), rr.rect);
+                    if rr.clicked() {
+                        self.rescale_all_degraded(ctx);
+                    }
+                    ui.label(rich(
+                        "按手调形状缩进当前绑定段并恢复发声（可撤销）",
+                        10.5,
+                        TEXT_SECONDARY,
+                    ));
+                } else {
+                    ui.label(rich(
+                        "自定义曲线不支持按比例收进，可在对应卡片移除该手调。",
+                        11.0,
+                        TEXT_SECONDARY,
+                    ));
                 }
-                ui.label(rich(
-                    "按手调形状缩进当前绑定段并恢复发声（可撤销）",
-                    10.5,
-                    TEXT_SECONDARY,
-                ));
                 ui.add_space(4.0);
                 let verify_label = if self.receipt.last_degraded_run.is_some() {
                     "已验证零改动 · 再验一次"

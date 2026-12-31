@@ -3,6 +3,7 @@
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2,
 };
+use parhelion::pin_lifecycle::pin_channel;
 use parhelion_app::{
     LocalPoint, NoteView, PinIssueReason, PinKind, PinStatus, PinView, RepatchAction,
     RepatchItemView,
@@ -14,6 +15,7 @@ use crate::{
     phonetics,
     theme::*,
     track_display_name,
+    ui::curve_channels::{CURVE_NOT_CONSUMED_HINT, curve_channel_consumed, is_custom_scalar_pin},
 };
 
 fn cr(r: f32) -> CornerRadius {
@@ -26,8 +28,11 @@ fn tick_ms_at(bpm: f64) -> f64 {
     60_000.0 / (bpm.max(1.0) * 480.0)
 }
 
-fn reason_short_zh(reason: &PinIssueReason) -> String {
+fn reason_short_zh(reason: &PinIssueReason, channel: &str) -> String {
     match reason {
+        PinIssueReason::PitchOutOfRange { .. } if channel != pin_channel::PITCH_OFFSET => {
+            "字内偏移超出音符范围（未截断）".to_owned()
+        }
         PinIssueReason::PitchOutOfRange { .. } => "超出当前绑定音符长度（未截断）".to_owned(),
         PinIssueReason::SegmentRefMismatch => "引用的成员归属变了，需更新指向".to_owned(),
         PinIssueReason::PhonemeIndexOutOfRange { index, len } => {
@@ -43,8 +48,11 @@ fn reason_short_zh(reason: &PinIssueReason) -> String {
     }
 }
 
-fn reason_text_zh(reason: &PinIssueReason) -> String {
+fn reason_text_zh(reason: &PinIssueReason, channel: &str) -> String {
     match reason {
+        PinIssueReason::PitchOutOfRange { .. } if channel != pin_channel::PITCH_OFFSET => {
+            "曲线的字内偏移点超出了当前音符长度，不会自动截断。".to_owned()
+        }
         PinIssueReason::PitchOutOfRange { .. } => {
             "手调只绑左半；超出的点落在右半延续音里。\n不截断，先整笔暂停。".to_owned()
         }
@@ -572,5 +580,38 @@ fn reason_span(reason: Option<&PinIssueReason>) -> i64 {
     match reason {
         Some(PinIssueReason::PitchOutOfRange { span_tick, .. }) => *span_tick,
         _ => 240,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pitch_out_of_range_wording_is_channel_aware() {
+        let reason = PinIssueReason::PitchOutOfRange {
+            offset_tick: 600,
+            span_tick: 480,
+        };
+        assert_eq!(
+            reason_short_zh(&reason, pin_channel::PITCH_OFFSET),
+            "超出当前绑定音符长度（未截断）"
+        );
+        assert_eq!(
+            reason_text_zh(&reason, pin_channel::PITCH_OFFSET),
+            "手调只绑左半；超出的点落在右半延续音里。\n不截断，先整笔暂停。"
+        );
+
+        let short_custom = reason_short_zh(&reason, "demo/detune");
+        let text_custom = reason_text_zh(&reason, "demo/detune");
+        assert!(
+            short_custom.contains("字内偏移超出音符范围"),
+            "{short_custom}"
+        );
+        assert!(
+            text_custom.contains("字内偏移点超出了当前音符长度"),
+            "{text_custom}"
+        );
+        assert!(!text_custom.contains("右半延续音"));
     }
 }
