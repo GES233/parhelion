@@ -776,6 +776,25 @@ pub fn expressible_with_channels<Ph>(
     (spec.expressible)(&ctx, note_id, payload)
 }
 
+/// 按 `channel` 解析 spec 检查可表达性，避免共用 `PitchOffsetV2` 载荷的自定义通道触发 `DuplicateChannel`。
+pub fn expressible_on_channel<Ph>(
+    notes: &[PinNote],
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    channel: &str,
+    note_id: &str,
+    payload: &PinPayload,
+    channels: &[SvsCurveSpec],
+) -> Result<(), LifecycleError> {
+    let length = |id: &str| note_phonemes(id).map(|seq| seq.len());
+    let ctx = CurveChannelContext {
+        notes: notes.to_vec(),
+        phoneme_length: &length,
+        ..Default::default()
+    };
+    let spec = resolve_spec(channels, channel)?;
+    (spec.expressible)(&ctx, note_id, payload)
+}
+
 pub fn redirect_payload(
     notes: &[PinNote],
     note_id: &str,
@@ -827,6 +846,34 @@ pub fn expressible_or_redirect_with_channels<Ph>(
         ..Default::default()
     };
     let spec = find_for_payload(channels, payload)?;
+    match (spec.expressible)(&ctx, note_id, payload) {
+        Ok(()) => Ok((payload.clone(), false)),
+        Err(first_err) => match (spec.redirect)(&ctx, note_id, payload) {
+            None => Err(first_err),
+            Some(rewritten) => match (spec.expressible)(&ctx, note_id, &rewritten) {
+                Ok(()) => Ok((rewritten, true)),
+                Err(_) => Err(first_err),
+            },
+        },
+    }
+}
+
+/// 按 `channel` 解析 spec 做可表达性或重定向，避免共用 `PitchOffsetV2` 载荷的自定义通道触发 `DuplicateChannel`。
+pub fn expressible_or_redirect_on_channel<Ph>(
+    notes: &[PinNote],
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    channel: &str,
+    note_id: &str,
+    payload: &PinPayload,
+    channels: &[SvsCurveSpec],
+) -> Result<(PinPayload, bool), LifecycleError> {
+    let length = |id: &str| note_phonemes(id).map(|seq| seq.len());
+    let ctx = CurveChannelContext {
+        notes: notes.to_vec(),
+        phoneme_length: &length,
+        ..Default::default()
+    };
+    let spec = resolve_spec(channels, channel)?;
     match (spec.expressible)(&ctx, note_id, payload) {
         Ok(()) => Ok((payload.clone(), false)),
         Err(first_err) => match (spec.redirect)(&ctx, note_id, payload) {
@@ -1919,6 +1966,185 @@ pub fn run_repatch_with_channels<Ph>(
     Ok((next, plan))
 }
 
+/// 按 `channel` 解析 spec 规划单个 pin 重适配，避免共用 `PitchOffsetV2` 载荷的自定义通道触发 `DuplicateChannel`。
+pub fn plan_repatch_one_by_channel<Ph>(
+    digest: &BaseDigest<'_>,
+    track_id: &str,
+    notes: &[PinNote],
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    patch: &SvsPatch,
+    new_patch_id: &str,
+    extras: &SvsExtras,
+    channels: &[SvsCurveSpec],
+) -> Result<(SvsPatch, bool), LifecycleError> {
+    if patch.track_id != track_id {
+        return Err(LifecycleError::WrongTrack {
+            expected: track_id.to_owned(),
+            actual: patch.track_id.clone(),
+        });
+    }
+    if !patch.semantics_implemented(extras) {
+        return Err(LifecycleError::MissingPinSemantics);
+    }
+    let channel = patch
+        .pin_channel()
+        .ok_or_else(|| LifecycleError::UnknownChannel(patch.channel.clone()))?;
+    let descriptor = describe_payload_with_channels(&channel, &patch.payload, channels)?;
+    let (effective, redirected) = expressible_or_redirect_on_channel(
+        notes,
+        note_phonemes,
+        &channel,
+        &patch.note_id(),
+        &patch.payload,
+        channels,
+    )?;
+    let fresh_base = derive_base(
+        track_id,
+        notes,
+        voicebank_digest,
+        phonology_digest,
+        &patch.note_id(),
+        &descriptor,
+    )?;
+    Ok((
+        sign_replacement(digest, &fresh_base, patch, new_patch_id, effective),
+        redirected,
+    ))
+}
+
+/// 按 `channel` 解析 spec 批量规划重适配，避免共用 `PitchOffsetV2` 载荷的自定义通道触发 `DuplicateChannel`。
+pub fn plan_repatch_by_channel<Ph>(
+    digest: &BaseDigest<'_>,
+    track_id: &str,
+    notes: &[PinNote],
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    targets: &[(SvsPatch, String)],
+    extras: &SvsExtras,
+    channels: &[SvsCurveSpec],
+) -> RepatchPlan {
+    let mut plan = RepatchPlan::default();
+    for (patch, new_patch_id) in targets {
+        match plan_repatch_one_by_channel(
+            digest,
+            track_id,
+            notes,
+            voicebank_digest,
+            phonology_digest,
+            note_phonemes,
+            patch,
+            new_patch_id,
+            extras,
+            channels,
+        ) {
+            Ok((replacement, redirected)) => {
+                plan.discards.push(patch.pid());
+                plan.attaches.push(replacement);
+                plan.results.push(RepatchItemResult {
+                    patch_id: patch.pid(),
+                    status: RepatchItemStatus::Repatched(redirected),
+                });
+            }
+            Err(reason) => plan.results.push(RepatchItemResult {
+                patch_id: patch.pid(),
+                status: RepatchItemStatus::Degraded(reason),
+            }),
+        }
+    }
+    plan
+}
+
+/// 按 `channel` 解析 spec 准备重适配计划，避免共用 `PitchOffsetV2` 载荷的自定义通道触发 `DuplicateChannel`。
+pub fn prepare_repatch_by_channel<Ph>(
+    digest: &BaseDigest<'_>,
+    history: &SvsHistory,
+    track_id: &str,
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    targets: &[(String, String)],
+    pin: NodeId,
+    channels: &[SvsCurveSpec],
+) -> Result<RepatchPlan, LifecycleError> {
+    if pin != history.cursor {
+        return Err(LifecycleError::StalePin {
+            expected: pin,
+            current: history.cursor,
+        });
+    }
+    let track = history
+        .present
+        .fetch_track(track_id)
+        .map_err(|_| LifecycleError::UnknownTrack(track_id.to_owned()))?;
+    let (old_ids, new_ids): (Vec<_>, Vec<_>) = targets.iter().cloned().unzip();
+    let patches = fetch_alive_patches(&track.patches, &old_ids)?;
+    let targets = patches
+        .into_iter()
+        .cloned()
+        .zip(new_ids)
+        .collect::<Vec<_>>();
+    Ok(plan_repatch_by_channel(
+        digest,
+        track_id,
+        &track_notes(track),
+        voicebank_digest,
+        phonology_digest,
+        note_phonemes,
+        &targets,
+        &track.extras,
+        channels,
+    ))
+}
+
+/// 按 `channel` 解析 spec 执行原子重适配，避免共用 `PitchOffsetV2` 载荷的自定义通道触发 `DuplicateChannel`。
+pub fn run_repatch_by_channel<Ph>(
+    digest: &BaseDigest<'_>,
+    history: &SvsHistory,
+    track_id: &str,
+    voicebank_digest: Option<&str>,
+    phonology_digest: Option<&str>,
+    note_phonemes: &NotePhonemes<'_, Ph>,
+    targets: &[(String, String)],
+    pin: NodeId,
+    channels: &[SvsCurveSpec],
+) -> Result<(SvsHistory, RepatchPlan), LifecycleError> {
+    let plan = prepare_repatch_by_channel(
+        digest,
+        history,
+        track_id,
+        voicebank_digest,
+        phonology_digest,
+        note_phonemes,
+        targets,
+        pin,
+        channels,
+    )?;
+    if plan.discards.is_empty() && plan.attaches.is_empty() {
+        return Ok((history.clone(), plan));
+    }
+    let command = SvsCommand::RepatchPatches {
+        discards: plan
+            .discards
+            .iter()
+            .map(|patch_id| (track_id.to_owned(), patch_id.clone(), "repatch".to_owned()))
+            .collect(),
+        patches: plan.attaches.clone(),
+        label: "Repatch".to_owned(),
+    };
+    let next = history
+        .run(
+            execute_replay_default,
+            &command,
+            Some(pin),
+            Some("repatch".to_owned()),
+        )
+        .map_err(LifecycleError::CommitFailed)?;
+    Ok((next, plan))
+}
+
 pub fn replace_pin<Ph>(
     digest: &BaseDigest<'_>,
     history: &SvsHistory,
@@ -2645,6 +2871,514 @@ mod tests {
             Err(LifecycleError::DuplicateChannel(
                 pin_channel::PITCH.to_owned()
             ))
+        );
+    }
+
+    fn custom_scalar_spec(id: &'static str) -> SvsCurveSpec {
+        SvsCurveSpec {
+            id: id.to_owned(),
+            matches: Arc::new(|p| matches!(p, PinPayload::PitchOffsetV2(_))),
+            describe: Arc::new(move |p| match p {
+                PinPayload::PitchOffsetV2(_) => Ok(Descriptor {
+                    payload_schema: p.schema(),
+                    base_schema: base_schema::SCORE_REGION_V1.to_owned(),
+                    carrier: crate::pin::carrier::SCORE.to_owned(),
+                }),
+                _ => Err(LifecycleError::ChannelPayloadMismatch(
+                    id.to_owned(),
+                    p.schema(),
+                )),
+            }),
+            derive_base: Arc::new(|ctx, note_id, desc| {
+                derive_base_with(&default_base_providers(), ctx, note_id, desc)
+            }),
+            support_anchor_key: SCORE_REGION_ANCHOR_KEY.to_owned(),
+            expressible: Arc::new(move |ctx, note_id, payload| match payload {
+                PinPayload::PitchOffsetV2(values) => {
+                    let note = find_note(&ctx.notes, note_id)
+                        .ok_or_else(|| LifecycleError::UnknownNote(note_id.to_owned()))?;
+                    let span = BigInt::from(note.end_tick) - BigInt::from(note.start_tick);
+                    check_pitch_offsets(note_id, &span, values.iter().map(|(o, _)| o.clone()))
+                }
+                _ => Err(LifecycleError::ChannelPayloadMismatch(
+                    id.to_owned(),
+                    payload.schema(),
+                )),
+            }),
+            redirect: Arc::new(|_, _, _| None),
+            lower: Arc::new(move |_, _, payload| match payload {
+                PinPayload::PitchOffsetV2(values) => {
+                    Ok(LoweredPayload::ValuePoints(id.to_owned(), values.clone()))
+                }
+                _ => Err(LifecycleError::ChannelPayloadMismatch(
+                    id.to_owned(),
+                    payload.schema(),
+                )),
+            }),
+            merge_bucket: Arc::new(|bucket, target, value| {
+                Ok(assoc_put(bucket, target.to_owned(), value.clone()))
+            }),
+            project_frames: Arc::new(|_, _, p| Err(ProjectionFailure::Unsupported(p.schema()))),
+            requires_probe: false,
+            is_model_output: Arc::new(PinPayload::is_model_output),
+        }
+    }
+
+    fn mixed_scalar_channels() -> Vec<SvsCurveSpec> {
+        let mut channels = vec![
+            custom_scalar_spec("demo/detune"),
+            custom_scalar_spec("demo/vibrato"),
+        ];
+        channels.extend(default_curve_channels());
+        channels
+    }
+
+    #[test]
+    fn custom_scalar_channels_expressible_resolves_by_channel() {
+        let channels = mixed_scalar_channels();
+        let notes = [note("n1", 0, 480, false)];
+        let valid = PinPayload::PitchOffsetV2(vec![(BigInt::from(10), coord(2))]);
+        // 内置 pitch_offset 与两个自定义 spec 同时匹配 PitchOffsetV2，按 payload 猜 spec 必报 DuplicateChannel。
+        assert_eq!(
+            expressible_with_channels(&notes, &np_short, "n1", &valid, &channels),
+            Err(LifecycleError::DuplicateChannel("demo/detune".to_owned()))
+        );
+
+        for channel in ["demo/detune", "demo/vibrato", pin_channel::PITCH_OFFSET] {
+            assert_eq!(
+                expressible_on_channel(&notes, &np_short, channel, "n1", &valid, &channels),
+                Ok(())
+            );
+            let out_of_range = PinPayload::PitchOffsetV2(vec![(BigInt::from(480), coord(1))]);
+            assert_eq!(
+                expressible_on_channel(&notes, &np_short, channel, "n1", &out_of_range, &channels),
+                Err(LifecycleError::PitchOffsetOutOfRange {
+                    note_id: "n1".to_owned(),
+                    offset: BigInt::from(480),
+                    span: BigInt::from(480),
+                })
+            );
+        }
+
+        assert_eq!(
+            expressible_on_channel(
+                &notes,
+                &np_short,
+                pin_channel::PITCH,
+                "n1",
+                &score(0),
+                &channels
+            ),
+            Ok(())
+        );
+        let memberships = memberships_of(&notes);
+        let duration = PinPayload::PhonemeDurationV2(vec![SegmentDuration {
+            segment: crate::phonology::phonology_ref::segment_of(&memberships[0], 0),
+            duration_tick: BigInt::from(120),
+        }]);
+        assert_eq!(
+            expressible_on_channel(
+                &notes,
+                &np_short,
+                pin_channel::DURATION,
+                "n1",
+                &duration,
+                &channels
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            expressible_on_channel(&notes, &np_short, "demo/missing", "n1", &valid, &channels),
+            Err(LifecycleError::UnknownChannel("demo/missing".to_owned()))
+        );
+    }
+
+    #[test]
+    fn custom_scalar_channels_repatch_by_channel() {
+        let channels = mixed_scalar_channels();
+        let notes = [note("n1", 0, 480, false)];
+        let det_payload = PinPayload::PitchOffsetV2(vec![(BigInt::from(10), coord(2))]);
+        let vib_payload = PinPayload::PitchOffsetV2(vec![(BigInt::from(20), coord(-3))]);
+        let patches = [
+            patch("p-det", "demo/detune", det_payload.clone()),
+            patch("p-vib", "demo/vibrato", vib_payload.clone()),
+            patch(
+                "p-bad",
+                "demo/vibrato",
+                PinPayload::PitchOffsetV2(vec![(BigInt::from(600), coord(1))]),
+            ),
+        ];
+        let history = history(&notes, &patches);
+
+        let targets = vec![
+            (patches[0].clone(), "d-new".to_owned()),
+            (patches[1].clone(), "v-new".to_owned()),
+            (patches[2].clone(), "bad-new".to_owned()),
+        ];
+        let plan = plan_repatch_by_channel(
+            &test_digest,
+            "vocal",
+            &notes,
+            None,
+            None,
+            &np_short,
+            &targets,
+            &SvsExtras::default(),
+            &channels,
+        );
+        assert_eq!(plan.discards, vec!["p-det", "p-vib"]);
+        assert_eq!(plan.attaches.len(), 2);
+        assert_eq!(plan.attaches[0].channel, "demo/detune");
+        assert_eq!(plan.attaches[0].payload, det_payload);
+        assert_eq!(plan.attaches[1].channel, "demo/vibrato");
+        assert_eq!(plan.attaches[1].payload, vib_payload);
+        assert_eq!(
+            plan.results,
+            vec![
+                RepatchItemResult {
+                    patch_id: "p-det".to_owned(),
+                    status: RepatchItemStatus::Repatched(false),
+                },
+                RepatchItemResult {
+                    patch_id: "p-vib".to_owned(),
+                    status: RepatchItemStatus::Repatched(false),
+                },
+                RepatchItemResult {
+                    patch_id: "p-bad".to_owned(),
+                    status: RepatchItemStatus::Degraded(LifecycleError::PitchOffsetOutOfRange {
+                        note_id: "n1".to_owned(),
+                        offset: BigInt::from(600),
+                        span: BigInt::from(480),
+                    }),
+                },
+            ]
+        );
+        assert_eq!(
+            plan_repatch_one_by_channel(
+                &test_digest,
+                "vocal",
+                &notes,
+                None,
+                None,
+                &np_short,
+                &patches[0],
+                "d-new",
+                &SvsExtras::default(),
+                &channels,
+            ),
+            Ok((plan.attaches[0].clone(), false))
+        );
+
+        let good_targets = vec![
+            ("p-det".to_owned(), "d-new".to_owned()),
+            ("p-vib".to_owned(), "v-new".to_owned()),
+        ];
+        let prepared = prepare_repatch_by_channel(
+            &test_digest,
+            &history,
+            "vocal",
+            None,
+            None,
+            &np_short,
+            &good_targets,
+            history.cursor,
+            &channels,
+        )
+        .unwrap();
+        assert_eq!(prepared.discards, plan.discards);
+        assert_eq!(prepared.attaches, plan.attaches);
+
+        let degraded_only = prepare_repatch_by_channel(
+            &test_digest,
+            &history,
+            "vocal",
+            None,
+            None,
+            &np_short,
+            &[("p-bad".to_owned(), "bad-new".to_owned())],
+            history.cursor,
+            &channels,
+        )
+        .unwrap();
+        assert!(degraded_only.discards.is_empty());
+        assert!(degraded_only.attaches.is_empty());
+        let (unchanged, _) = run_repatch_by_channel(
+            &test_digest,
+            &history,
+            "vocal",
+            None,
+            None,
+            &np_short,
+            &[("p-bad".to_owned(), "bad-new".to_owned())],
+            history.cursor,
+            &channels,
+        )
+        .unwrap();
+        assert_eq!(unchanged, history);
+
+        let (next, run_plan) = run_repatch_by_channel(
+            &test_digest,
+            &history,
+            "vocal",
+            None,
+            None,
+            &np_short,
+            &good_targets,
+            history.cursor,
+            &channels,
+        )
+        .unwrap();
+        assert_eq!(run_plan, prepared);
+        assert_eq!(next.seq, history.seq + 1);
+        let track = next.present.fetch_track("vocal").unwrap();
+        assert!(find_alive_patch(&track.patches, "p-det").is_none());
+        assert!(find_alive_patch(&track.patches, "p-vib").is_none());
+        assert_eq!(
+            find_alive_patch(&track.patches, "d-new").map(|p| p.channel.as_str()),
+            Some("demo/detune")
+        );
+        assert_eq!(
+            find_alive_patch(&track.patches, "v-new").map(|p| p.channel.as_str()),
+            Some("demo/vibrato")
+        );
+
+        let alive_custom: Vec<_> = track
+            .patches
+            .iter()
+            .filter(|p| p.channel.starts_with("demo/"))
+            .cloned()
+            .collect();
+        let resolved =
+            resolve_pins_with_channels("vocal", &alive_custom, &track.extras, &channels).unwrap();
+        let lowered = lower_with_channels(&resolved, &notes, &channels).unwrap();
+        assert_eq!(
+            lowered.for_channel("demo/detune"),
+            vec![(
+                "n1".to_owned(),
+                LoweredPayload::ValuePoints(
+                    "demo/detune".to_owned(),
+                    vec![(BigInt::from(10), coord(2))],
+                )
+            )]
+        );
+        assert_eq!(
+            lowered.for_channel("demo/vibrato"),
+            vec![(
+                "n1".to_owned(),
+                LoweredPayload::ValuePoints(
+                    "demo/vibrato".to_owned(),
+                    vec![(BigInt::from(20), coord(-3))],
+                )
+            )]
+        );
+        assert!(lowered.pitch_offset().is_empty());
+    }
+
+    #[test]
+    fn prepare_repatch_by_channel_matches_legacy_on_default_channels() {
+        let notes = [note("n1", 0, 480, false)];
+        let redirect_duration = PinPayload::PhonemeDurationV2(vec![SegmentDuration {
+            segment: SegmentRef {
+                unit: "stale-note".to_owned(),
+                member: 9,
+                index: 0,
+            },
+            duration_tick: BigInt::from(120),
+        }]);
+        let zero_duration = PinPayload::PhonemeDurationV2(vec![SegmentDuration {
+            segment: SegmentRef {
+                unit: "n1".to_owned(),
+                member: 0,
+                index: 0,
+            },
+            duration_tick: BigInt::from(0),
+        }]);
+        let out_of_index_duration = PinPayload::PhonemeDurationV2(vec![SegmentDuration {
+            segment: SegmentRef {
+                unit: "n1".to_owned(),
+                member: 0,
+                index: 3,
+            },
+            duration_tick: BigInt::from(120),
+        }]);
+        let patches = [
+            patch("p1", pin_channel::PITCH, score(0)),
+            patch("p2", pin_channel::PITCH, score(999)),
+            patch(
+                "p3",
+                pin_channel::PITCH_OFFSET,
+                PinPayload::PitchOffsetV2(vec![(BigInt::from(10), coord(3))]),
+            ),
+            patch(
+                "p4",
+                pin_channel::PITCH_OFFSET,
+                PinPayload::PitchOffsetV2(vec![(BigInt::from(480), coord(1))]),
+            ),
+            patch("p5", pin_channel::DURATION, redirect_duration.clone()),
+            patch("p6", pin_channel::DURATION, zero_duration),
+            patch("p7", pin_channel::DURATION, out_of_index_duration),
+            patch(
+                "p8",
+                pin_channel::PITCH,
+                PinPayload::ModelOutputV1 {
+                    channel: output_channel::PITCH.to_owned(),
+                    payload: OutputPayload::Pitch(vec![(BigInt::from(0), coord(60))]),
+                    feature: None,
+                },
+            ),
+        ];
+        let history = history(&notes, &patches);
+        let defaults = default_curve_channels();
+
+        assert_eq!(
+            expressible_or_redirect_on_channel(
+                &notes,
+                &np_short,
+                pin_channel::DURATION,
+                "n1",
+                &redirect_duration,
+                &defaults,
+            ),
+            expressible_or_redirect(&notes, &np_short, "n1", &redirect_duration,)
+        );
+        assert!(matches!(
+            expressible_or_redirect_on_channel(
+                &notes,
+                &np_short,
+                pin_channel::DURATION,
+                "n1",
+                &redirect_duration,
+                &defaults,
+            ),
+            Ok((_, true))
+        ));
+
+        let all_targets: Vec<(String, String)> = patches
+            .iter()
+            .map(|p| (p.pid(), format!("{}-new", p.pid())))
+            .collect();
+        let target_groups = vec![
+            all_targets,
+            vec![
+                ("p2".to_owned(), "p2-new".to_owned()),
+                ("p4".to_owned(), "p4-new".to_owned()),
+                ("p6".to_owned(), "p6-new".to_owned()),
+            ],
+            Vec::new(),
+        ];
+        for targets in &target_groups {
+            let legacy = prepare_repatch(
+                &test_digest,
+                &history,
+                "vocal",
+                None,
+                None,
+                &np_short,
+                targets,
+                history.cursor,
+            );
+            let by_channel = prepare_repatch_by_channel(
+                &test_digest,
+                &history,
+                "vocal",
+                None,
+                None,
+                &np_short,
+                targets,
+                history.cursor,
+                &defaults,
+            );
+            assert_eq!(by_channel, legacy);
+            assert_eq!(
+                by_channel,
+                prepare_repatch_with_channels(
+                    &test_digest,
+                    &history,
+                    "vocal",
+                    None,
+                    None,
+                    &np_short,
+                    targets,
+                    history.cursor,
+                    &defaults,
+                )
+            );
+            assert_eq!(
+                run_repatch_by_channel(
+                    &test_digest,
+                    &history,
+                    "vocal",
+                    None,
+                    None,
+                    &np_short,
+                    targets,
+                    history.cursor,
+                    &defaults,
+                ),
+                run_repatch(
+                    &test_digest,
+                    &history,
+                    "vocal",
+                    None,
+                    None,
+                    &np_short,
+                    targets,
+                    history.cursor,
+                )
+            );
+        }
+
+        for (track_id, targets, pin) in [
+            ("vocal", &target_groups[0][..], history.cursor + 1),
+            ("other", &target_groups[0][..], history.cursor),
+        ] {
+            assert_eq!(
+                prepare_repatch_by_channel(
+                    &test_digest,
+                    &history,
+                    track_id,
+                    None,
+                    None,
+                    &np_short,
+                    targets,
+                    pin,
+                    &defaults,
+                ),
+                prepare_repatch(
+                    &test_digest,
+                    &history,
+                    track_id,
+                    None,
+                    None,
+                    &np_short,
+                    targets,
+                    pin,
+                )
+            );
+        }
+        let missing = [("missing".to_owned(), "m-new".to_owned())];
+        assert_eq!(
+            prepare_repatch_by_channel(
+                &test_digest,
+                &history,
+                "vocal",
+                None,
+                None,
+                &np_short,
+                &missing,
+                history.cursor,
+                &defaults,
+            ),
+            prepare_repatch(
+                &test_digest,
+                &history,
+                "vocal",
+                None,
+                None,
+                &np_short,
+                &missing,
+                history.cursor,
+            )
         );
     }
 }
