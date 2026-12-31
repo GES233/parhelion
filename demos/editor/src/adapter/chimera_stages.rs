@@ -149,7 +149,28 @@ impl Stage<Value> for Operator {
                 let Some(Data::Score(score)) = get("score") else {
                     return Err(mismatch());
                 };
-                single("phones", Data::Phones(phrase::phonemize(&score.notes())))
+                let g2p = crate::phonetics::g2p_track(&score.all_notes);
+                if !g2p.model_errors.is_empty() {
+                    return Err(g2p.model_errors.join("；"));
+                }
+                let by_id: BTreeMap<String, chimera::phonetics::Syllable> = score
+                    .all_notes
+                    .iter()
+                    .zip(g2p.syllables.iter())
+                    .filter_map(|(note, syl)| syl.clone().map(|s| (note.id.clone(), s)))
+                    .collect();
+                let clipped_refs: Vec<_> = score.clipped.iter().collect();
+                let mut syls = Vec::with_capacity(clipped_refs.len());
+                for note in &clipped_refs {
+                    let Some(s) = by_id.get(&note.id) else {
+                        return Err(format!("G2P 缺少音符 {} 的音节结果", note.id));
+                    };
+                    syls.push(s.clone());
+                }
+                single(
+                    "phones",
+                    Data::Phones(phrase::group_resolved_phrases(&clipped_refs, &syls)),
+                )
             }
             ("chimera.duration_predict", Some(Controls::Body(default_body))) => {
                 let (Some(Data::Score(score)), Some(Data::Phones(phones))) =
@@ -253,6 +274,123 @@ impl Stage<Value> for Operator {
                 )
             }
             _ => Err(mismatch()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapter::AcousticAdapter;
+    use crate::adapter::chimera::ChimeraAdapter;
+    use crate::pipeline::PitchEngineKind;
+    use crate::pipeline::prepare_score;
+    use crate::tempo::RenderTempoMap;
+    use chimera::phonetics::Syllable;
+    use parhelion_app::{NoteContent, NoteView};
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    fn lyric_note(id: &str, start: u64, ch: char) -> NoteView {
+        let mut content = NoteContent::new(62);
+        content.lyric = Some(ch.to_string());
+        NoteView {
+            id: id.into(),
+            start_tick: start,
+            end_tick: start + 480,
+            content,
+        }
+    }
+
+    fn job_with(notes: Vec<NoteView>, start_tick: u64) -> crate::pipeline::RenderJob {
+        crate::pipeline::RenderJob {
+            graph: None,
+            notes,
+            tpqn: 480,
+            bpm: 120.0,
+            tempo: RenderTempoMap::constant(480, 120.0, start_tick),
+            body: VoiceBody::Female,
+            pitch_engine: PitchEngineKind::Portamento,
+            pitch_offsets: Vec::new(),
+            score_pitches: Vec::new(),
+            duration_overrides: Vec::new(),
+            start_tick,
+        }
+    }
+
+    fn run_g2p_stage(job: &crate::pipeline::RenderJob) -> Result<Vec<Vec<Syllable>>, String> {
+        let template = ChimeraAdapter::new().dag_spec();
+        let node = template
+            .stages
+            .iter()
+            .find(|s| s.kind == "chimera.phonemize")
+            .unwrap()
+            .clone();
+        let op = Operator {
+            kind: "chimera.phonemize".into(),
+            schema: node.clone(),
+            controls: None,
+        };
+        let score = Arc::new(prepare_score(job)?);
+        let mut inputs = BTreeMap::new();
+        let value = Value(Arc::new(Data::Score(score)));
+        inputs.insert("score", &value);
+        let out = op.run(&node, &inputs, &AtomicBool::new(false))?;
+        match &*out.get("phones").unwrap().0 {
+            Data::Phones(phrases) => Ok(phrases.clone()),
+            _ => Err("expected phones".into()),
+        }
+    }
+
+    fn codes(syl: &Syllable, melisma: bool) -> Vec<String> {
+        crate::phonetics::tokens_for_syllable(syl, melisma)
+            .into_iter()
+            .map(|t| t.code)
+            .collect()
+    }
+
+    #[test]
+    fn g2p_stage_uses_full_context_even_when_playback_starts_mid_word() {
+        chimera::init();
+        let notes = vec![
+            lyric_note("n_yin", 0, '银'),
+            lyric_note("n_hang", 480, '行'),
+        ];
+        let full_phones = run_g2p_stage(&job_with(notes.clone(), 0)).unwrap();
+        let late_phones = run_g2p_stage(&job_with(notes, 480)).unwrap();
+        assert_eq!(full_phones.iter().map(Vec::len).sum::<usize>(), 2);
+        assert_eq!(late_phones.iter().map(Vec::len).sum::<usize>(), 1);
+
+        let full_hang = codes(&full_phones[0][1], false);
+        let late_hang = codes(&late_phones[0][0], false);
+        assert_eq!(
+            full_hang, late_hang,
+            "clipping playback start must not change pronunciation of 行 in 银行"
+        );
+        let expected_hang = codes(&pinyin_syllable_test("hang2"), false);
+        assert_eq!(late_hang, expected_hang);
+    }
+
+    fn pinyin_syllable_test(py: &str) -> Syllable {
+        chimera::phonetics::mandarin::pinyin_syllable(py, py).unwrap()
+    }
+
+    #[test]
+    fn unknown_han_char_fails_loudly_and_probe_matches_dag_stage_codes() {
+        chimera::init();
+        let bad_notes = vec![lyric_note("bad_ext", 0, '\u{3402}')];
+        let err = run_g2p_stage(&job_with(bad_notes, 0)).unwrap_err();
+        assert!(err.contains("G2P"), "unexpected error: {err}");
+
+        let hang_notes = vec![lyric_note("yin", 0, '银'), lyric_note("hang", 480, '行')];
+        let dag_phones = run_g2p_stage(&job_with(hang_notes.clone(), 0)).unwrap();
+        let flat: Vec<Syllable> = dag_phones.into_iter().flatten().collect();
+        let adapter = ChimeraAdapter::new();
+        let graph = adapter.dag_spec().instantiate().unwrap();
+        let probe = adapter.probe_track_phonemes("lead", &hang_notes, &graph);
+        assert!(probe.model_errors.is_empty(), "{:?}", probe.model_errors);
+        for (note, syl) in hang_notes.iter().zip(flat.iter()) {
+            assert_eq!(probe.by_note.get(&note.id), Some(&codes(syl, false)));
         }
     }
 }

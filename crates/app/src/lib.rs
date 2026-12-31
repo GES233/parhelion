@@ -24,7 +24,8 @@ pub use timeline::{MeterMap, MeterPosition, TempoMap, TimelineEventChange};
 pub use pins::{
     CurvePoint, DurationSegmentView, LocalPoint, LoweredValuePointBuckets, PinCheckReport,
     PinDraft, PinHost, PinIssueReason, PinIssueView, PinKind, PinStatus, PinUpsert, PinView,
-    RepatchAction, RepatchItemView, RepatchOutcome, RepatchPreview, note_member_index,
+    RepatchAction, RepatchItemView, RepatchOutcome, RepatchPreview, TrackPhonemeProbe,
+    TrackPhonemeProbeFn, note_member_index,
 };
 pub use score_edit::{
     GesturePreview, GestureRequest, HistoryNodeView, InitialTrack, NoteAddress, NoteRetime,

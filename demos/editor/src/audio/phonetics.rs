@@ -12,7 +12,7 @@ use chimera::phonetics::Segment;
 use chimera::phonetics::Syllable;
 use chimera::phonetics::english::EnglishG2P;
 use chimera::phonetics::inventory::consonant_symbols;
-use chimera::phonetics::mandarin::pinyin_syllable;
+use chimera::phonetics::mandarin::{is_han, pinyin_syllable};
 use chimera::phonetics::syllables::{Lang, lyrics_in};
 use parhelion_app::{NoteContent, NoteView};
 
@@ -192,20 +192,22 @@ fn default_syllable(lyric: Option<&str>) -> Syllable {
         .unwrap_or("a");
     let g2p = EnglishG2P::new();
     let zh = load_mandarin_lexicon();
-    let syllables = lyrics_in(raw, &g2p, &zh, Lang::En);
+    let syllables = lyrics_in(raw, &g2p, zh, Lang::En);
     if let Some(first) = syllables.into_iter().next() {
         return first;
     }
-    lyrics_in("a", &g2p, &zh, Lang::En)
+    lyrics_in("a", &g2p, zh, Lang::En)
         .into_iter()
         .next()
         .expect("built-in vowel syllable")
 }
 
-/// 由音符声明内容构造 Chimera 音节（含显式音素覆盖与连音标志）。
+/// 由音符声明内容构造 Chimera 音节（单音符无上下文版本，供草稿预览与显式覆盖回退使用）。
 pub fn syllable_for_note(content: &NoteContent) -> Syllable {
-    let mut syl = default_syllable(content.lyric.as_deref());
+    finish_syllable(default_syllable(content.lyric.as_deref()), content)
+}
 
+fn finish_syllable(mut syl: Syllable, content: &NoteContent) -> Syllable {
     if let Some(explicit) = content.explicit_phonemes.as_ref().filter(|v| !v.is_empty()) {
         let mapped = explicit
             .iter()
@@ -331,6 +333,94 @@ impl PhonemeToken {
     }
 }
 
+/// 整轨上下文 G2P 结果：`syllables` 与输入 `notes` 等长同序；失败的音符为 `None` 并记录原因。
+pub struct TrackG2p {
+    pub syllables: Vec<Option<Syllable>>,
+    pub model_errors: Vec<String>,
+    pub failed_notes: std::collections::BTreeMap<String, String>,
+}
+
+fn is_pure_han_lyric(lyric: &str) -> bool {
+    !lyric.is_empty() && lyric.chars().all(is_han)
+}
+
+/// 带跨字词组上下文的歌词 → 音节解析：连续汉字 run 走 `MandarinLexicon::read` 最长词组匹配，
+/// 逐字 `pinyin_syllable` 保证 1 音符 1 音节（不做儿化合并），显式音素最后覆盖。
+/// 词典未收录的汉字显式记入错误，绝不静默回退唱 `"a"`。
+pub fn g2p_track(notes: &[NoteView]) -> TrackG2p {
+    let zh = load_mandarin_lexicon();
+    let mut out = TrackG2p {
+        syllables: vec![None; notes.len()],
+        model_errors: Vec::new(),
+        failed_notes: std::collections::BTreeMap::new(),
+    };
+    let mut order: Vec<usize> = (0..notes.len()).collect();
+    order.sort_by_key(|&i| (notes[i].start_tick, notes[i].id.clone()));
+
+    let mut pos = 0;
+    while pos < order.len() {
+        let first = order[pos];
+        let first_lyric = notes[first].content.lyric.as_deref().unwrap_or("").trim();
+        if !is_pure_han_lyric(first_lyric) {
+            out.syllables[first] = Some(syllable_for_note(&notes[first].content));
+            pos += 1;
+            continue;
+        }
+        let run_start = pos;
+        let mut run_text = String::new();
+        let mut offsets = Vec::new();
+        let mut first_chars = Vec::new();
+        let mut total_chars = 0usize;
+        while pos < order.len() {
+            let idx = order[pos];
+            let lyric = notes[idx].content.lyric.as_deref().unwrap_or("").trim();
+            if !is_pure_han_lyric(lyric) {
+                break;
+            }
+            offsets.push(total_chars);
+            first_chars.push(lyric.chars().next().unwrap_or('中'));
+            total_chars += lyric.chars().count();
+            run_text.push_str(lyric);
+            pos += 1;
+        }
+        let readings = zh.read(&run_text);
+        for (k, &idx) in order[run_start..pos].iter().enumerate() {
+            let note = &notes[idx];
+            let py = readings.get(offsets[k]).map(String::as_str).unwrap_or("");
+            if py.is_empty() {
+                if note
+                    .content
+                    .explicit_phonemes
+                    .as_ref()
+                    .is_some_and(|v| !v.is_empty())
+                {
+                    out.syllables[idx] = Some(syllable_for_note(&note.content));
+                    continue;
+                }
+                let reason = format!(
+                    "G2P 词典未收录汉字「{}」（音符 {}）",
+                    first_chars[k], note.id
+                );
+                out.model_errors.push(reason.clone());
+                out.failed_notes.insert(note.id.clone(), reason);
+                continue;
+            }
+            match pinyin_syllable(py, &first_chars[k].to_string()) {
+                Some(base) => out.syllables[idx] = Some(finish_syllable(base, &note.content)),
+                None => {
+                    let reason = format!(
+                        "G2P 无法解析音节 {py}（汉字「{}」，音符 {}）",
+                        first_chars[k], note.id
+                    );
+                    out.model_errors.push(reason.clone());
+                    out.failed_notes.insert(note.id.clone(), reason);
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn tokens_for_syllable(syl: &Syllable, melisma: bool) -> Vec<PhonemeToken> {
     if melisma {
         return vec![token_for(&syl.nucleus, SegmentRole::Nucleus)];
@@ -350,7 +440,25 @@ pub fn note_tokens(note: &NoteView) -> Vec<PhonemeToken> {
     tokens_for_syllable(&syllable_for_note(&note.content), note.content.melisma_flag)
 }
 
-/// 传给 `PinHost.phonemes` 的内核检查序列；与试听和显示使用完全相同的音节与索引。
+/// 整轨上下文音素 token 列表（供画布/时长泳道音素块与发声共享同一上下文读音）。
+pub fn note_tokens_by_id(
+    notes: &[NoteView],
+) -> std::collections::HashMap<String, Vec<PhonemeToken>> {
+    let g2p = g2p_track(notes);
+    notes
+        .iter()
+        .zip(g2p.syllables.iter())
+        .map(|(note, syl)| {
+            let tokens = match syl {
+                Some(syl) => tokens_for_syllable(syl, note.content.melisma_flag),
+                None => note_tokens(note),
+            };
+            (note.id.clone(), tokens)
+        })
+        .collect()
+}
+
+#[cfg(test)]
 pub fn kernel_phonemes(content: &NoteContent) -> Option<Vec<String>> {
     let syl = syllable_for_note(content);
     let tokens = tokens_for_syllable(&syl, content.melisma_flag);
@@ -359,6 +467,22 @@ pub fn kernel_phonemes(content: &NoteContent) -> Option<Vec<String>> {
     } else {
         Some(tokens.into_iter().map(|t| t.code).collect())
     }
+}
+
+/// 测试用：把旧的逐音符音素闭包包装成 `PinHost.phonemes` 轨道级 probe 闭包。
+#[cfg(test)]
+pub fn probe_from_per_note<'a>(
+    f: &'a (dyn Fn(&NoteContent) -> Option<Vec<String>> + Send + Sync),
+) -> parhelion_app::TrackPhonemeProbeFn<'a> {
+    std::sync::Arc::new(move |_, notes| {
+        let mut out = parhelion_app::TrackPhonemeProbe::default();
+        for note in notes {
+            if let Some(seq) = f(&note.content) {
+                out.by_note.insert(note.id.clone(), seq);
+            }
+        }
+        out
+    })
 }
 
 /// 用合法拼音音节生成显式音素覆盖（例如多音字 `chang2` 与 `zhang3`），可直接写入 `NoteContent.explicit_phonemes`。
@@ -460,6 +584,116 @@ pub fn segment_tick_ranges(
 mod tests {
     use super::*;
 
+    fn single_note_codes(content: &NoteContent) -> Vec<String> {
+        tokens_for_syllable(&syllable_for_note(content), content.melisma_flag)
+            .into_iter()
+            .map(|t| t.code)
+            .collect()
+    }
+
+    fn test_notes(lyrics: &[char]) -> Vec<NoteView> {
+        lyrics
+            .iter()
+            .enumerate()
+            .map(|(i, ch)| {
+                let mut content = NoteContent::new(60);
+                content.lyric = Some(ch.to_string());
+                NoteView {
+                    id: format!("n_{i}"),
+                    start_tick: i as u64 * 480,
+                    end_tick: (i as u64 + 1) * 480,
+                    content,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn full_lexicon_covers_all_thirteen_test_lyric_chars_without_a_fallback() {
+        let chars = [
+            '坚', '强', '兼', '蒋', '介', '石', '汪', '精', '卫', '全', '面', '战', '争',
+        ];
+        let notes = test_notes(&chars);
+        let g2p = g2p_track(&notes);
+        assert!(
+            g2p.model_errors.is_empty(),
+            "errors: {:?}",
+            g2p.model_errors
+        );
+        assert_eq!(g2p.syllables.len(), chars.len());
+        for (i, syl) in g2p.syllables.iter().enumerate() {
+            let syl = syl
+                .as_ref()
+                .unwrap_or_else(|| panic!("missing syllable {i}"));
+            let codes = tokens_for_syllable(syl, false)
+                .into_iter()
+                .map(|t| t.code)
+                .collect::<Vec<_>>();
+            assert_ne!(
+                codes,
+                vec!["a".to_owned()],
+                "char {} fell back to a",
+                chars[i]
+            );
+        }
+    }
+
+    #[test]
+    fn cross_note_phrase_disambiguation_and_explicit_override() {
+        let notes = test_notes(&['银', '行']);
+        let g2p = g2p_track(&notes);
+        assert!(g2p.model_errors.is_empty());
+        let hang = pinyin_syllable("hang2", "行").unwrap();
+        let expected_codes = tokens_for_syllable(&hang, false)
+            .into_iter()
+            .map(|t| t.code)
+            .collect::<Vec<_>>();
+        let actual_codes = tokens_for_syllable(g2p.syllables[1].as_ref().unwrap(), false)
+            .into_iter()
+            .map(|t| t.code)
+            .collect::<Vec<_>>();
+        assert_eq!(actual_codes, expected_codes);
+
+        let solo = g2p_track(&test_notes(&['行']));
+        let solo_codes = tokens_for_syllable(solo.syllables[0].as_ref().unwrap(), false)
+            .into_iter()
+            .map(|t| t.code)
+            .collect::<Vec<_>>();
+        assert_ne!(solo_codes, actual_codes, "词组内外的行应读不同音");
+
+        let yin_yue = g2p_track(&test_notes(&['音', '乐']));
+        let le4_codes = tokens_for_syllable(&pinyin_syllable("le4", "乐").unwrap(), false)
+            .into_iter()
+            .map(|t| t.code)
+            .collect::<Vec<_>>();
+        let yue_codes = tokens_for_syllable(yin_yue.syllables[1].as_ref().unwrap(), false)
+            .into_iter()
+            .map(|t| t.code)
+            .collect::<Vec<_>>();
+        assert_ne!(yue_codes, le4_codes);
+
+        let duo_jie = g2p_track(&test_notes(&['调', '节']));
+        let tiao_codes = tokens_for_syllable(&pinyin_syllable("tiao2", "调").unwrap(), false)
+            .into_iter()
+            .map(|t| t.code)
+            .collect::<Vec<_>>();
+        let diao_codes = tokens_for_syllable(duo_jie.syllables[0].as_ref().unwrap(), false)
+            .into_iter()
+            .map(|t| t.code)
+            .collect::<Vec<_>>();
+        assert_eq!(tiao_codes, diao_codes);
+
+        let mut explicit_notes = test_notes(&['银', '行']);
+        explicit_notes[1].content.explicit_phonemes = explicit_codes_for_pinyin("xing2");
+        let overridden = g2p_track(&explicit_notes);
+        let overridden_syl = overridden.syllables[1].as_ref().unwrap();
+        let overridden_codes = tokens_for_syllable(overridden_syl, false)
+            .into_iter()
+            .map(|t| t.code)
+            .collect::<Vec<_>>();
+        assert_eq!(overridden_codes, solo_codes);
+    }
+
     #[test]
     fn explicit_polyphone_codes_roundtrip_and_change_sequence_facts() {
         let mut content = NoteContent::new(62);
@@ -481,10 +715,10 @@ mod tests {
     fn melisma_sequence_keeps_only_vowel_and_indices_match_duration_override() {
         let mut content = NoteContent::new(64);
         content.lyric = Some("窗".to_owned());
-        let normal_codes = kernel_phonemes(&content).unwrap();
+        let normal_codes = single_note_codes(&content);
         assert!(normal_codes.len() >= 2);
         content.melisma_flag = true;
-        let melisma_codes = kernel_phonemes(&content).unwrap();
+        let melisma_codes = single_note_codes(&content);
         assert_eq!(melisma_codes.len(), 1);
 
         let tokens = note_tokens(&NoteView {

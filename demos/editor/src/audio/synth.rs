@@ -482,15 +482,19 @@ impl AudioPlayer {
     }
 }
 
-/// 内置轻量普通话词典（含常用歌词用字、多音字词组），并支持 `CHIMERA_MANDARIN_DICT` 外部词典叠加。
-pub fn load_mandarin_lexicon() -> MandarinLexicon {
-    let mut lex = MandarinLexicon::new();
-    const BUILTIN_MANDARIN: &str = include_str!("mandarin_builtin.tsv");
-    lex.load(BUILTIN_MANDARIN);
-    if let Ok(text) = crate::adapter::dependencies::dictionary() {
-        lex.load(text);
-    }
-    lex
+/// 进程级缓存的普通话词典：全量字表与词组（mozillazg MIT 数据）打底，内置歌词默认音叠加，
+/// 再叠加 `CHIMERA_MANDARIN_DICT` 外部词典。返回只读引用，不在每个音符重建 HashMap。
+pub fn load_mandarin_lexicon() -> &'static MandarinLexicon {
+    static LEXICON: std::sync::OnceLock<MandarinLexicon> = std::sync::OnceLock::new();
+    LEXICON.get_or_init(|| {
+        let mut lex = MandarinLexicon::new();
+        lex.load(include_str!("mandarin_full.tsv"));
+        lex.load(include_str!("mandarin_builtin.tsv"));
+        if let Ok(text) = crate::adapter::dependencies::dictionary() {
+            lex.load(text);
+        }
+        lex
+    })
 }
 
 pub fn write_wav_pcm16_channels(

@@ -175,7 +175,7 @@ mod tests {
             digest: &parhelion_host::pin_base_digest,
             voicebank_digest: vb_digest.as_deref(),
             phonology_digest: ph_digest.as_deref(),
-            phonemes: &crate::phonetics::kernel_phonemes,
+            phonemes: crate::phonetics::probe_from_per_note(&crate::phonetics::kernel_phonemes),
             mint_id: &mint,
         };
         let track = snap.track("lead").expect("lead track");

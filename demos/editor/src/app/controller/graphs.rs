@@ -166,6 +166,13 @@ impl SessionController {
         Ok((node.clone(), engine))
     }
 
+    pub(crate) fn track_provider_for(&self, track_id: &str) -> String {
+        self.track_graphs
+            .get(track_id)
+            .map(|archive| archive.provider().to_owned())
+            .unwrap_or_else(|| "chimera.physical".to_owned())
+    }
+
     pub(crate) fn set_node_parameters(
         &mut self,
         expected: HistoryPin,
@@ -303,7 +310,7 @@ mod tests {
             digest: &parhelion_host::pin_base_digest,
             voicebank_digest: Some("vb-test"),
             phonology_digest: Some("ph-test"),
-            phonemes: &crate::phonetics::kernel_phonemes,
+            phonemes: crate::phonetics::probe_from_per_note(&crate::phonetics::kernel_phonemes),
             mint_id: &mint,
         };
         ctrl.session

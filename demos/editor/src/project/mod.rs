@@ -331,13 +331,13 @@ mod tests {
 
     fn make_host<'a>(
         mint: &'a dyn Fn(u64, u64) -> String,
-        ph: &'a dyn Fn(&NoteContent) -> Option<Vec<String>>,
+        ph: &'a (dyn Fn(&NoteContent) -> Option<Vec<String>> + Send + Sync),
     ) -> PinHost<'a> {
         PinHost {
             digest: &pin_base_digest,
             voicebank_digest: Some("vb-test"),
             phonology_digest: Some("ph-test"),
-            phonemes: ph,
+            phonemes: crate::phonetics::probe_from_per_note(ph),
             mint_id: mint,
         }
     }
@@ -352,7 +352,9 @@ mod tests {
             digest: &|_| panic!("restore must not compute digests"),
             voicebank_digest: None,
             phonology_digest: None,
-            phonemes: &|_| panic!("restore must not resolve phonology"),
+            phonemes: std::sync::Arc::new(|_: &str, _: &[parhelion_app::NoteView]| {
+                panic!("restore must not resolve phonology")
+            }),
             mint_id: &|_, _| panic!("restore must not mint identities"),
         };
         let mut session = SvsSession::new("archive-test", "lead", 480).unwrap();

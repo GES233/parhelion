@@ -27,14 +27,24 @@ fn phonemes_for(content: &NoteContent) -> Option<Vec<String>> {
 fn host<'a>(
     minter: &'a WorkspaceScopedMinter,
     mint: &'a dyn Fn(u64, u64) -> String,
-    phonemes: &'a dyn Fn(&NoteContent) -> Option<Vec<String>>,
+    phonemes: &'static (dyn Fn(&NoteContent) -> Option<Vec<String>> + Send + Sync),
 ) -> PinHost<'a> {
     let _ = minter;
+    let wrapped: parhelion_app::TrackPhonemeProbeFn<'static> =
+        std::sync::Arc::new(move |_, notes| {
+            let mut out = parhelion_app::TrackPhonemeProbe::default();
+            for note in notes {
+                if let Some(seq) = phonemes(&note.content) {
+                    out.by_note.insert(note.id.clone(), seq);
+                }
+            }
+            out
+        });
     PinHost {
         digest: &pin_base_digest,
         voicebank_digest: Some("test-voicebank-v1"),
         phonology_digest: Some("test-phonology-v1"),
-        phonemes,
+        phonemes: wrapped,
         mint_id: mint,
     }
 }
@@ -61,6 +71,7 @@ fn score_session(pins: Vec<PinUpsert>) -> (SvsSession, WorkspaceScopedMinter) {
         &host,
     )
     .unwrap();
+    drop(host);
     (session, minter)
 }
 
@@ -892,4 +903,89 @@ fn per_pin_admission_keeps_healthy_pitch_sounding_when_duration_on_other_note_co
         report.lowered_durations.is_empty(),
         "conflicting duration does not lower"
     );
+}
+
+#[test]
+fn g2p_failed_note_reports_model_probe_without_killing_healthy_pins() {
+    use parhelion_app::TrackPhonemeProbe;
+    let minter = WorkspaceScopedMinter::new("g2p-fail-probe").unwrap();
+    let mint = |seq: u64, idx: u64| minter.mint(seq, idx);
+    let good_host = host(&minter, &mint, &phonemes_for);
+    let mut session = SvsSession::new("g2p-fail", "lead", 480).unwrap();
+    for (i, (id, lyric)) in [("bad", "窗"), ("good", "里")].into_iter().enumerate() {
+        let start = i as u64 * 480;
+        let mut n = NewNote::new(id, start, start + 480, 62);
+        n.content.lyric = Some(lyric.to_owned());
+        session
+            .insert_note(session.history_pin(), "lead", n)
+            .unwrap();
+        session
+            .upsert_pin(
+                session.history_pin(),
+                "lead",
+                id,
+                PinDraft::Duration {
+                    index: 0,
+                    duration_tick: 96,
+                },
+                &good_host,
+            )
+            .unwrap();
+    }
+
+    let failing_probe: parhelion_app::TrackPhonemeProbeFn<'static> =
+        std::sync::Arc::new(|_, notes| {
+            let mut out = TrackPhonemeProbe::default();
+            for note in notes {
+                if note.id == "bad" {
+                    let reason = "G2P 词典未收录汉字（音符 bad）".to_owned();
+                    out.model_errors.push(reason.clone());
+                    out.failed_notes.insert(note.id.clone(), reason);
+                } else if let Some(seq) = phonemes_for(&note.content) {
+                    out.by_note.insert(note.id.clone(), seq);
+                }
+            }
+            out
+        });
+    let failing_host = PinHost {
+        digest: &pin_base_digest,
+        voicebank_digest: Some("test-voicebank-v1"),
+        phonology_digest: Some("test-phonology-v1"),
+        phonemes: failing_probe,
+        mint_id: &mint,
+    };
+
+    let report = session.inspect_pins("lead", &failing_host).unwrap();
+    assert!(!report.track_passed);
+    let bad_pin = report.pins.iter().find(|p| p.note_id == "bad").unwrap();
+    assert_eq!(bad_pin.status, PinStatus::NeedsReview);
+    assert!(
+        bad_pin
+            .reasons
+            .iter()
+            .any(|r| matches!(r, PinIssueReason::ModelProbe(msg) if msg.contains("未收录")))
+    );
+    assert!(!bad_pin.reasons.contains(&PinIssueReason::TargetMissing));
+
+    let good_pin = report.pins.iter().find(|p| p.note_id == "good").unwrap();
+    assert_eq!(good_pin.status, PinStatus::Effective);
+    assert!(report.lowered_durations.iter().any(|(id, _)| id == "good"));
+    assert!(
+        report
+            .issues
+            .iter()
+            .any(|i| i.patch_id.is_none() && matches!(i.reason, PinIssueReason::ModelProbe(_)))
+    );
+
+    let mount_err = session.upsert_pin(
+        session.history_pin(),
+        "lead",
+        "bad",
+        PinDraft::Duration {
+            index: 1,
+            duration_tick: 60,
+        },
+        &failing_host,
+    );
+    assert!(mount_err.is_err());
 }

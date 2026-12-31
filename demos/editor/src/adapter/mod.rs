@@ -389,6 +389,15 @@ pub trait AcousticAdapter: Send + Sync {
         Ok(false)
     }
 
+    fn probe_track_phonemes(
+        &self,
+        _track_id: &str,
+        _notes: &[parhelion_app::NoteView],
+        _graph: &crate::adapter::graph::GraphInstance,
+    ) -> parhelion_app::TrackPhonemeProbe {
+        parhelion_app::TrackPhonemeProbe::unsupported("该引擎未提供音素 probe")
+    }
+
     fn render_waveform(
         &self,
         request: &RenderRequest,
@@ -397,7 +406,7 @@ pub trait AcousticAdapter: Send + Sync {
 }
 
 /// 运行时 Adapter 注册表：支持同时挂载 Chimera、DiffSinger、UTAU 等多个后端。
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct AdapterRegistry {
     adapters: BTreeMap<&'static str, Arc<dyn AcousticAdapter>>,
 }

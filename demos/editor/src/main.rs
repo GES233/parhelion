@@ -37,7 +37,7 @@ use parhelion_host::WorkspaceScopedMinter;
 
 use curve::DisplayCurves;
 use icons::Icon;
-use phonetics::{PhonemeToken, note_tokens};
+use phonetics::PhonemeToken;
 use pipeline::{PitchEngineKind, RenderJob};
 use synth::{AudioPlayer, PlaybackState, VoiceBody};
 use theme::*;
@@ -470,16 +470,6 @@ pub struct Editor {
     recorder: Recorder,
 }
 
-fn studio_pin_host(mint_id: &'static (dyn Fn(u64, u64) -> String + 'static)) -> PinHost<'static> {
-    PinHost {
-        digest: &parhelion_host::pin_base_digest,
-        voicebank_digest: adapter::dependencies::voicebank_digest(),
-        phonology_digest: adapter::dependencies::phonology_digest(),
-        phonemes: &phonetics::kernel_phonemes,
-        mint_id,
-    }
-}
-
 fn static_mint_port() -> &'static (dyn Fn(u64, u64) -> String + 'static) {
     let minter =
         WorkspaceScopedMinter::new("parhelion-studio-demo").expect("non-empty workspace id");
@@ -562,7 +552,47 @@ impl Editor {
     }
 
     pub fn pin_host(&self) -> PinHost<'static> {
-        studio_pin_host(self.host_mint)
+        let snapshot = self.controller.session.snapshot();
+        let mut graphs = std::collections::BTreeMap::new();
+        let mut providers = std::collections::BTreeMap::new();
+        for track in &snapshot.tracks {
+            if let Ok(Some(graph)) = self.controller.graph_for(track) {
+                graphs.insert(track.id.clone(), graph);
+            }
+            providers.insert(
+                track.id.clone(),
+                self.controller.track_provider_for(&track.id),
+            );
+        }
+        let adapters = self.controller.adapters.clone();
+        let phonemes: parhelion_app::TrackPhonemeProbeFn<'static> =
+            std::sync::Arc::new(move |track_id, notes| {
+                let provider = providers
+                    .get(track_id)
+                    .map(String::as_str)
+                    .unwrap_or("chimera.physical");
+                let Some(adapter) = adapters.get(provider) else {
+                    return parhelion_app::TrackPhonemeProbe::unsupported(format!(
+                        "未找到引擎 adapter：{provider}"
+                    ));
+                };
+                if let Some(graph) = graphs.get(track_id) {
+                    return adapter.probe_track_phonemes(track_id, notes, graph);
+                }
+                match adapter.dag_spec().instantiate() {
+                    Ok(graph) => adapter.probe_track_phonemes(track_id, notes, &graph),
+                    Err(error) => parhelion_app::TrackPhonemeProbe::unsupported(format!(
+                        "引擎默认图实例化失败：{error}"
+                    )),
+                }
+            });
+        PinHost {
+            digest: &parhelion_host::pin_base_digest,
+            voicebank_digest: adapter::dependencies::voicebank_digest(),
+            phonology_digest: adapter::dependencies::phonology_digest(),
+            phonemes,
+            mint_id: self.host_mint,
+        }
     }
 
     pub fn now_seconds(&self, ctx: &egui::Context) -> f64 {

@@ -18,7 +18,7 @@ pub(crate) mod voice;
 use crate::phonetics::{SegmentRole, syllable_for_note, tokens_for_syllable};
 use crate::synth::{SAMPLE_RATE, VoiceBody};
 use phrase::plan_articulation_parts;
-mod graph;
+pub(crate) mod graph;
 pub(crate) use graph::{Controls, Data, Timeline, Timing, Value};
 pub use graph::{PipelineCache, run_pipeline};
 
@@ -552,11 +552,12 @@ pub(crate) struct Clock {
 
 pub(crate) struct PreparedScore {
     pub(crate) clock: Clock,
+    pub(crate) all_notes: Vec<NoteView>,
     pub(crate) clipped: Vec<NoteView>,
     pub(crate) timeline_notes: Vec<TimelineNote>,
 }
 
-fn prepare_score(job: &RenderJob) -> Result<PreparedScore, String> {
+pub(crate) fn prepare_score(job: &RenderJob) -> Result<PreparedScore, String> {
     if job.notes.is_empty() {
         return Err("没有可渲染的音符".into());
     }
@@ -592,6 +593,7 @@ fn prepare_score(job: &RenderJob) -> Result<PreparedScore, String> {
         clock: Clock {
             tempo: job.tempo.clone(),
         },
+        all_notes: job.notes.clone(),
         clipped,
         timeline_notes,
     })

@@ -88,7 +88,7 @@ impl AcousticAdapter for ChimeraAdapter {
             stages: vec![
                 stage(
                     "phonemize",
-                    "音素化",
+                    "歌词 → 音素（G2P）",
                     vec![PortSpec::score_input()],
                     vec![port("phones", Phonemes)],
                     vec![],
@@ -232,6 +232,69 @@ impl AcousticAdapter for ChimeraAdapter {
         };
         super::chimera_stages::validate_stage_spec(&schema, node)?;
         Ok(true)
+    }
+
+    fn probe_track_phonemes(
+        &self,
+        _track_id: &str,
+        notes: &[parhelion_app::NoteView],
+        graph: &crate::adapter::graph::GraphInstance,
+    ) -> parhelion_app::TrackPhonemeProbe {
+        let supported = graph.spec().stages.iter().any(|node| {
+            node.kind == "chimera.phonemize"
+                && node
+                    .outputs
+                    .iter()
+                    .any(|p| p.name == "phones" && p.port_type == super::PortType::Phonemes)
+        });
+        if !supported {
+            return parhelion_app::TrackPhonemeProbe::unsupported(
+                "当前图缺少受支持的 G2P 节点（chimera.phonemize），无法做音素预检",
+            );
+        }
+        let installed = match super::dependencies::installed("chimera.phonemize") {
+            Ok(identity) => identity,
+            Err(error) => {
+                return parhelion_app::TrackPhonemeProbe::unsupported(format!(
+                    "G2P 实现不可用：{error}"
+                ));
+            }
+        };
+        let dependency_ok = graph
+            .spec()
+            .stages
+            .iter()
+            .filter(|node| node.kind == "chimera.phonemize")
+            .all(|node| node.dependency.as_ref() == Some(&installed));
+        if !dependency_ok {
+            return parhelion_app::TrackPhonemeProbe::unsupported(
+                "G2P 节点执行依赖与当前已安装实现不一致，请先在顶部「执行依赖」确认更新",
+            );
+        }
+
+        let g2p = crate::phonetics::g2p_track(notes);
+        let mut probe = parhelion_app::TrackPhonemeProbe {
+            failed_notes: g2p.failed_notes,
+            model_errors: g2p.model_errors,
+            ..Default::default()
+        };
+        for (note, syl) in notes.iter().zip(g2p.syllables.iter()) {
+            if let Some(syl) = syl {
+                let codes: Vec<String> =
+                    crate::phonetics::tokens_for_syllable(syl, note.content.melisma_flag)
+                        .into_iter()
+                        .map(|t| t.code)
+                        .collect();
+                if codes.is_empty() {
+                    let reason = format!("音符 {} 的音素序列为空", note.id);
+                    probe.failed_notes.insert(note.id.clone(), reason.clone());
+                    probe.model_errors.push(reason);
+                } else {
+                    probe.by_note.insert(note.id.clone(), codes);
+                }
+            }
+        }
+        probe
     }
 
     fn voicebank_digest(&self) -> Option<String> {

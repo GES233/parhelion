@@ -144,7 +144,9 @@ impl PartialEq for Value {
         Arc::ptr_eq(&self.0, &other.0)
             || match (&*self.0, &*other.0) {
                 (Data::Score(left), Data::Score(right)) => {
-                    left.clipped == right.clipped && left.clock == right.clock
+                    left.all_notes == right.all_notes
+                        && left.clipped == right.clipped
+                        && left.clock == right.clock
                 }
                 (Data::Controls(left), Data::Controls(right)) => left == right,
                 _ => false,

@@ -349,7 +349,9 @@ mod tests {
             digest: &|_| panic!("archive must not probe"),
             voicebank_digest: None,
             phonology_digest: None,
-            phonemes: &|_| panic!("archive must not phonemize"),
+            phonemes: std::sync::Arc::new(|_: &str, _: &[parhelion_app::NoteView]| {
+                panic!("archive must not phonemize")
+            }),
             mint_id: &|_, _| panic!("archive must not mint"),
         };
         let mut archive = GeneratedArchive::default();

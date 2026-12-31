@@ -187,11 +187,7 @@ impl Editor {
                 .ok();
             self.cache.phoneme_cache.clear();
             if let Some(track) = snapshot.track(&self.editing.track) {
-                for note in &track.notes {
-                    self.cache
-                        .phoneme_cache
-                        .insert(note.id.clone(), note_tokens(note));
-                }
+                self.cache.phoneme_cache = phonetics::note_tokens_by_id(&track.notes);
             }
             self.cache.score_cache_key = Some(score_key);
         }

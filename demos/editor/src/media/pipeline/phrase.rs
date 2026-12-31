@@ -417,24 +417,41 @@ fn articulate(raw: &RawPhrase, timeline: PhraseTimeline) -> PhraseArtic {
     }
 }
 
-pub(crate) fn phonemize(sorted: &[&NoteView]) -> Vec<Vec<Syllable>> {
-    chimera::init();
+/// 按与旧 `phonemize` 完全相同的分句规则把与音符一一对应的音节组装成乐句。
+pub(crate) fn group_resolved_phrases(
+    sorted: &[&NoteView],
+    syllables: &[Syllable],
+) -> Vec<Vec<Syllable>> {
+    debug_assert_eq!(sorted.len(), syllables.len());
     let mut phrases = Vec::new();
     let mut current: Vec<Syllable> = Vec::new();
     let mut previous = None;
-    for note in sorted {
-        if previous.is_some_and(|end| note.start_tick > end)
-            || current.last().is_some_and(|syllable| syllable.phrase_end)
+    for (note, syllable) in sorted.iter().zip(syllables.iter()) {
+        if previous.is_some_and(|end: u64| note.start_tick > end)
+            || current.last().is_some_and(|s| s.phrase_end)
         {
             phrases.push(std::mem::take(&mut current));
         }
-        current.push(syllable_for_note(&note.content));
+        current.push(syllable.clone());
         previous = Some(note.end_tick);
     }
     if !current.is_empty() {
         phrases.push(current);
     }
     phrases
+}
+
+pub(crate) fn phonemize(sorted: &[&NoteView]) -> Vec<Vec<Syllable>> {
+    chimera::init();
+    let owned: Vec<NoteView> = sorted.iter().map(|n| (*n).clone()).collect();
+    let g2p = crate::phonetics::g2p_track(&owned);
+    let syllables: Vec<Syllable> = g2p
+        .syllables
+        .into_iter()
+        .zip(sorted.iter())
+        .map(|(syl, note)| syl.unwrap_or_else(|| syllable_for_note(&note.content)))
+        .collect();
+    group_resolved_phrases(sorted, &syllables)
 }
 
 pub(crate) fn predict(

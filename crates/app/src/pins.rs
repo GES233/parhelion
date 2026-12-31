@@ -25,7 +25,11 @@ use parhelion::{
     temporal::coord::Coord,
 };
 
-use crate::{AppError, EditOutcome, HistoryPin, NoteContent, SvsSession, note_view};
+use std::sync::Arc;
+
+#[cfg(test)]
+use crate::NoteContent;
+use crate::{AppError, EditOutcome, HistoryPin, SvsSession, note_view};
 
 /// 手调载体在应用层的类别。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -187,12 +191,32 @@ impl PinUpsert {
 }
 
 /// 宿主显式提供的能力；应用层与 demo 都不在内核内部偷读全局摘要或自造身份。
+/// 单轨一次 G2P/音素 probe 的纯数据结果，供时长 pin 可表达性检查与错误归因使用。
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TrackPhonemeProbe {
+    pub by_note: std::collections::BTreeMap<String, Vec<String>>,
+    pub failed_notes: std::collections::BTreeMap<String, String>,
+    pub model_errors: Vec<String>,
+}
+
+impl TrackPhonemeProbe {
+    pub fn unsupported(message: impl Into<String>) -> Self {
+        Self {
+            model_errors: vec![message.into()],
+            ..Self::default()
+        }
+    }
+}
+
+pub type TrackPhonemeProbeFn<'a> =
+    Arc<dyn Fn(&str, &[crate::NoteView]) -> TrackPhonemeProbe + Send + Sync + 'a>;
+
 pub struct PinHost<'a> {
     pub digest: &'a dyn Fn(&PinBase) -> String,
     pub voicebank_digest: Option<&'a str>,
     pub phonology_digest: Option<&'a str>,
-    /// 根据音符声明内容给出检查用的有序音素序列（不含语言标签的码）。
-    pub phonemes: &'a dyn Fn(&NoteContent) -> Option<Vec<String>>,
+    /// 轨道级音素 probe 端口：参数为 `(track_id, 该轨音符列表)`，由宿主按当前引擎与图注入。
+    pub phonemes: TrackPhonemeProbeFn<'a>,
     /// HC-02 风格的确定性 patch ID 铸造端口，参数为 `(next_patch_seq, index)`。
     pub mint_id: &'a dyn Fn(u64, u64) -> String,
 }
@@ -526,13 +550,13 @@ fn map_lifecycle_error(error: LifecycleError) -> AppError {
     }
 }
 
-fn phonemes_closure<'n, 'h>(
-    notes: &'n [parhelion::pin::PinNote],
-    host: &'n PinHost<'h>,
-) -> impl Fn(&str) -> Option<Vec<String>> + 'n {
-    move |note_id| {
-        find_note(notes, note_id).and_then(|note| (host.phonemes)(&note_view(note).content()))
-    }
+fn run_track_probe(
+    track_id: &str,
+    notes: &[parhelion::pin::PinNote],
+    host: &PinHost<'_>,
+) -> TrackPhonemeProbe {
+    let views: Vec<crate::NoteView> = notes.iter().map(note_view).collect();
+    (host.phonemes)(track_id, &views)
 }
 
 fn validate_draft_points<T>(points: &[T], offset_of: impl Fn(&T) -> i64) -> Result<(), AppError> {
@@ -704,9 +728,16 @@ pub(crate) fn build_initial_patches(
             // 工程恢复只还原保存时的签名与 payload；是否冲突由只读预检如实呈现，不在这里重签或拒绝。
             persisted.clone()
         } else {
-            let ph = phonemes_closure(&notes, host);
-            expressible_on_channel(&notes, &ph, &channel, &item.note_id, &payload, channels)
-                .map_err(map_lifecycle_error)?;
+            let probe = run_track_probe(&item.track_id, &notes, host);
+            let ph = |note_id: &str| probe.by_note.get(note_id).cloned();
+            if let Err(error) =
+                expressible_on_channel(&notes, &ph, &channel, &item.note_id, &payload, channels)
+            {
+                if let Some(reason) = probe.failed_notes.get(&item.note_id) {
+                    return Err(AppError::Rejected(reason.clone()));
+                }
+                return Err(map_lifecycle_error(error));
+            }
             let base = derive_base(
                 &item.track_id,
                 &notes,
@@ -782,7 +813,8 @@ pub(crate) fn inspect_workspace_pins(
         return Err(AppError::Rejected("只能检查声乐轨的手调".to_owned()));
     }
     let notes = track_notes(track);
-    let ph = phonemes_closure(&notes, host);
+    let probe = run_track_probe(track_id, &notes, host);
+    let ph = |note_id: &str| probe.by_note.get(note_id).cloned();
     let digest: &BaseDigest<'_> = host.digest;
 
     let strict = checked_probe_track_with_channels(
@@ -790,7 +822,9 @@ pub(crate) fn inspect_workspace_pins(
         track,
         host.voicebank_digest,
         host.phonology_digest,
-        &ProbeInput::default(),
+        &ProbeInput {
+            model_errors: probe.model_errors.clone(),
+        },
         channels,
     );
     let strict_passed = matches!(strict, CheckOutcome::Passed(_));
@@ -830,7 +864,11 @@ pub(crate) fn inspect_workspace_pins(
             &patch.payload,
             channels,
         ) {
-            reasons.push(reason_from_lifecycle(&error));
+            if let Some(reason) = probe.failed_notes.get(&patch.note_id()) {
+                reasons.push(PinIssueReason::ModelProbe(reason.clone()));
+            } else {
+                reasons.push(reason_from_lifecycle(&error));
+            }
         }
 
         let local_ok = reasons.is_empty();
@@ -879,7 +917,16 @@ pub(crate) fn inspect_workspace_pins(
 
     let track_passed = strict_passed && staged.iter().all(|item| item.local_ok);
     let mut pins = Vec::with_capacity(staged.len());
-    let mut issues = Vec::new();
+    let mut issues: Vec<PinIssueView> = Vec::new();
+    for message in &probe.model_errors {
+        issues.push(PinIssueView {
+            patch_id: None,
+            note_id: None,
+            channel: pin_channel::DURATION.to_owned(),
+            kind: Some(PinKind::Duration),
+            reason: PinIssueReason::ModelProbe(message.clone()),
+        });
+    }
     for item in staged {
         let status = if item.local_ok {
             if admitted_lowered.is_some() {
@@ -1165,16 +1212,21 @@ impl SvsSession {
                     "同一音符同一手调通道在一批中只能出现一次".to_owned(),
                 ));
             }
-            let ph = phonemes_closure(&notes, host);
-            expressible_on_channel(
+            let probe = run_track_probe(&item.track_id, &notes, host);
+            let ph = |note_id: &str| probe.by_note.get(note_id).cloned();
+            if let Err(error) = expressible_on_channel(
                 &notes,
                 &ph,
                 &channel,
                 &item.note_id,
                 &payload,
                 &self.curve_channels,
-            )
-            .map_err(map_lifecycle_error)?;
+            ) {
+                if let Some(reason) = probe.failed_notes.get(&item.note_id) {
+                    return Err(AppError::Rejected(reason.clone()));
+                }
+                return Err(map_lifecycle_error(error));
+            }
             let descriptor =
                 describe_payload_with_channels(&channel, &payload, &self.curve_channels)
                     .map_err(map_lifecycle_error)?;
@@ -1302,7 +1354,8 @@ impl SvsSession {
         let track = self.vocal_track(track_id)?;
         let targets = repatch_targets(track, &self.history.present, selected_old_ids, host)?;
         let notes = track_notes(track);
-        let ph = phonemes_closure(&notes, host);
+        let probe = run_track_probe(track_id, &notes, host);
+        let ph = |note_id: &str| probe.by_note.get(note_id).cloned();
         let plan = prepare_repatch_by_channel(
             host.digest,
             &self.history,
@@ -1346,7 +1399,8 @@ impl SvsSession {
         }
         let preview = self.preview_repatch(expected, track_id, selected_old_ids, host)?;
         let notes = track_notes(track);
-        let ph = phonemes_closure(&notes, host);
+        let probe = run_track_probe(track_id, &notes, host);
+        let ph = |note_id: &str| probe.by_note.get(note_id).cloned();
         let (next, _plan) = run_repatch_by_channel(
             host.digest,
             &self.history,
@@ -1546,14 +1600,23 @@ mod tests {
 
     fn test_host<'a>(
         digest: &'a dyn Fn(&PinBase) -> String,
-        phonemes: &'a dyn Fn(&NoteContent) -> Option<Vec<String>>,
+        phonemes: &'a (dyn Fn(&NoteContent) -> Option<Vec<String>> + Send + Sync),
         mint: &'a dyn Fn(u64, u64) -> String,
     ) -> PinHost<'a> {
+        let wrapped: TrackPhonemeProbeFn<'a> = Arc::new(move |_, notes| {
+            let mut out = TrackPhonemeProbe::default();
+            for note in notes {
+                if let Some(seq) = phonemes(&note.content) {
+                    out.by_note.insert(note.id.clone(), seq);
+                }
+            }
+            out
+        });
         PinHost {
             digest,
             voicebank_digest: None,
             phonology_digest: None,
-            phonemes,
+            phonemes: wrapped,
             mint_id: mint,
         }
     }

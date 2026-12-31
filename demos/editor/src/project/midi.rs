@@ -359,7 +359,7 @@ mod tests {
             digest: &parhelion_host::pin_base_digest,
             voicebank_digest: Some("vb"),
             phonology_digest: Some("ph"),
-            phonemes: &crate::phonetics::kernel_phonemes,
+            phonemes: crate::phonetics::probe_from_per_note(&crate::phonetics::kernel_phonemes),
             mint_id: &mint,
         };
         let mut n0 = NewNote::new("n0", 0, 480, 64);
