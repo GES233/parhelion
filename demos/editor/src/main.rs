@@ -15,6 +15,7 @@ use audio::{curve, phonetics, synth};
 use media::pipeline;
 use project::midi;
 use ui::chrome::pill_label;
+use ui::state::*;
 use ui::{icons, note_strip, roll, theme};
 
 #[cfg(feature = "demo-harness")]
@@ -439,17 +440,14 @@ pub fn app_error_zh(error: &AppError) -> String {
 
 pub type MemberPhonemeLabels = (String, String, String);
 
-pub struct Editor {
+pub struct EditorApp {
     panels: PanelState,
     receipt: ReceiptState,
-    guide: GuideState,
     feedback: Feedback,
     cache: ProjectionCache,
     playback: Playback,
     files: ProjectFiles,
-    drags: DragState,
     custom_curve_specs: Vec<parhelion::pin_lifecycle::SvsCurveSpec>,
-    view: Viewport,
     editing: EditingState,
     controller: controller::SessionController,
     pub displayed_pin: HistoryPin,
@@ -459,12 +457,20 @@ pub struct Editor {
     pub scene: DemoScene,
     pub frame_time: f64,
 
+    pub host_mint: &'static (dyn Fn(u64, u64) -> String + 'static),
+
+    // 纯界面瞬态（位于 ui/state.rs），后续拆双 crate 时可直接外提到 GUI 壳层。
+    guide: GuideState,
+    drags: DragState,
+    view: Viewport,
     pub ui_hit_rects: HashMap<String, egui::Rect>,
 
-    pub host_mint: &'static (dyn Fn(u64, u64) -> String + 'static),
     #[cfg(feature = "demo-harness")]
     recorder: Recorder,
 }
+
+/// 过渡别名：桌面壳层与旧调用点逐步迁移到 `EditorApp`。
+pub type Editor = EditorApp;
 
 fn static_mint_port() -> &'static (dyn Fn(u64, u64) -> String + 'static) {
     let minter =
@@ -515,17 +521,15 @@ impl Editor {
         let session = SvsSession::new("parhelion-studio", "lead", TPQN_DEFAULT)
             .expect("default empty project is valid");
         let initial_pin = session.history_pin();
+        let ui = UiState::new(offline);
         let mut editor = Self {
             panels: PanelState::new(),
             receipt: ReceiptState::new(),
-            guide: GuideState::new(),
             feedback: Feedback::new(),
             cache: ProjectionCache::new(),
             playback: Playback::new(offline),
             files: ProjectFiles::new(initial_pin),
-            drags: DragState::new(),
             custom_curve_specs: Vec::new(),
-            view: Viewport::new(),
             editing: EditingState::new(),
             controller: controller::SessionController::new(session)
                 .expect("built-in Chimera adapter DAG must be valid"),
@@ -533,17 +537,14 @@ impl Editor {
             preview_node: None,
             scene: DemoScene::Studio,
             frame_time: 0.0,
-            ui_hit_rects: HashMap::new(),
             host_mint,
+            guide: ui.guide,
+            drags: ui.drags,
+            view: ui.view,
+            ui_hit_rects: ui.hit_rects,
             #[cfg(feature = "demo-harness")]
             recorder: Recorder::default(),
         };
-        if offline {
-            editor.view.px_per_beat = 108.0;
-            editor.view.lane_height = 190.0;
-            editor.view.top_pitch = 78;
-            editor.view.top_pitch_frac = 0.0;
-        }
         editor.select_first_note_or_clear();
         editor
     }

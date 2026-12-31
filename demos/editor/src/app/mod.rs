@@ -3,6 +3,7 @@
 //! 界面层通过 `impl Editor` 使用这里的状态与操作结果；绘制细节留在 `ui`。
 
 pub(crate) mod actions;
+pub(crate) mod command;
 pub(crate) mod controller;
 pub(crate) mod curve_channels;
 pub(crate) mod files;

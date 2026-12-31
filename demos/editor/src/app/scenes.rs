@@ -1,6 +1,6 @@
 use crate::*;
 
-impl Editor {
+impl EditorApp {
     pub(crate) fn reset_transient_session_state(&mut self) {
         self.preview_node = None;
         self.editing.pending_gesture = None;

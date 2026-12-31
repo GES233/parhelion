@@ -14,7 +14,7 @@ pub(crate) fn rescalable_pitch_pin_ids(check: &parhelion_app::PinCheckReport) ->
         .collect()
 }
 
-impl Editor {
+impl EditorApp {
     pub fn apply_pitch_preset(&mut self, kind: &str) {
         let Some(note_id) = self.editing.selected.first().cloned() else {
             self.flash("先选中一个音符", StatusKind::Warn);

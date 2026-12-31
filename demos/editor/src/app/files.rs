@@ -1,6 +1,6 @@
 use crate::*;
 
-impl Editor {
+impl EditorApp {
     pub(crate) fn install_project(
         &mut self,
         session: SvsSession,

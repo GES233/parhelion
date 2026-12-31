@@ -13,7 +13,7 @@ pub fn bpm_of_snapshot(snap: &SessionSnapshot) -> f64 {
     tempo_milli_bpm_of(snap) as f64 / 1000.0
 }
 
-impl Editor {
+impl EditorApp {
     pub fn duration_limits_for(&self, note_id: &str, index: usize, fallback: i64) -> (i64, i64) {
         self.cache
             .token_timing_map

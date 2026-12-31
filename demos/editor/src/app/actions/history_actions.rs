@@ -1,6 +1,6 @@
 use crate::*;
 
-impl Editor {
+impl EditorApp {
     pub fn report_edit(
         &mut self,
         result: Result<EditOutcome, AppError>,

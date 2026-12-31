@@ -18,7 +18,7 @@ use parhelion::pin_lifecycle::{
 use parhelion::temporal::coord::Coord;
 use parhelion_app::{AppError, EditOutcome, HistoryPin, PinDraft, PinKind, PinView, SvsSession};
 
-use crate::{Editor, StatusKind, app_error_zh};
+use crate::{EditorApp, StatusKind, app_error_zh};
 
 const COORD_DENOMINATOR: i64 = 1000;
 
@@ -148,7 +148,7 @@ pub fn scalar_curve_spec(channel: &str) -> SvsCurveSpec {
     }
 }
 
-impl Editor {
+impl EditorApp {
     /// 注册宿主自定义标量曲线通道及泳道元数据。重复 `channel`、内置三通道名、
     /// `meta.channel != spec.id` 或非法量程均返回 `Err` 且不修改会话与注册表。
     pub fn register_custom_curve_channel(

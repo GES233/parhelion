@@ -1,6 +1,6 @@
 use crate::*;
 
-impl Editor {
+impl EditorApp {
     pub(crate) fn synchronize_render_context(&mut self) {
         let current = self.controller.session.snapshot();
         let preview = self
@@ -254,7 +254,7 @@ impl Editor {
     }
 }
 
-impl Editor {
+impl EditorApp {
     pub(crate) fn poll_playback(&mut self) {
         let result = self.playback.player.poll();
         self.apply_poll_outcome(result);

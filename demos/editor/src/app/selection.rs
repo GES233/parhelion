@@ -1,6 +1,6 @@
 use crate::*;
 
-impl Editor {
+impl EditorApp {
     pub fn make_draft(&self, track_id: &str, note_id: &str) -> Option<NoteDraft> {
         let snapshot = self.controller.session.snapshot();
         let note = snapshot.note(track_id, note_id)?;

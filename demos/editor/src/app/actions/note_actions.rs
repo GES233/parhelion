@@ -1,6 +1,6 @@
 use crate::*;
 
-impl Editor {
+impl EditorApp {
     pub fn apply_note_draft(&mut self, use_latest_pin: bool) {
         if self.preview_node.is_some() {
             return;
