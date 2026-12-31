@@ -1,10 +1,13 @@
-use super::*;
+use super::SessionController;
+use crate::adapter::AcousticAdapter;
+use crate::adapter::chimera::ChimeraAdapter;
 use crate::adapter::graph::{
     Edit, GraphInstance,
     archive::{GraphArchive, Template},
 };
 use crate::pipeline::PitchEngineKind;
-use parhelion_app::TrackView;
+use parhelion_app::{AppError, EditOutcome, HistoryPin, TrackView};
+use std::collections::BTreeMap;
 
 impl SessionController {
     /// Replace a template in one graph revision; the source template and old branches remain intact.
@@ -150,47 +153,52 @@ impl SessionController {
     }
 }
 
-impl EditorController {
-    pub fn edit_graph(&mut self, edits: Vec<Edit>) -> Result<EditOutcome, AppError> {
-        let expected = self.ensure_writable()?;
-        self.core
-            .edit_graph(expected, &self.state.active_track_id, edits)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use parhelion_app::{NewNote, PinDraft, PinHost, SvsSession};
+    use parhelion_host::WorkspaceScopedMinter;
 
     #[test]
     fn explicit_dependency_and_template_replacements_keep_old_branches_and_signatures() {
-        let mut editor = EditorController::new("dependency-history", "lead", 480).unwrap();
-        editor
-            .core
-            .session
+        let session = SvsSession::new("dependency-history", "lead", 480).unwrap();
+        let mut ctrl = SessionController::new(session).unwrap();
+        let minter = WorkspaceScopedMinter::new("dependency-history").unwrap();
+        let mint = |seq: u64, idx: u64| minter.mint(seq, idx);
+        let host = PinHost {
+            digest: &parhelion_host::pin_base_digest,
+            voicebank_digest: Some("vb-test"),
+            phonology_digest: Some("ph-test"),
+            phonemes: &crate::phonetics::kernel_phonemes,
+            mint_id: &mint,
+        };
+        ctrl.session
             .insert_note(
-                editor.snapshot().history_pin,
+                ctrl.session.history_pin(),
                 "lead",
                 NewNote::new("n", 0, 480, 60),
             )
             .unwrap();
-        editor
+        ctrl.session
             .upsert_pin(
+                ctrl.session.history_pin(),
+                "lead",
                 "n",
                 PinDraft::PitchOffset(vec![parhelion_app::LocalPoint::from_offset_milli(0, 100)]),
+                &host,
             )
             .unwrap();
-        let before = editor.snapshot();
-        let signatures = |editor: &EditorController| {
-            editor
-                .inspect_active_track_pins()
+        let before = ctrl.session.snapshot();
+        let signatures = |ctrl: &SessionController| {
+            ctrl.session
+                .inspect_pins("lead", &host)
                 .unwrap()
                 .pins
                 .into_iter()
                 .map(|pin| (pin.id, pin.base_digest, pin.points, pin.durations))
                 .collect::<Vec<_>>()
         };
-        let original_pins = signatures(&editor);
+        let original_pins = signatures(&ctrl);
         let mut unavailable = ChimeraAdapter::new().dag_spec();
         unavailable.stages[0]
             .dependency
@@ -198,42 +206,38 @@ mod tests {
             .unwrap()
             .resources
             .insert("mandarin-overlay".into(), "not-installed".into());
-        let left = editor
-            .core
+        let left = ctrl
             .replace_template(before.history_pin, "lead", &unavailable)
             .unwrap()
             .history_pin;
-        assert_eq!(signatures(&editor), original_pins);
-        let old_graph = editor
-            .core
-            .graph_for(editor.snapshot().track("lead").unwrap())
+        assert_eq!(signatures(&ctrl), original_pins);
+        let old_graph = ctrl
+            .graph_for(ctrl.session.snapshot().track("lead").unwrap())
             .unwrap()
             .unwrap();
         let installed = ChimeraAdapter::new().dag_spec();
-        let right = editor
-            .core
+        let right = ctrl
             .replace_template(left, "lead", &installed)
             .unwrap()
             .history_pin;
         assert_ne!(left, right);
         assert!(
-            !editor
-                .core
+            !ctrl
                 .replace_template(right, "lead", &installed)
                 .unwrap()
                 .changed
         );
-        editor.jump_to(left).unwrap();
+        ctrl.session
+            .jump_to(ctrl.session.history_pin(), left)
+            .unwrap();
         assert_eq!(
-            editor
-                .core
-                .graph_for(editor.snapshot().track("lead").unwrap())
+            ctrl.graph_for(ctrl.session.snapshot().track("lead").unwrap())
                 .unwrap()
                 .unwrap()
                 .spec(),
             old_graph.spec()
         );
-        assert_eq!(signatures(&editor), original_pins);
+        assert_eq!(signatures(&ctrl), original_pins);
         let mut sibling = installed.clone();
         sibling
             .stages
@@ -241,17 +245,16 @@ mod tests {
             .find(|n| n.id == "pitch_stage")
             .unwrap()
             .kind = "chimera.stepped".into();
-        let branch = editor
-            .core
+        let branch = ctrl
             .replace_template(left, "lead", &sibling)
             .unwrap()
             .history_pin;
         assert_ne!(branch, right);
-        editor.jump_to(right).unwrap();
+        ctrl.session
+            .jump_to(ctrl.session.history_pin(), right)
+            .unwrap();
         assert_eq!(
-            editor
-                .core
-                .graph_for(editor.snapshot().track("lead").unwrap())
+            ctrl.graph_for(ctrl.session.snapshot().track("lead").unwrap())
                 .unwrap()
                 .unwrap()
                 .spec(),
@@ -259,13 +262,8 @@ mod tests {
         );
         let mut invalid = installed.clone();
         invalid.edges.clear();
-        assert!(
-            editor
-                .core
-                .replace_template(right, "lead", &invalid)
-                .is_err()
-        );
-        assert_eq!(editor.snapshot().history_pin, right);
+        assert!(ctrl.replace_template(right, "lead", &invalid).is_err());
+        assert_eq!(ctrl.session.history_pin(), right);
     }
 
     fn replace(kind: &str) -> Vec<Edit> {
@@ -279,8 +277,8 @@ mod tests {
         vec![Edit::Replace(node)]
     }
 
-    fn rendered_kind(editor: &EditorController) -> Option<String> {
-        let graph = editor.build_render_request(0).unwrap().graph?;
+    fn rendered_kind(ctrl: &SessionController, track: &TrackView) -> Option<String> {
+        let graph = ctrl.graph_for(track).unwrap()?;
         Some(
             graph
                 .spec()
@@ -295,43 +293,69 @@ mod tests {
 
     #[test]
     fn graph_history_resolves_preview_and_siblings_without_moving_cursor() {
-        let mut editor = EditorController::new("history", "lead", 480).unwrap();
-        let root = editor.snapshot().history_pin;
-        let left = editor
-            .edit_graph(replace("chimera.stepped"))
+        let session = SvsSession::new("history", "lead", 480).unwrap();
+        let mut ctrl = SessionController::new(session).unwrap();
+        let root = ctrl.session.history_pin();
+        let left = ctrl
+            .edit_graph(root, "lead", replace("chimera.stepped"))
             .unwrap()
             .history_pin;
         assert!(
-            !editor
-                .edit_graph(replace("chimera.stepped"))
+            !ctrl
+                .edit_graph(left, "lead", replace("chimera.stepped"))
                 .unwrap()
                 .changed
         );
-        assert_eq!(editor.undo().unwrap().history_pin, root);
         assert_eq!(
-            rendered_kind(&editor).as_deref(),
+            ctrl.session
+                .undo(ctrl.session.history_pin())
+                .unwrap()
+                .history_pin,
+            root
+        );
+        assert_eq!(
+            rendered_kind(&ctrl, ctrl.session.snapshot().track("lead").unwrap()).as_deref(),
             Some("chimera.pitch_stage")
         );
-        assert_eq!(editor.redo().unwrap().history_pin, left);
-        editor.jump_to(root).unwrap();
-        let right = editor
-            .edit_graph(replace("chimera.default"))
+        assert_eq!(
+            ctrl.session
+                .redo(ctrl.session.history_pin())
+                .unwrap()
+                .history_pin,
+            left
+        );
+        ctrl.session
+            .jump_to(ctrl.session.history_pin(), root)
+            .unwrap();
+        let right = ctrl
+            .edit_graph(
+                ctrl.session.history_pin(),
+                "lead",
+                replace("chimera.default"),
+            )
             .unwrap()
             .history_pin;
-        editor.enter_history_preview(left).unwrap();
-        assert_eq!(rendered_kind(&editor).as_deref(), Some("chimera.stepped"));
-        assert!(editor.edit_graph(replace("chimera.portamento")).is_err());
-        assert_eq!(editor.snapshot().history_pin, right);
-        editor.exit_history_preview();
-        assert_eq!(rendered_kind(&editor).as_deref(), Some("chimera.default"));
-        editor.jump_to(left).unwrap();
-        let reference = editor
+        let preview_snap = ctrl.session.snapshot_at(left).unwrap();
+        assert_eq!(
+            rendered_kind(&ctrl, preview_snap.track("lead").unwrap()).as_deref(),
+            Some("chimera.stepped")
+        );
+        assert_eq!(ctrl.session.history_pin(), right);
+        assert_eq!(
+            rendered_kind(&ctrl, ctrl.session.snapshot().track("lead").unwrap()).as_deref(),
+            Some("chimera.default")
+        );
+        ctrl.session
+            .jump_to(ctrl.session.history_pin(), left)
+            .unwrap();
+        let reference = ctrl
+            .session
             .snapshot()
             .track("lead")
             .unwrap()
             .generation_graph
             .unwrap();
-        let archive = &editor.core.track_graphs["lead"];
+        let archive = &ctrl.track_graphs["lead"];
         assert_ne!(reference, archive.reference());
         assert_eq!(
             archive
@@ -346,32 +370,37 @@ mod tests {
 
     #[test]
     fn graph_edits_are_track_local_and_fail_without_publishing() {
-        let mut editor = EditorController::new("tracks", "lead", 480).unwrap();
-        let root = editor.snapshot().history_pin;
-        let current = editor
-            .core
+        let session = SvsSession::new("tracks", "lead", 480).unwrap();
+        let mut ctrl = SessionController::new(session).unwrap();
+        let root = ctrl.session.history_pin();
+        let current = ctrl
             .session
             .add_vocal_track(root, "harmony")
             .unwrap()
             .history_pin;
         assert!(matches!(
-            editor
-                .core
-                .edit_graph(root, "lead", replace("chimera.default")),
+            ctrl.edit_graph(root, "lead", replace("chimera.default")),
             Err(AppError::StaleHistory { .. })
         ));
         assert!(
-            editor
-                .edit_graph(vec![Edit::Remove("missing".into())])
+            ctrl.edit_graph(current, "lead", vec![Edit::Remove("missing".into())])
                 .is_err()
         );
-        assert!(editor.core.track_graphs.is_empty());
-        assert_eq!(editor.snapshot().history_pin, current);
-        editor.edit_graph(replace("chimera.stepped")).unwrap();
-        editor.state.active_track_id = "harmony".into();
-        assert_eq!(rendered_kind(&editor), None);
-        editor.edit_graph(replace("chimera.default")).unwrap();
-        let snapshot = editor.snapshot();
+        assert!(ctrl.track_graphs.is_empty());
+        assert_eq!(ctrl.session.history_pin(), current);
+        ctrl.edit_graph(current, "lead", replace("chimera.stepped"))
+            .unwrap();
+        assert_eq!(
+            rendered_kind(&ctrl, ctrl.session.snapshot().track("harmony").unwrap()),
+            None
+        );
+        ctrl.edit_graph(
+            ctrl.session.history_pin(),
+            "harmony",
+            replace("chimera.default"),
+        )
+        .unwrap();
+        let snapshot = ctrl.session.snapshot();
         let id = |track| {
             snapshot
                 .track(track)
@@ -381,7 +410,7 @@ mod tests {
                 .graph_id
         };
         assert_ne!(id("lead"), id("harmony"));
-        editor.core.track_graphs.remove("harmony");
-        assert!(editor.build_render_request(0).is_err());
+        ctrl.track_graphs.remove("harmony");
+        assert!(ctrl.graph_for(snapshot.track("harmony").unwrap()).is_err());
     }
 }
