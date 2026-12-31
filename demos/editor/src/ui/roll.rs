@@ -100,11 +100,6 @@ pub(crate) fn push_stroke_sample(points: &mut Vec<LocalPoint>, off: i64, val_mil
     }
 }
 
-/// D 大调音阶（默认示例的调内高亮）：D E F# G A B C#。
-fn in_scale(pitch: i64) -> bool {
-    matches!(pitch.rem_euclid(12), 1 | 2 | 4 | 6 | 7 | 9 | 11)
-}
-
 /// 音高（MIDI，可为小数）到屏幕 y：对应音高行的垂直中心（与 SV2/V6 一致，曲线穿音符中部）。
 pub fn pitch_to_y_f(pitch: f32, roll_top: f32, top_pitch: f32, row_h: f32) -> f32 {
     roll_top + (top_pitch - pitch) * row_h + row_h * 0.5

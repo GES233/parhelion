@@ -183,12 +183,6 @@ impl Editor {
                 }
             });
 
-        if button_styled(&mut row, "调内", self.view.scale_highlight, true, false)
-            .on_hover_text("在琴键上标出调内音（D 大调）· 卷帘行底色恒按黑白键")
-            .clicked()
-        {
-            self.view.scale_highlight = !self.view.scale_highlight;
-        }
         let eye = icons::icon_button(
             &mut row,
             if self.view.show_other_tracks {

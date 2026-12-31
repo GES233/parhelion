@@ -164,35 +164,18 @@ impl CanvasFrame<'_> {
             if y >= rect.bottom() {
                 break;
             }
-            // 调内标记只落在琴键上（冰蓝调）；卷帘行底色恒按黑白键，不参与调式染色。
-            let scale_key = view.scale_highlight && in_scale(pitch);
             if !is_black_key(pitch) {
                 let key_rect = Rect::from_min_max(
                     Pos2::new(rect.left() + 1.0, y),
                     Pos2::new(geom.left - 1.0, y + row_h - 0.5),
                 );
-                gp.rect_filled(
-                    key_rect,
-                    cr(1.5),
-                    if scale_key {
-                        Color32::from_rgb(188, 216, 241)
-                    } else {
-                        Color32::from_rgb(213, 218, 227)
-                    },
-                );
+                gp.rect_filled(key_rect, cr(1.5), Color32::from_rgb(213, 218, 227));
                 gp.line_segment(
                     [
                         Pos2::new(key_rect.left() + 2.0, key_rect.top() + 0.5),
                         Pos2::new(key_rect.right() - 2.0, key_rect.top() + 0.5),
                     ],
-                    Stroke::new(
-                        1.0,
-                        if scale_key {
-                            Color32::from_rgb(221, 238, 251)
-                        } else {
-                            Color32::from_rgb(236, 240, 247)
-                        },
-                    ),
+                    Stroke::new(1.0, Color32::from_rgb(236, 240, 247)),
                 );
                 gp.line_segment(
                     [key_rect.left_bottom(), key_rect.right_bottom()],
@@ -221,61 +204,25 @@ impl CanvasFrame<'_> {
                     Pos2::new(rect.left(), key_top),
                     Pos2::new(rect.left() + KEY_GUTTER * 0.62, key_bottom),
                 );
-                gp.rect_filled(
-                    key_rect,
-                    cr(2.0),
-                    if scale_key {
-                        Color32::from_rgb(20, 46, 74)
-                    } else {
-                        Color32::from_rgb(7, 10, 16)
-                    },
-                );
+                gp.rect_filled(key_rect, cr(2.0), Color32::from_rgb(7, 10, 16));
                 gp.line_segment(
                     [key_rect.left_top(), key_rect.right_top()],
-                    Stroke::new(
-                        1.0,
-                        if scale_key {
-                            Color32::from_rgb(66, 100, 136)
-                        } else {
-                            Color32::from_rgb(58, 68, 88)
-                        },
-                    ),
+                    Stroke::new(1.0, Color32::from_rgb(58, 68, 88)),
                 );
                 gp.line_segment(
                     [key_rect.left_bottom(), key_rect.right_bottom()],
-                    Stroke::new(
-                        1.0,
-                        if scale_key {
-                            Color32::from_rgb(66, 100, 136)
-                        } else {
-                            Color32::from_rgb(58, 68, 88)
-                        },
-                    ),
+                    Stroke::new(1.0, Color32::from_rgb(58, 68, 88)),
                 );
                 gp.line_segment(
                     [
                         Pos2::new(key_rect.left(), key_top + 1.0),
                         Pos2::new(key_rect.left(), key_bottom - 1.0),
                     ],
-                    Stroke::new(
-                        1.0,
-                        if scale_key {
-                            Color32::from_rgb(74, 110, 148)
-                        } else {
-                            Color32::from_rgb(64, 74, 96)
-                        },
-                    ),
+                    Stroke::new(1.0, Color32::from_rgb(64, 74, 96)),
                 );
                 gp.line_segment(
                     [key_rect.right_top(), key_rect.right_bottom()],
-                    Stroke::new(
-                        1.5,
-                        if scale_key {
-                            Color32::from_rgb(126, 184, 232)
-                        } else {
-                            Color32::from_rgb(116, 132, 160)
-                        },
-                    ),
+                    Stroke::new(1.5, Color32::from_rgb(116, 132, 160)),
                 );
             }
             if active_pitch == Some(pitch) {

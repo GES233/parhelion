@@ -39,7 +39,6 @@ pub(crate) struct Viewport {
     pub show_base_curve: bool,
     pub show_final_curve: bool,
     pub show_other_tracks: bool,
-    pub scale_highlight: bool,
     pub auto_fit_view: bool,
 }
 
@@ -55,7 +54,6 @@ impl Viewport {
             show_base_curve: true,
             show_final_curve: true,
             show_other_tracks: true,
-            scale_highlight: true,
             auto_fit_view: true,
         }
     }
