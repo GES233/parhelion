@@ -1,5 +1,6 @@
 #![allow(dead_code)] // 各 integration test 只使用共享编解码器的子集。
 
+pub mod editing;
 pub mod output;
 pub mod phonology;
 pub mod svs;
