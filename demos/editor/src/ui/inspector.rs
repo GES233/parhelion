@@ -291,7 +291,7 @@ impl Editor {
         }
     }
 
-    fn draw_preview_snapshot_content(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn draw_preview_snapshot_content(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
         let Some((pin, snap)) = self.preview_node.clone() else {
             return;
         };
@@ -374,11 +374,11 @@ impl Editor {
         ui.label(rich("同一乐句 A/B 对比试听：", 12.0, TEXT_PRIMARY));
         ui.add_space(4.0);
         if button_styled(ui, "A · 听当前工程", false, true, false).clicked() {
-            self.audition_mode_at(AuditionMode::CurrentProjectNow, 0, ctx);
+            self.audition_mode_at(AuditionMode::CurrentProjectNow, 0);
         }
         ui.add_space(4.0);
         if button_styled(ui, "B · 听预览快照", false, true, false).clicked() {
-            self.audition_mode_at(AuditionMode::CurrentPins, 0, ctx);
+            self.audition_mode_at(AuditionMode::CurrentPins, 0);
         }
         ui.add_space(6.0);
         ui.add(
@@ -516,8 +516,8 @@ mod item;
 mod properties;
 mod receipt;
 
-fn now_elapsed(editor: &Editor, ctx: &egui::Context, started_at: f64) -> f64 {
-    editor.now_seconds(ctx) - started_at
+fn now_elapsed(editor: &Editor, _ctx: &egui::Context, started_at: f64) -> f64 {
+    editor.now_seconds() - started_at
 }
 
 fn add_plain_button(ui: &mut egui::Ui, btn: egui::Button, enabled: bool) -> egui::Response {

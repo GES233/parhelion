@@ -83,7 +83,7 @@ impl Editor {
 
         // 键帽组件（Undo / Redo 等）：[Ctrl] + [Z] 下压反色动画。
         if let Some((combo, pressed_at)) = &self.guide.hud.keycaps {
-            let now = self.now_seconds(ctx);
+            let now = self.now_seconds();
             let age = (now - *pressed_at).max(0.0);
             let alpha = if age < 0.85 {
                 1.0

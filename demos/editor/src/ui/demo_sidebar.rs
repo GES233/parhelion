@@ -56,7 +56,7 @@ impl Editor {
                         self.ui_hit_rects
                             .insert(format!("scene_card_{scene_idx}"), rect);
                         if resp.clicked() {
-                            self.load_scene(scene, ctx);
+                            self.load_scene(scene);
                         }
                     }
 
@@ -125,28 +125,28 @@ impl Editor {
                     ui,
                     "试听当前乐句（Space）",
                     true,
-                    |s, ctx| s.toggle_playback(ctx),
+                    |s, _ctx| s.toggle_playback(),
                     ctx,
                 );
                 self.action_row(
                     ui,
                     "选中音符「尾音上挑」",
                     self.editing.selected.len() == 1,
-                    |s, ctx| s.apply_pitch_preset("lift", ctx),
+                    |s, _ctx| s.apply_pitch_preset("lift"),
                     ctx,
                 );
                 self.action_row(
                     ui,
                     "拆分选中音符",
                     self.editing.selected.len() == 1,
-                    |s, ctx| s.split_selected_midpoint(ctx),
+                    |s, _ctx| s.split_selected_midpoint(),
                     ctx,
                 );
                 self.action_row(
                     ui,
                     "合并相邻音符（M）",
                     !self.editing.selected.is_empty(),
-                    |s, ctx| s.merge_selection_or_next(ctx),
+                    |s, _ctx| s.merge_selection_or_next(),
                     ctx,
                 );
             }
@@ -159,7 +159,7 @@ impl Editor {
                     ui,
                     "「云」横移 +1 拍",
                     true,
-                    |s, ctx| s.follow_slice_move(ctx),
+                    |s, _ctx| s.follow_slice_move(),
                     ctx,
                 );
                 let cur_n_chuang_lyric = self
@@ -178,7 +178,7 @@ impl Editor {
                     ui,
                     change_btn_label,
                     true,
-                    |s, ctx| s.follow_slice_change_lyric(ctx),
+                    |s, _ctx| s.follow_slice_change_lyric(),
                     ctx,
                 );
                 let note_long = self
@@ -191,9 +191,9 @@ impl Editor {
                     ui,
                     "「长」读 cháng（长短）",
                     note_long,
-                    |s, ctx| {
+                    |s, _ctx| {
                         s.select_single("n_chuang");
-                        s.set_lyric_and_pronunciation("长", "chang2", ctx);
+                        s.set_lyric_and_pronunciation("长", "chang2");
                     },
                     ctx,
                 );
@@ -201,9 +201,9 @@ impl Editor {
                     ui,
                     "「长」读 zhǎng（生长）",
                     note_long,
-                    |s, ctx| {
+                    |s, _ctx| {
                         s.select_single("n_chuang");
-                        s.set_lyric_and_pronunciation("长", "zhang3", ctx);
+                        s.set_lyric_and_pronunciation("长", "zhang3");
                     },
                     ctx,
                 );
@@ -359,7 +359,7 @@ impl Editor {
         done: bool,
         enabled: bool,
         step_id: u32,
-        ctx: &egui::Context,
+        _ctx: &egui::Context,
     ) {
         ui.horizontal(|ui| {
             ui.add_space(12.0);
@@ -442,10 +442,10 @@ impl Editor {
                 );
             if enabled && !done && resp.clicked() {
                 match (self.scene, step_id) {
-                    (DemoScene::SplitMerge, 1..=4) => self.split_merge_scene_action(step_id, ctx),
-                    (DemoScene::OutOfRange, 101) => self.out_of_range_split(ctx),
-                    (DemoScene::OutOfRange, 102) => self.run_all_degraded_to_prove_zero_edge(ctx),
-                    (DemoScene::OutOfRange, 103) => self.rescale_all_degraded(ctx),
+                    (DemoScene::SplitMerge, 1..=4) => self.split_merge_scene_action(step_id),
+                    (DemoScene::OutOfRange, 101) => self.out_of_range_split(),
+                    (DemoScene::OutOfRange, 102) => self.run_all_degraded_to_prove_zero_edge(),
+                    (DemoScene::OutOfRange, 103) => self.rescale_all_degraded(),
                     _ => {}
                 }
             }

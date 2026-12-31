@@ -396,7 +396,7 @@ impl Editor {
                 });
                 if changed {
                     let result = self.controller.session.retime_notes(drag.expected, edits);
-                    self.report_edit(result, "已调整音符（一次拖动 = 一步原子撤销）", ctx);
+                    self.report_edit(result, "已调整音符（一次拖动 = 一步原子撤销）");
                     if let Some(first) = self.editing.selected.first().cloned() {
                         self.editing.draft = self.make_draft(&self.editing.track.clone(), &first);
                     }
@@ -434,7 +434,7 @@ impl Editor {
                         PinDraft::PitchOffset(merged),
                         &self.pin_host(),
                     );
-                    self.report_edit(result, "已画入手调音高曲线（1 步记录）", ctx);
+                    self.report_edit(result, "已画入手调音高曲线（1 步记录）");
                     self.panels.inspector_tab = InspectorTab::Props;
                 }
             } else {

@@ -486,7 +486,7 @@ impl HeroDirector {
                         },
                         &editor.pin_host(),
                     );
-                    editor.report_edit(res, "已挂上右半韵母时长 96 tick（约 107 ms）", ctx);
+                    editor.report_edit(res, "已挂上右半韵母时长 96 tick（约 107 ms）");
                     editor.displayed_pin = editor.controller.session.history_pin();
                     editor.select_single(&right_id);
                     editor.panels.bottom_lane = BottomLane::Duration;

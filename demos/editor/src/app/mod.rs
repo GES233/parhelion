@@ -4,13 +4,12 @@
 
 pub(crate) mod actions;
 pub(crate) mod controller;
-pub(crate) mod diagnostics;
+pub(crate) mod curve_channels;
 pub(crate) mod files;
 pub(crate) mod playback;
 pub(crate) mod projections;
 pub(crate) mod scenes;
 pub(crate) mod selection;
-pub(crate) mod shortcuts;
 pub(crate) mod state;
 
 #[cfg(test)]

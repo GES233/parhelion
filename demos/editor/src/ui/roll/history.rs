@@ -85,7 +85,12 @@ fn thumbnail(snap: &SessionSnapshot, size: Vec2) -> Vec<StripBar> {
 }
 
 impl Editor {
-    pub(super) fn draw_history_tree(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context) {
+    pub(super) fn draw_history_tree(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        _ctx: &egui::Context,
+    ) {
         let painter = ui.painter().clone();
         painter.rect_filled(rect, cr(6.0), Color32::from_rgb(24, 30, 43));
         painter.rect_stroke(
@@ -345,7 +350,7 @@ impl Editor {
                         StatusKind::Info,
                     );
                 }
-                Err(e) => self.flash(app_error_zh(&e), StatusKind::Error, ctx),
+                Err(e) => self.flash(app_error_zh(&e), StatusKind::Error),
             }
         }
     }
@@ -410,7 +415,7 @@ mod tests {
         }
         assert_eq!(editor.preview_node.as_ref().unwrap().0, first);
         assert_eq!(editor.controller.session.history_pin(), second);
-        editor.load_scene(crate::DemoScene::Studio, &ctx);
+        editor.load_scene(crate::DemoScene::Studio);
         assert!(editor.cache.history.thumbnails.is_empty());
     }
 }

@@ -40,7 +40,7 @@ impl Editor {
         &mut self,
         parent: &mut egui::Ui,
         rect: Rect,
-        ctx: &egui::Context,
+        _ctx: &egui::Context,
         snapshot: &SessionSnapshot,
     ) {
         parent.painter().rect_filled(rect, 0.0, CHROME_BG);
@@ -94,12 +94,12 @@ impl Editor {
                     if icons::icon_button(ui, Icon::Undo, &undo_tip, snapshot.can_undo && self.preview_node.is_none(), false)
                         .clicked()
                     {
-                        self.undo(ctx);
+                        self.undo();
                     }
                     if icons::icon_button(ui, Icon::Redo, &redo_tip, snapshot.can_redo && self.preview_node.is_none(), false)
                         .clicked()
                     {
-                        self.redo(ctx);
+                        self.redo();
                     }
 
                     ui.separator();
@@ -150,7 +150,7 @@ impl Editor {
                     );
                     if rendering {
                         // 1.4s 低对比斜纹细进度条：状态化区域指示，不弹模态遮罩。
-                        let t = self.now_seconds(ctx);
+                        let t = self.now_seconds();
                         let phase = ((t * 2.5) % 1.0) as f32;
                         let bar_w = play_rect.width() - 8.0;
                         let sx = play_rect.left() + 4.0 + phase * bar_w * 0.6;
@@ -167,10 +167,10 @@ impl Editor {
                         .on_hover_text("试听 / 暂停（Space）· 播放起点为标尺处的象牙白播放线")
                         .clicked()
                     {
-                        self.toggle_playback(ctx);
+                        self.toggle_playback();
                     }
                     if icons::icon_button(ui, Icon::Stop, "停止并保留当前播放位置", playing || rendering, false).clicked() {
-                        self.toggle_playback(ctx);
+                        self.toggle_playback();
                     }
 
                     let playhead_ticks = self
@@ -227,9 +227,7 @@ impl Editor {
                                 .set_tempo_milli_bpm(self.displayed_pin, milli);
                             self.report_edit(
                                 result,
-                                format!("工程速度已设为 {val:.1} BPM（一次编辑记 1 步历史）"),
-                                ctx,
-                            );
+                                format!("工程速度已设为 {val:.1} BPM（一次编辑记 1 步历史）"));
                         }
                     }
                     bpm_resp.on_hover_text("初始工程速度（tick 0）：拖动时只预览数值，松手（或输入后回车/失焦）写入一次历史，可撤销；分段速度请点右侧拍号按钮");
@@ -256,13 +254,13 @@ impl Editor {
                                     _ => scene.title(),
                                 };
                                 if ui.button(label).clicked() {
-                                    self.load_scene(scene, ctx);
+                                    self.load_scene(scene);
                                     ui.close_menu();
                                 }
                             }
                         });
-                        ui.menu_button("生成归档", |ui| self.generated_archive_menu(ui, ctx));
-                        ui.menu_button("执行依赖", |ui| self.execution_dependencies_menu(ui, ctx));
+                        ui.menu_button("生成归档", |ui| self.generated_archive_menu(ui));
+                        ui.menu_button("执行依赖", |ui| self.execution_dependencies_menu(ui));
                         // 最右侧：保存 / 打开 / 导出 WAV
                         let export_r = ui.add_enabled(
                             self.playback.player.has_rendered_audio(),
@@ -273,7 +271,7 @@ impl Editor {
                             .on_hover_text("导出最近一次试听渲染的 48kHz 立体声 PCM WAV")
                             .clicked()
                         {
-                            self.export_wav_now(ctx);
+                            self.export_wav_now();
                         }
                         let open_r = ui.button(rich("打开", 12.0, TEXT_SECONDARY));
                         let open_rect = open_r.rect;
@@ -286,7 +284,7 @@ impl Editor {
                             .on_hover_text(format!("保存工程 JSON（含手调与冲突状态）· {}", self.files.project_path));
                         let save_rect = save_r.rect;
                         if save_r.clicked() {
-                            self.save_project_now(ctx);
+                            self.save_project_now();
                         }
                         self.ui_hit_rects.insert("open_btn".to_owned(), open_rect);
                         self.ui_hit_rects.insert("save_btn".to_owned(), save_rect);
@@ -323,7 +321,7 @@ impl Editor {
                         };
                         if let Some((pin, track_id, body)) = voice_body_change {
                             let result = self.controller.set_track_voice_body(pin, &track_id, body);
-                            self.report_edit(result, "已更换当前轨的声道体格（一次编辑记 1 步历史）", ctx);
+                            self.report_edit(result, "已更换当前轨的声道体格（一次编辑记 1 步历史）");
                         }
                         let displayed = self.preview_node.as_ref().map_or(snapshot, |(_, preview)| preview);
                         if let Some(track) = displayed.track(&self.editing.track) {
@@ -345,7 +343,7 @@ impl Editor {
                                         }.into();
                                         let result = self.controller.edit_graph(displayed.history_pin, &track.id,
                                             vec![crate::adapter::graph::Edit::Replace(node)]);
-                                        self.report_edit(result, "已更换当前轨的基底唱法", ctx);
+                                        self.report_edit(result, "已更换当前轨的基底唱法");
                                     }
                                 }
                                 Err(error) => { ui.label("唱法不可选").on_hover_text(error); }
@@ -451,7 +449,7 @@ impl Editor {
         let Some((msg, kind, born)) = &self.feedback.toast else {
             return;
         };
-        let now = self.now_seconds(ctx);
+        let now = self.now_seconds();
         let age = (now - born).max(0.0);
         if age > 4.2 {
             return;

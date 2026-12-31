@@ -114,30 +114,29 @@ impl Editor {
         jobs: Result<Vec<(String, RenderJob)>, String>,
         start_tick: u64,
         snapshot: Option<SessionSnapshot>,
-        ctx: &egui::Context,
     ) {
         self.synchronize_render_context();
         let jobs = match jobs {
             Ok(jobs) => jobs,
-            Err(error) => return self.flash(error, StatusKind::Error, ctx),
+            Err(error) => return self.flash(error, StatusKind::Error),
         };
         if jobs.is_empty() || jobs.iter().all(|(_, j)| j.notes.is_empty()) {
-            self.flash("当前没有可播放的音符", StatusKind::Warn, ctx);
+            self.flash("当前没有可播放的音符", StatusKind::Warn);
             return;
         }
         let play_tempo = jobs.first().map(|(_, j)| j.tempo.clone());
         if let Err(error) = self.playback.player.start_render_tracks(jobs, snapshot) {
             self.playback.audition_tempo = None;
-            self.flash(error, StatusKind::Error, ctx);
+            self.flash(error, StatusKind::Error);
             return;
         }
         self.playback.audition_tempo = play_tempo;
         self.playback.cursor_tick = start_tick;
         self.playback.was_playing = true;
-        self.flash("Chimera 物理建模合成中（后台线程）…", StatusKind::Info, ctx);
+        self.flash("Chimera 物理建模合成中（后台线程）…", StatusKind::Info);
     }
 
-    pub fn audition_mode_at(&mut self, mode: AuditionMode, start_tick: u64, ctx: &egui::Context) {
+    pub fn audition_mode_at(&mut self, mode: AuditionMode, start_tick: u64) {
         match mode {
             AuditionMode::ConflictReference => {
                 if let Some(reference) = self.receipt.conflict_reference.clone() {
@@ -145,17 +144,17 @@ impl Editor {
                     for (_, j) in &mut jobs {
                         j.start_tick = start_tick;
                     }
-                    self.start_audition_tracks(Ok(jobs), start_tick, None, ctx);
+                    self.start_audition_tracks(Ok(jobs), start_tick, None);
                     return;
                 }
                 let snap = self.controller.session.snapshot();
                 let jobs = self.build_track_jobs(&snap, None, false, start_tick);
-                self.start_audition_tracks(jobs, start_tick, Some(snap), ctx);
+                self.start_audition_tracks(jobs, start_tick, Some(snap));
             }
             AuditionMode::CurrentProjectNow => {
                 let snap = self.controller.session.snapshot();
                 let jobs = self.build_track_jobs(&snap, None, false, start_tick);
-                self.start_audition_tracks(jobs, start_tick, Some(snap), ctx);
+                self.start_audition_tracks(jobs, start_tick, Some(snap));
             }
             AuditionMode::CurrentPins => {
                 let (snap, pin) = if let Some((p, s)) = &self.preview_node {
@@ -164,7 +163,7 @@ impl Editor {
                     (self.controller.session.snapshot(), None)
                 };
                 let jobs = self.build_track_jobs(&snap, pin, false, start_tick);
-                self.start_audition_tracks(jobs, start_tick, Some(snap), ctx);
+                self.start_audition_tracks(jobs, start_tick, Some(snap));
             }
             AuditionMode::BaseOnly => {
                 let (snap, _) = if let Some((_, s)) = &self.preview_node {
@@ -173,12 +172,12 @@ impl Editor {
                     (self.controller.session.snapshot(), ())
                 };
                 let jobs = self.build_track_jobs(&snap, None, true, start_tick);
-                self.start_audition_tracks(jobs, start_tick, Some(snap), ctx);
+                self.start_audition_tracks(jobs, start_tick, Some(snap));
             }
         }
     }
 
-    pub fn toggle_playback(&mut self, ctx: &egui::Context) {
+    pub fn toggle_playback(&mut self) {
         match self.playback.player.state() {
             PlaybackState::Idle => {
                 let (snap, preview_pin) = if let Some((pin, snap)) = &self.preview_node {
@@ -199,12 +198,12 @@ impl Editor {
                     self.playback.cursor_tick
                 };
                 let jobs = self.build_track_jobs(&snap, preview_pin, false, start_tick);
-                self.start_audition_tracks(jobs, start_tick, Some(snap), ctx);
+                self.start_audition_tracks(jobs, start_tick, Some(snap));
             }
             PlaybackState::Rendering => {
                 self.playback.player.stop();
                 self.playback.was_playing = false;
-                self.flash("已取消本次合成，工程未改动", StatusKind::Info, ctx);
+                self.flash("已取消本次合成，工程未改动", StatusKind::Info);
             }
             PlaybackState::Playing => {
                 if !self.playback.player.is_archived_playback()
@@ -215,7 +214,7 @@ impl Editor {
                 }
                 self.playback.player.stop();
                 self.playback.was_playing = false;
-                self.flash("已暂停试听 · 空格从当前播放位置继续", StatusKind::Info, ctx);
+                self.flash("已暂停试听 · 空格从当前播放位置继续", StatusKind::Info);
             }
         }
     }
@@ -242,16 +241,74 @@ impl Editor {
         None
     }
 
-    pub fn export_wav_now(&mut self, ctx: &egui::Context) {
+    pub fn export_wav_now(&mut self) {
         self.synchronize_render_context();
         let path = PathBuf::from(self.files.wav_path.trim());
         match self.playback.player.export_last_wav(&path) {
             Ok(secs) => self.flash(
                 format!("已导出 {secs:.2}s 48kHz 立体声 WAV 至 {}", path.display()),
                 StatusKind::Good,
-                ctx,
             ),
-            Err(error) => self.flash(error, StatusKind::Warn, ctx),
+            Err(error) => self.flash(error, StatusKind::Warn),
         }
+    }
+}
+
+impl Editor {
+    pub(crate) fn poll_playback(&mut self) {
+        let result = self.playback.player.poll();
+        self.apply_poll_outcome(result);
+    }
+
+    pub(crate) fn apply_poll_outcome(&mut self, poll_result: Option<Result<String, String>>) {
+        if let Some(result) = poll_result {
+            match result {
+                Ok(msg) => {
+                    self.playback.was_playing =
+                        self.playback.player.state() == PlaybackState::Playing;
+                    self.flash(msg, StatusKind::Good);
+                }
+                Err(msg) => {
+                    self.playback.was_playing = false;
+                    self.playback.player.stop();
+                    self.flash(msg, StatusKind::Error);
+                }
+            }
+        }
+        if self.playback.was_playing && self.playback.player.state() == PlaybackState::Idle {
+            self.playback.was_playing = false;
+            self.set_status("试听结束 · 点空格再次对比听感", StatusKind::Info);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_error_is_never_overwritten_by_end_of_audition_notice() {
+        let mut editor = Editor::with_audio_mode(true);
+        editor.playback.was_playing = true;
+        editor.set_status("Chimera 物理建模合成中（后台线程）…", StatusKind::Info);
+
+        let err_text = "音频设备不可用（请确认耳机/音箱已连接）：NoDevice".to_owned();
+        editor.apply_poll_outcome(Some(Err(err_text.clone())));
+        assert!(!editor.playback.was_playing);
+        assert_eq!(editor.feedback.status, err_text);
+        let toast_text = &editor.feedback.toast.as_ref().unwrap().0;
+        assert_eq!(toast_text, &err_text);
+
+        editor.poll_playback();
+        assert_eq!(editor.feedback.status, err_text);
+        assert_eq!(editor.feedback.toast.as_ref().unwrap().1, StatusKind::Error);
+    }
+
+    #[test]
+    fn natural_audition_end_still_reports_completion_status() {
+        let mut editor = Editor::with_audio_mode(true);
+        editor.playback.was_playing = true;
+        editor.apply_poll_outcome(None);
+        assert_eq!(editor.feedback.status, "试听结束 · 点空格再次对比听感");
     }
 }

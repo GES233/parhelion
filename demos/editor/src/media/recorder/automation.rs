@@ -505,16 +505,16 @@ impl CaptureRunner {
         editor.receipt.explain_anim = None;
     }
 
-    fn setup_splitmerge_pins(&mut self, editor: &mut Editor, ctx: &egui::Context) {
+    fn setup_splitmerge_pins(&mut self, editor: &mut Editor, _ctx: &egui::Context) {
         // 与左栏第 1、2 步完全同一套真实入口，保证画廊/导览/交互 fixture 一致。
-        editor.split_merge_scene_action(1, ctx);
-        editor.split_merge_scene_action(2, ctx);
+        editor.split_merge_scene_action(1);
+        editor.split_merge_scene_action(2);
         editor.feedback.toast = None;
         editor.editing.draft = None;
     }
 
     fn setup_merged_conflict(&mut self, ctx: &egui::Context, editor: &mut Editor) {
-        editor.load_scene(DemoScene::SplitMerge, ctx);
+        editor.load_scene(DemoScene::SplitMerge);
         self.setup_splitmerge_pins(editor, ctx);
         let ids = vec!["n_chuang".to_owned(), editor.find_right_chuang_id()];
         editor.remember_merge_members("lead", &ids);

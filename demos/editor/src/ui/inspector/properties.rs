@@ -1,7 +1,7 @@
 use super::*;
 
 impl Editor {
-    pub(super) fn draw_props_content(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    pub(super) fn draw_props_content(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
         if self.preview_node.is_some() {
             well_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -59,7 +59,7 @@ impl Editor {
                 if res.is_ok() {
                     self.select_single_on(&current_track, &id);
                 }
-                self.report_edit(res, "已在乐句末尾插入音符", ctx);
+                self.report_edit(res, "已在乐句末尾插入音符");
             }
             return;
         }
@@ -203,7 +203,7 @@ impl Editor {
                 });
             });
             if action == 1 {
-                self.apply_note_draft(true, ctx);
+                self.apply_note_draft(true);
                 return;
             } else if action == 2 {
                 self.editing.draft = self.make_draft(&draft.track_id, &draft.note_id);
@@ -237,7 +237,7 @@ impl Editor {
                 || (lyric_resp.has_focus() && enter_pressed));
         if lyric_commit {
             self.editing.draft = Some(draft.clone());
-            self.apply_note_draft(false, ctx);
+            self.apply_note_draft(false);
             draft = self.editing.draft.clone().unwrap_or_else(|| draft.clone());
         }
 
@@ -349,7 +349,7 @@ impl Editor {
                 });
                 if let Some(py) = chosen {
                     self.editing.draft = Some(draft.clone());
-                    self.apply_pronunciation(&py, ctx);
+                    self.apply_pronunciation(&py);
                     return;
                 }
             }
@@ -393,7 +393,7 @@ impl Editor {
             if pitch_commit {
                 self.editing.draft = Some(draft.clone());
                 if draft.note_dirty() && !is_stale {
-                    self.apply_note_draft(false, ctx);
+                    self.apply_note_draft(false);
                     draft = self.editing.draft.clone().unwrap_or_else(|| draft.clone());
                 }
             }
@@ -428,7 +428,7 @@ impl Editor {
                             draft.pitch.clone(),
                         )],
                     );
-                    self.report_edit(res, "已修改音符时值（1 步记录）", ctx);
+                    self.report_edit(res, "已修改音符时值（1 步记录）");
                     self.editing.draft = self.make_draft(&draft.track_id, &draft.note_id);
                     return;
                 }
@@ -453,7 +453,7 @@ impl Editor {
                 let can_apply = lyric_dirty && !is_stale && self.preview_node.is_none();
                 if button_styled(ui, "应用歌词/读音", false, can_apply, can_apply).clicked() {
                     self.editing.draft = Some(draft.clone());
-                    self.apply_note_draft(false, ctx);
+                    self.apply_note_draft(false);
                     draft = self.editing.draft.clone().unwrap_or_else(|| draft.clone());
                 }
                 ui.label(rich(
@@ -469,7 +469,7 @@ impl Editor {
         });
         if melisma_commit {
             self.editing.draft = Some(draft.clone());
-            self.apply_note_draft(false, ctx);
+            self.apply_note_draft(false);
             draft = self.editing.draft.clone().unwrap_or_else(|| draft.clone());
         }
 
@@ -477,19 +477,19 @@ impl Editor {
         ui.label(rich_semi("演唱手调", 12.5, TEXT_PRIMARY));
         ui.horizontal(|ui| {
             if small_button(ui, "音头滑入", true).clicked() {
-                self.apply_pitch_preset("scoop", ctx);
+                self.apply_pitch_preset("scoop");
             }
             if small_button(ui, "尾音上挑", true).clicked() {
-                self.apply_pitch_preset("lift", ctx);
+                self.apply_pitch_preset("lift");
             }
             if small_button(ui, "硬音收直", true).clicked() {
-                self.apply_pitch_preset("straight", ctx);
+                self.apply_pitch_preset("straight");
             }
         });
         if !note_pins.is_empty()
             && button_styled(ui, "移除该音符全部手调", false, true, false).clicked()
         {
-            self.clear_note_pins(&note_view.id, ctx);
+            self.clear_note_pins(&note_view.id);
         }
 
         for pin in &note_pins {
@@ -525,7 +525,6 @@ impl Editor {
                                     &draft.track_id,
                                     &pin.note_id,
                                     &pin.channel,
-                                    ctx,
                                 );
                             }
                         });
@@ -612,7 +611,7 @@ impl Editor {
                                         &ids,
                                         "discard_pin",
                                     );
-                                    self.report_edit(res, "已移除时长手调", ctx);
+                                    self.report_edit(res, "已移除时长手调");
                                 }
                             } else {
                                 let (rect, _) =
@@ -748,7 +747,7 @@ impl Editor {
             if dur_commit {
                 self.editing.draft = Some(draft.clone());
                 if draft.duration_dirty() && !is_stale {
-                    self.apply_duration_draft(ctx);
+                    self.apply_duration_draft();
                     draft = self.editing.draft.clone().unwrap_or_else(|| draft.clone());
                 }
             }
@@ -761,15 +760,15 @@ impl Editor {
                 .clicked()
             {
                 self.select_single(&note_view.id);
-                self.split_selected_midpoint(ctx);
+                self.split_selected_midpoint();
             }
             if small_button(ui, "与下一音符合并 (M)", true).clicked() {
                 self.select_single(&note_view.id);
-                self.merge_selection_or_next(ctx);
+                self.merge_selection_or_next();
             }
             if small_button(ui, "删除", true).clicked() {
                 self.select_single(&note_view.id);
-                self.delete_selected(ctx);
+                self.delete_selected();
             }
         });
 

@@ -168,7 +168,7 @@ impl Editor {
                         &ids,
                         "discard_pin",
                     );
-                    self.report_edit(res, "已清除选中音符的时长手调（可撤销）", ctx);
+                    self.report_edit(res, "已清除选中音符的时长手调（可撤销）");
                     self.editing.draft = self.make_draft(&self.editing.track.clone(), &sel);
                 }
             }
@@ -267,7 +267,7 @@ impl Editor {
         ui: &mut egui::Ui,
         body: Rect,
         geom: &TimelineGeom,
-        ctx: &egui::Context,
+        _ctx: &egui::Context,
         notes: &[NoteView],
         check: &parhelion_app::PinCheckReport,
     ) {
@@ -572,7 +572,7 @@ impl Editor {
                     &self.pin_host(),
                 )
             };
-            self.report_edit(res, "已移除控制点（可撤销）", ctx);
+            self.report_edit(res, "已移除控制点（可撤销）");
         }
 
         if response.clicked()
@@ -604,7 +604,6 @@ impl Editor {
                         "已添加手调点（偏移 {off} tick，{:+.2} 半音）",
                         val_milli as f64 / 1000.0
                     ),
-                    ctx,
                 );
             }
         }
@@ -675,7 +674,7 @@ impl Editor {
                     PinDraft::PitchOffset(drag.points.clone()),
                     &self.pin_host(),
                 );
-                self.report_edit(result, "已移动控制点（1 次拖动 = 1 步撤销）", ctx);
+                self.report_edit(result, "已移动控制点（1 次拖动 = 1 步撤销）");
             }
         }
 
@@ -706,7 +705,7 @@ impl Editor {
                         PinDraft::PitchOffset(merged),
                         &self.pin_host(),
                     );
-                    self.report_edit(res, "已手绘音高偏移（1 步记录，可试听）", ctx);
+                    self.report_edit(res, "已手绘音高偏移（1 步记录，可试听）");
                 }
             } else {
                 self.drags.curve_stroke = Some(stroke);

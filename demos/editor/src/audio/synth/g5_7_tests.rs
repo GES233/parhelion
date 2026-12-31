@@ -362,8 +362,7 @@ fn g5_7_branches_missing_voice_archives_and_late_results_stay_isolated() {
 
             // Save, remove the installed voice, reopen through the UI's production load path.
             let path = ProjectPath::new();
-            let ctx = crate::egui::Context::default();
-            editor.save_to(&ctx, path.0.to_string_lossy().into_owned());
+            editor.save_to(path.0.to_string_lossy().into_owned());
             assert!(
                 matches!(editor.feedback.status_kind, StatusKind::Good),
                 "{}",
@@ -377,7 +376,7 @@ fn g5_7_branches_missing_voice_archives_and_late_results_stay_isolated() {
             let (pre_open_tx, pre_open_cancel) = pending(&mut editor.playback.player);
             assert!(pre_open_tx.send(Err("old project failure".into())).is_ok());
             editor.files.file_path_input = path.0.to_string_lossy().into_owned();
-            editor.load_project_now(&ctx);
+            editor.load_project_now();
             assert!(
                 matches!(editor.feedback.status_kind, StatusKind::Good),
                 "{}",
@@ -449,13 +448,13 @@ fn g5_7_branches_missing_voice_archives_and_late_results_stay_isolated() {
             // Missing voice does not prevent another edit, save, or restoration of either old branch.
             set_lyric(&mut editor, "le");
             let continued = editor.controller.session.clone();
-            editor.save_to(&ctx, path.0.to_string_lossy().into_owned());
+            editor.save_to(path.0.to_string_lossy().into_owned());
             assert!(
                 matches!(editor.feedback.status_kind, StatusKind::Good),
                 "{}",
                 editor.feedback.status
             );
-            editor.load_project_now(&ctx);
+            editor.load_project_now();
             assert!(
                 matches!(editor.feedback.status_kind, StatusKind::Good),
                 "{}",

@@ -577,11 +577,11 @@ impl Editor {
         });
 
         if remove_custom_clicked && let Some(pv) = &custom_pv {
-            self.discard_channel_pin(&self.editing.track.clone(), &pv.note_id, &pv.channel, ctx);
+            self.discard_channel_pin(&self.editing.track.clone(), &pv.note_id, &pv.channel);
         }
 
         // 卡片外高亮：spotlight 与 explain 共用平滑渐隐 alpha，绝不瞬跳
-        let now = self.now_seconds(ctx);
+        let now = self.now_seconds();
         let mut glow_alpha = 0.0f32;
         for (ci, at) in &self.guide.card_spotlight {
             if *ci == idx {

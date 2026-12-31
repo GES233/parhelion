@@ -188,19 +188,19 @@ impl Editor {
                     })
                     .clicked()
                 {
-                    self.audition_mode_at(AuditionMode::ConflictReference, 0, ctx);
+                    self.audition_mode_at(AuditionMode::ConflictReference, 0);
                 }
                 ui.add_space(4.0);
                 if button_styled(ui, "B · 现在（手调生效）", false, true, false)
                     .on_hover_text("播放当前全部生效手调的状态")
                     .clicked()
                 {
-                    self.audition_mode_at(AuditionMode::CurrentPins, 0, ctx);
+                    self.audition_mode_at(AuditionMode::CurrentPins, 0);
                 }
                 ui.add_space(4.0);
                 if button_styled(ui, "试听纯基底（无手调）", false, true, false).clicked()
                 {
-                    self.audition_mode_at(AuditionMode::BaseOnly, 0, ctx);
+                    self.audition_mode_at(AuditionMode::BaseOnly, 0);
                 }
                 if !has_ref {
                     ui.label(rich(
@@ -269,7 +269,7 @@ impl Editor {
         )
         .clicked()
         {
-            self.apply_pitch_preset("lift", ctx);
+            self.apply_pitch_preset("lift");
         }
         ui.add_space(4.0);
         if small_button(ui, "开启开发者诊断信息", true).clicked() {

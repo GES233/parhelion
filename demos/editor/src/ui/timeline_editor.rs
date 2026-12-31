@@ -228,7 +228,7 @@ impl Editor {
         }
     }
 
-    fn apply_timeline_action(&mut self, action: TimelineAction, ctx: &egui::Context) {
+    fn apply_timeline_action(&mut self, action: TimelineAction, _ctx: &egui::Context) {
         if self.preview_node.is_some() {
             return;
         }
@@ -240,14 +240,14 @@ impl Editor {
                     .controller
                     .session
                     .set_time_sig_at_bar(expected, bar, sig);
-                self.report_edit(result, label, ctx);
+                self.report_edit(result, label);
             }
             TimelineAction::RemoveSig { bar } => {
                 let result = self
                     .controller
                     .session
                     .remove_time_sig_at_bar(expected, bar);
-                self.report_edit(result, format!("已删除第 {bar} 小节拍号变更"), ctx);
+                self.report_edit(result, format!("已删除第 {bar} 小节拍号变更"));
             }
             TimelineAction::ApplyTempo { tick, milli } => {
                 let label = format!("速度已设为 {} BPM（tick {tick}）", milli as f64 / 1000.0);
@@ -255,11 +255,11 @@ impl Editor {
                     .controller
                     .session
                     .set_tempo_at_milli_bpm(expected, tick, milli);
-                self.report_edit(result, label, ctx);
+                self.report_edit(result, label);
             }
             TimelineAction::RemoveTempo { tick } => {
                 let result = self.controller.session.remove_tempo_at(expected, tick);
-                self.report_edit(result, format!("已删除 tick {tick} 的速度事件"), ctx);
+                self.report_edit(result, format!("已删除 tick {tick} 的速度事件"));
             }
         }
     }

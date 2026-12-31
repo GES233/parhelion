@@ -181,7 +181,9 @@ impl AudioPlayer {
                                 Ok(pair) => output = Some(pair),
                                 Err(error) => {
                                     playing_worker.store(false, Ordering::Relaxed);
-                                    let _ = err_tx.send(format!("音频设备不可用：{error}"));
+                                    let _ = err_tx.send(format!(
+                                        "音频设备不可用（请确认耳机/音箱已连接并设为系统默认输出后重试）：{error}"
+                                    ));
                                     continue;
                                 }
                             }

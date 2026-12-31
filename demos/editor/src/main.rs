@@ -457,6 +457,7 @@ pub struct Editor {
     pub preview_node: Option<(HistoryPin, SessionSnapshot)>,
 
     pub scene: DemoScene,
+    pub frame_time: f64,
 
     pub ui_hit_rects: HashMap<String, egui::Rect>,
 
@@ -500,7 +501,7 @@ impl Editor {
             editor.recorder = recorder;
         }
         if let Some(scene) = initial_scene {
-            editor.load_scene(scene, &cc.egui_ctx);
+            editor.load_scene(scene);
             editor.feedback.toast = None;
         }
         if capture_mode {
@@ -531,6 +532,7 @@ impl Editor {
             displayed_pin: initial_pin,
             preview_node: None,
             scene: DemoScene::Studio,
+            frame_time: 0.0,
             ui_hit_rects: HashMap::new(),
             host_mint,
             #[cfg(feature = "demo-harness")]
@@ -590,10 +592,8 @@ impl Editor {
         }
     }
 
-    pub fn now_seconds(&self, ctx: &egui::Context) -> f64 {
-        self.guide
-            .sim_time_override
-            .unwrap_or_else(|| ctx.input(|i| i.time))
+    pub fn now_seconds(&self) -> f64 {
+        self.guide.sim_time_override.unwrap_or(self.frame_time)
     }
 
     pub fn set_status(&mut self, message: impl Into<String>, kind: StatusKind) {
@@ -601,9 +601,9 @@ impl Editor {
         self.feedback.status_kind = kind;
     }
 
-    pub fn flash(&mut self, message: impl Into<String>, kind: StatusKind, ctx: &egui::Context) {
+    pub fn flash(&mut self, message: impl Into<String>, kind: StatusKind) {
         let msg = message.into();
-        let now = self.now_seconds(ctx);
+        let now = self.now_seconds();
         self.set_status(msg.clone(), kind);
         self.feedback.toast = Some((msg, kind, now));
     }
@@ -693,6 +693,7 @@ impl eframe::App for Editor {
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.frame_time = ctx.input(|i| i.time);
         // 跨帧跟踪 IME 组合态，与 egui-winit 的 Enabled/Commit/Disabled 生命周期一致：
         // 防止 Preedit 在上一帧、Enter 在下一帧到达时绕过单帧 Ime 事件检查提前提交歌词。
         for ev in ctx.input(|i| i.events.clone()) {
@@ -711,16 +712,7 @@ impl eframe::App for Editor {
         Recorder::before_ui(self, ctx);
 
         self.synchronize_render_context();
-        if let Some(result) = self.playback.player.poll() {
-            match result {
-                Ok(msg) => self.set_status(msg, StatusKind::Good),
-                Err(msg) => self.set_status(msg, StatusKind::Error),
-            }
-        }
-        if self.playback.was_playing && self.playback.player.state() == PlaybackState::Idle {
-            self.playback.was_playing = false;
-            self.set_status("试听结束 · 点空格再次对比听感", StatusKind::Info);
-        }
+        self.poll_playback();
 
         self.displayed_pin = self.controller.session.history_pin();
         let is_seq_cap = self.is_sequence_capture();
@@ -794,7 +786,7 @@ impl eframe::App for Editor {
         self.draw_screen_overlays(ctx);
 
         // 动画状态在全部 UI 画完之后统一按模拟时间清理，杜绝右栏先画先清导致卷帘跳没。
-        let now = self.now_seconds(ctx);
+        let now = self.now_seconds();
         if self
             .receipt
             .explain_anim
@@ -856,7 +848,7 @@ mod tests {
             .unwrap();
         assert!(check.pins.is_empty());
 
-        editor.load_scene(DemoScene::Studio, &egui::Context::default());
+        editor.load_scene(DemoScene::Studio);
         let loaded = editor.controller.session.snapshot();
         assert_eq!(loaded.tracks.len(), 2);
         assert_eq!(loaded.track("lead").unwrap().notes.len(), 7);

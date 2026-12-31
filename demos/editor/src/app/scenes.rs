@@ -21,7 +21,7 @@ impl Editor {
         self.cache = ProjectionCache::new();
     }
 
-    pub fn load_scene(&mut self, scene: DemoScene, ctx: &egui::Context) {
+    pub fn load_scene(&mut self, scene: DemoScene) {
         self.playback.player.clear_project();
         self.files.generated = project::generated::GeneratedArchive::default();
         self.files.generated_dirty = false;
@@ -62,10 +62,10 @@ impl Editor {
                 "切片③：「窗」上已有偏移 300 tick 的手调，点左侧按钮在中点拆分它".to_owned()
             }
         };
-        self.flash(msg, StatusKind::Info, ctx);
+        self.flash(msg, StatusKind::Info);
     }
 
-    pub fn follow_slice_move(&mut self, ctx: &egui::Context) {
+    pub fn follow_slice_move(&mut self) {
         if self.editing.track != "lead" {
             self.editing.track = "lead".to_owned();
         }
@@ -73,10 +73,10 @@ impl Editor {
             self.select_single("n_yun");
         }
         // 「云」后面是空白尾奏，+1 拍不撞邻音；弯音 pin 绑在音符身份上应原样跟随。
-        self.nudge_selected(480, 0, ctx);
+        self.nudge_selected(480, 0);
     }
 
-    pub fn follow_slice_change_lyric(&mut self, ctx: &egui::Context) {
+    pub fn follow_slice_change_lyric(&mut self) {
         if self.editing.track != "lead" {
             self.editing.track = "lead".to_owned();
         }
@@ -112,19 +112,18 @@ impl Editor {
             format!(
                 "歌词改为「{next_lyric}」：「云」的弯音照常生效，「{next_lyric}」的声母时长待确认"
             ),
-            ctx,
         );
         self.select_single(target);
         self.panels.bottom_lane = BottomLane::Duration;
         self.editing.draft = self.make_draft("lead", target);
     }
 
-    pub fn split_merge_scene_action(&mut self, step: u32, ctx: &egui::Context) {
+    pub fn split_merge_scene_action(&mut self, step: u32) {
         self.editing.track = "lead".to_owned();
         match step {
             1 => {
                 self.select_single("n_chuang");
-                self.split_selected_midpoint(ctx);
+                self.split_selected_midpoint();
             }
             2 => {
                 // 统一 fixture：两笔手调都挂在右半延续音符上（左半弯音+时长演示与画廊/导览同源）。
@@ -138,7 +137,7 @@ impl Editor {
                     })
                     .cloned()
                 else {
-                    self.flash("请先执行第 1 步：拆分「窗」", StatusKind::Warn, ctx);
+                    self.flash("请先执行第 1 步：拆分「窗」", StatusKind::Warn);
                     return;
                 };
                 self.select_single(&right.id);
@@ -164,13 +163,12 @@ impl Editor {
                 self.report_edit(
                     result,
                     "已一次提交右半两笔手调：弯音曲线 + 韵母时长 96 tick（约 107 ms）",
-                    ctx,
                 );
             }
             3 => {
                 let ids = vec!["n_chuang".to_owned(), self.find_right_chuang_id()];
                 if ids[1].is_empty() {
-                    self.flash("当前没有可合回的右半音符", StatusKind::Warn, ctx);
+                    self.flash("当前没有可合回的右半音符", StatusKind::Warn);
                     return;
                 }
                 self.request_gesture(
@@ -179,7 +177,6 @@ impl Editor {
                         note_ids: ids,
                     },
                     "合并回「窗」".to_owned(),
-                    ctx,
                 );
             }
             4 => {
@@ -201,7 +198,7 @@ impl Editor {
             .unwrap_or_default()
     }
 
-    pub fn out_of_range_split(&mut self, ctx: &egui::Context) {
+    pub fn out_of_range_split(&mut self) {
         self.editing.track = "lead".to_owned();
         self.request_gesture(
             parhelion_app::GestureRequest::Split {
@@ -211,7 +208,6 @@ impl Editor {
                 at_tick: 1440,
             },
             "在 1440 tick 拆分「窗」".to_owned(),
-            ctx,
         );
     }
 }

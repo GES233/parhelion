@@ -189,7 +189,7 @@ impl Editor {
                 } else {
                     format!("音素时长已设为 {ms:.0} ms（已写入试听取值）")
                 };
-                self.report_edit(res, msg, ctx);
+                self.report_edit(res, msg);
                 self.editing.draft = self.make_draft(&self.editing.track.clone(), &drag.note_id);
                 if let Some(d) = self.editing.draft.as_mut() {
                     d.duration_index = drag.index;

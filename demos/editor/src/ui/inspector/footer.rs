@@ -82,7 +82,7 @@ impl Editor {
     pub(super) fn draw_receipt_footer(
         &mut self,
         ui: &mut egui::Ui,
-        ctx: &egui::Context,
+        _ctx: &egui::Context,
         healed_undo_available: bool,
     ) {
         if let Some(plan) = self
@@ -128,7 +128,7 @@ impl Editor {
                 self.ui_hit_rects
                     .insert("receipt_apply".to_owned(), ra.rect);
                 if ra.clicked() {
-                    self.apply_repatch_checked(ctx);
+                    self.apply_repatch_checked();
                 }
                 ui.add_space(3.0);
                 ui.label(rich(
@@ -142,7 +142,7 @@ impl Editor {
                     self.ui_hit_rects
                         .insert("receipt_rescale_secondary".to_owned(), rsub.rect);
                     if rsub.clicked() {
-                        self.rescale_all_degraded(ctx);
+                        self.rescale_all_degraded();
                     }
                 }
             } else if has_degrade {
@@ -158,7 +158,7 @@ impl Editor {
                     self.ui_hit_rects
                         .insert("receipt_rescale".to_owned(), rr.rect);
                     if rr.clicked() {
-                        self.rescale_all_degraded(ctx);
+                        self.rescale_all_degraded();
                     }
                     ui.label(rich(
                         "按手调形状缩进当前绑定段并恢复发声（可撤销）",
@@ -182,7 +182,7 @@ impl Editor {
                 self.ui_hit_rects
                     .insert("receipt_verify".to_owned(), rv.rect);
                 if rv.clicked() {
-                    self.run_all_degraded_to_prove_zero_edge(ctx);
+                    self.run_all_degraded_to_prove_zero_edge();
                 }
             } else {
                 ui.label(rich("未勾选任何调整 · 本次不会改动乐谱", 11.5, TEXT_MUTED));
@@ -205,7 +205,7 @@ impl Editor {
             let ru = ui.add(btn);
             self.ui_hit_rects.insert("receipt_undo".to_owned(), ru.rect);
             if ru.clicked() {
-                self.undo(ctx);
+                self.undo();
             }
             ui.add_space(2.0);
             ui.label(rich(

@@ -2,7 +2,7 @@ use crate::*;
 use project::generated::Fact;
 
 impl Editor {
-    pub(crate) fn execution_dependencies_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    pub(crate) fn execution_dependencies_menu(&mut self, ui: &mut egui::Ui) {
         use crate::adapter::{AcousticAdapter, chimera::ChimeraAdapter, dependencies, graph::Edit};
         let snapshot = self.display_snapshot();
         let Some(track) = snapshot.track(&self.editing.track) else {
@@ -61,7 +61,7 @@ impl Editor {
                 &track.id,
                 vec![Edit::Replace(node)],
             );
-            self.report_edit(result, "已记录依赖更换；原分支与手调签名保留", ctx);
+            self.report_edit(result, "已记录依赖更换；原分支与手调签名保留");
         }
         ui.separator();
         if ui
@@ -75,11 +75,11 @@ impl Editor {
             let result =
                 self.controller
                     .replace_template(snapshot.history_pin, &track.id, &template);
-            self.report_edit(result, "已记录模板更换；原分支仍可重访", ctx);
+            self.report_edit(result, "已记录模板更换；原分支仍可重访");
         }
     }
 
-    pub(crate) fn generated_archive_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    pub(crate) fn generated_archive_menu(&mut self, ui: &mut egui::Ui) {
         self.synchronize_render_context();
         ui.set_min_width(330.0);
         ui.label("选择保留最近一次成功渲染的产物，随工程保存。");
@@ -112,10 +112,9 @@ impl Editor {
                             "该产物及来源已归档"
                         },
                         StatusKind::Good,
-                        ctx,
                     );
                 }
-                Err(error) => self.flash(error, StatusKind::Error, ctx),
+                Err(error) => self.flash(error, StatusKind::Error),
             }
         }
         if self.playback.player.generated().is_empty() {
@@ -212,9 +211,9 @@ impl Editor {
                 match self.playback.player.play_archived(&fact, tick) {
                     Ok(()) => {
                         self.playback.was_playing = false;
-                        self.flash("播放归档原音频 · 未重新合成", StatusKind::Good, ctx);
+                        self.flash("播放归档原音频 · 未重新合成", StatusKind::Good);
                     }
-                    Err(error) => self.flash(error, StatusKind::Error, ctx),
+                    Err(error) => self.flash(error, StatusKind::Error),
                 }
             }
         }

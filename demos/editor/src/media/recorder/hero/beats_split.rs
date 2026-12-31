@@ -103,7 +103,7 @@ impl HeroDirector {
         &mut self,
         bid: &str,
         b: &HeroBeat,
-        ctx: &egui::Context,
+        _ctx: &egui::Context,
         editor: &mut Editor,
         _bus: &mut SequenceAudioBus,
         f: u32,
@@ -239,7 +239,7 @@ impl HeroDirector {
                 if f == merge_confirm_f + 4 {
                     let c = self.live_check(editor);
                     if !c.track_passed {
-                        editor.apply_repatch_checked(ctx);
+                        editor.apply_repatch_checked();
                     }
                     editor.panels.inspector_tab = InspectorTab::Receipt;
                     editor.panels.bottom_lane = BottomLane::PitchOffset;

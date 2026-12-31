@@ -906,10 +906,10 @@ mod tests {
         crate::theme::configure(&ctx);
         let mut editor = Editor::with_audio_mode(true);
         // Studio 场景本身有两笔手调，但拆没有手调的「边」不影响任何手调 -> 直接执行。
-        editor.load_scene(crate::DemoScene::Studio, &ctx);
+        editor.load_scene(crate::DemoScene::Studio);
         editor.panels.inspector_tab = InspectorTab::Props;
         editor.select_single("n_bian");
-        editor.split_selected_midpoint(&ctx);
+        editor.split_selected_midpoint();
         assert!(editor.editing.pending_gesture.is_none());
         assert_eq!(
             editor.display_snapshot().track("lead").unwrap().notes.len(),
@@ -918,11 +918,11 @@ mod tests {
         assert_eq!(editor.panels.inspector_tab, InspectorTab::Props);
 
         // OutOfRange 中点拆分超出手调绑定范围 -> 仍需预检；确认后不抢右栏 Tab。
-        editor.load_scene(crate::DemoScene::OutOfRange, &ctx);
+        editor.load_scene(crate::DemoScene::OutOfRange);
         editor.panels.inspector_tab = InspectorTab::Props;
-        editor.out_of_range_split(&ctx);
+        editor.out_of_range_split();
         assert!(editor.editing.pending_gesture.is_some());
-        editor.confirm_pending_gesture(&ctx);
+        editor.confirm_pending_gesture();
         editor.refresh_caches();
         assert!(editor.editing.pending_gesture.is_none());
         assert_eq!(editor.panels.inspector_tab, InspectorTab::Props);
@@ -938,7 +938,7 @@ mod tests {
     #[test]
     fn multi_note_retime_writes_single_history_edge_and_one_undo_restores_group() {
         let mut editor = Editor::with_audio_mode(true);
-        editor.load_scene(crate::DemoScene::Studio, &egui::Context::default());
+        editor.load_scene(crate::DemoScene::Studio);
         let notes = editor
             .controller
             .session
@@ -989,7 +989,7 @@ mod tests {
     #[test]
     fn solo_tracks_filter_audition_jobs_only_when_non_empty() {
         let mut editor = Editor::with_audio_mode(true);
-        editor.load_scene(crate::DemoScene::Studio, &egui::Context::default());
+        editor.load_scene(crate::DemoScene::Studio);
         let snap = editor.controller.session.snapshot();
         editor.playback.solo_tracks.insert("harmony".to_owned());
         let jobs = editor

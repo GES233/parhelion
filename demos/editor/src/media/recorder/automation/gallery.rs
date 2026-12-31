@@ -38,27 +38,27 @@ impl CaptureRunner {
 
         match idx {
             0 => {
-                editor.load_scene(DemoScene::Studio, ctx);
+                editor.load_scene(DemoScene::Studio);
                 editor.panels.bottom_lane = BottomLane::PitchOffset;
                 editor.select_single("n_yun");
                 editor.panels.inspector_tab = InspectorTab::Props;
             }
             1 => {
-                editor.load_scene(DemoScene::Studio, ctx);
+                editor.load_scene(DemoScene::Studio);
                 editor.panels.bottom_lane = BottomLane::Duration;
                 editor.select_single("n_chuang");
                 editor.panels.inspector_tab = InspectorTab::Props;
             }
             2 => {
-                editor.load_scene(DemoScene::Studio, ctx);
+                editor.load_scene(DemoScene::Studio);
                 editor.panels.tool = ToolMode::DrawPitch;
                 editor.panels.bottom_lane = BottomLane::PitchOffset;
                 editor.select_single("n_bian");
-                editor.apply_pitch_preset("lift", ctx);
+                editor.apply_pitch_preset("lift");
                 editor.feedback.toast = None;
             }
             3 => {
-                editor.load_scene(DemoScene::Studio, ctx);
+                editor.load_scene(DemoScene::Studio);
                 editor.panels.bottom_lane = BottomLane::PitchOffset;
                 editor.select_single("n_yun");
                 if let Some(d) = editor.editing.draft.as_mut() {
@@ -82,14 +82,14 @@ impl CaptureRunner {
                 editor.refresh_caches();
             }
             4 => {
-                editor.load_scene(DemoScene::OutOfRange, ctx);
+                editor.load_scene(DemoScene::OutOfRange);
                 editor.panels.bottom_lane = BottomLane::PitchOffset;
                 editor.select_single("n_chuang");
-                editor.out_of_range_split(ctx);
+                editor.out_of_range_split();
             }
             5 => {
-                editor.load_scene(DemoScene::SplitMerge, ctx);
-                editor.split_merge_scene_action(1, ctx);
+                editor.load_scene(DemoScene::SplitMerge);
+                editor.split_merge_scene_action(1);
                 let snap = editor.controller.session.snapshot();
                 if let Some(rn) = snap
                     .track("lead")
@@ -136,47 +136,47 @@ impl CaptureRunner {
                 editor.panels.bottom_lane = BottomLane::PitchOffset;
                 // 模拟用户在对账单上勾选 Redirect（Keep 默认已勾）：不硬清整个集合，保留真实默认状态来源。
                 Self::check_all_redirect_items(editor);
-                editor.apply_repatch_checked(ctx);
+                editor.apply_repatch_checked();
             }
             9 => {
                 self.setup_merged_conflict(ctx, editor);
                 editor.panels.bottom_lane = BottomLane::PitchOffset;
                 Self::check_all_redirect_items(editor);
-                editor.apply_repatch_checked(ctx);
-                editor.undo(ctx);
+                editor.apply_repatch_checked();
+                editor.undo();
                 editor.refresh_caches();
             }
             10 => {
-                editor.load_scene(DemoScene::OutOfRange, ctx);
+                editor.load_scene(DemoScene::OutOfRange);
                 editor.panels.bottom_lane = BottomLane::PitchOffset;
-                editor.out_of_range_split(ctx);
-                editor.confirm_pending_gesture(ctx);
+                editor.out_of_range_split();
+                editor.confirm_pending_gesture();
                 editor.panels.inspector_tab = InspectorTab::Receipt;
             }
             11 => {
-                editor.load_scene(DemoScene::OutOfRange, ctx);
+                editor.load_scene(DemoScene::OutOfRange);
                 editor.panels.bottom_lane = BottomLane::PitchOffset;
-                editor.out_of_range_split(ctx);
-                editor.confirm_pending_gesture(ctx);
-                editor.run_all_degraded_to_prove_zero_edge(ctx);
+                editor.out_of_range_split();
+                editor.confirm_pending_gesture();
+                editor.run_all_degraded_to_prove_zero_edge();
                 editor.panels.inspector_tab = InspectorTab::Receipt;
             }
             12 => {
-                editor.load_scene(DemoScene::OutOfRange, ctx);
+                editor.load_scene(DemoScene::OutOfRange);
                 editor.panels.bottom_lane = BottomLane::PitchOffset;
-                editor.out_of_range_split(ctx);
-                editor.confirm_pending_gesture(ctx);
-                editor.rescale_all_degraded(ctx);
+                editor.out_of_range_split();
+                editor.confirm_pending_gesture();
+                editor.rescale_all_degraded();
                 editor.panels.inspector_tab = InspectorTab::Receipt;
             }
             13 => {
-                editor.load_scene(DemoScene::Follow, ctx);
+                editor.load_scene(DemoScene::Follow);
                 // 固定缩放，保证观众看到「云」真的向右移动了一拍，而不是被自动缩放宽相抵消。
                 editor.view.auto_fit_view = false;
                 editor.view.px_per_beat = 96.0;
                 editor.panels.bottom_lane = BottomLane::PitchOffset;
-                editor.follow_slice_move(ctx);
-                editor.follow_slice_change_lyric(ctx);
+                editor.follow_slice_move();
+                editor.follow_slice_change_lyric();
                 editor.panels.inspector_tab = InspectorTab::Receipt;
             }
             14 => {
@@ -197,7 +197,7 @@ impl CaptureRunner {
                 }
             }
             _ => {
-                editor.load_scene(DemoScene::Studio, ctx);
+                editor.load_scene(DemoScene::Studio);
                 editor.panels.bottom_lane = BottomLane::PitchOffset;
                 editor.select_single("n_yun");
                 editor.panels.inspector_tab = InspectorTab::Props;

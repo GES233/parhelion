@@ -681,8 +681,8 @@ impl HeroDirector {
         }
     }
 
-    fn init_scene_view(&self, editor: &mut Editor, scene: DemoScene, ctx: &egui::Context) {
-        editor.load_scene(scene, ctx);
+    fn init_scene_view(&self, editor: &mut Editor, scene: DemoScene, _ctx: &egui::Context) {
+        editor.load_scene(scene);
         editor.guide.guide_panel_visible = false;
         editor.view.lane_height = 168.0;
         editor.panels.bottom_lane = BottomLane::PitchOffset;

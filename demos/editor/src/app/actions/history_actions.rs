@@ -5,25 +5,24 @@ impl Editor {
         &mut self,
         result: Result<EditOutcome, AppError>,
         ok_msg: impl Into<String>,
-        ctx: &egui::Context,
     ) {
         match result {
             Ok(outcome) if outcome.changed => {
                 self.sync_after_history_change();
-                self.flash(ok_msg, StatusKind::Good, ctx);
+                self.flash(ok_msg, StatusKind::Good);
             }
             Ok(_) => {
-                self.flash("内容未变化 · 没有新增历史记录", StatusKind::Info, ctx);
+                self.flash("内容未变化 · 没有新增历史记录", StatusKind::Info);
             }
             Err(error) => {
                 let msg = app_error_zh(&error);
                 self.editing.draft_error = Some(msg.clone());
-                self.flash(msg, StatusKind::Error, ctx);
+                self.flash(msg, StatusKind::Error);
             }
         }
     }
 
-    pub fn undo(&mut self, ctx: &egui::Context) {
+    pub fn undo(&mut self) {
         if self.preview_node.is_some() {
             self.preview_node = None;
             return;
@@ -45,14 +44,13 @@ impl Editor {
                 self.flash(
                     format!("已撤销 · 回到「{}」", label.unwrap_or("较早状态")),
                     StatusKind::Info,
-                    ctx,
                 );
             }
-            Err(error) => self.flash(app_error_zh(&error), StatusKind::Warn, ctx),
+            Err(error) => self.flash(app_error_zh(&error), StatusKind::Warn),
         }
     }
 
-    pub fn redo(&mut self, ctx: &egui::Context) {
+    pub fn redo(&mut self) {
         if self.preview_node.is_some() {
             self.preview_node = None;
             return;
@@ -61,9 +59,9 @@ impl Editor {
         match self.controller.session.redo(expected) {
             Ok(_) => {
                 self.sync_after_history_change();
-                self.flash("已重做", StatusKind::Info, ctx);
+                self.flash("已重做", StatusKind::Info);
             }
-            Err(error) => self.flash(app_error_zh(&error), StatusKind::Warn, ctx),
+            Err(error) => self.flash(app_error_zh(&error), StatusKind::Warn),
         }
     }
 }

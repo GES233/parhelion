@@ -1,9 +1,20 @@
-use crate::ui::curve_channels::ScalarCurveMeta;
+use crate::app::curve_channels::ScalarCurveMeta;
 use crate::*;
 use parhelion::temporal::coord::Coord;
 
+pub(crate) struct TrackDialog {
+    pub(crate) pin: HistoryPin,
+    pub(crate) id: String,
+    pub(crate) original: String,
+    pub(crate) name: String,
+    pub(crate) note_count: usize,
+    pub(crate) can_delete: bool,
+    pub(crate) deleting: bool,
+    pub(crate) focus: bool,
+}
+
 pub(crate) struct EditingState {
-    pub track_dialog: Option<crate::ui::sidebar::TrackDialog>,
+    pub track_dialog: Option<TrackDialog>,
     pub track: String,
     pub selected: Vec<String>,
     pub draft: Option<NoteDraft>,

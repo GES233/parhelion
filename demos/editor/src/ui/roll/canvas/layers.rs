@@ -564,7 +564,7 @@ impl Editor {
 
         pre_tips
     }
-    pub(super) fn paint_explanation(&self, frame: CanvasFrame<'_>, ui: &egui::Ui) {
+    pub(super) fn paint_explanation(&self, frame: CanvasFrame<'_>, _ui: &egui::Ui) {
         let CanvasFrame {
             rect,
             geom,
@@ -576,7 +576,7 @@ impl Editor {
             ..
         } = frame;
         // 解释动画与音符高亮：同一 1.2s 生命周期，进度与 alpha 全部来自 explain_phase。
-        let now_sec = self.now_seconds(ui.ctx());
+        let now_sec = self.now_seconds();
         if let Some((hl_id, started_at)) = self.receipt.highlight_note.clone() {
             let (prog, alpha) = crate::explain_phase(now_sec - started_at);
             if alpha > 0.005

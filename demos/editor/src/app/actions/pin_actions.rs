@@ -15,9 +15,9 @@ pub(crate) fn rescalable_pitch_pin_ids(check: &parhelion_app::PinCheckReport) ->
 }
 
 impl Editor {
-    pub fn apply_pitch_preset(&mut self, kind: &str, ctx: &egui::Context) {
+    pub fn apply_pitch_preset(&mut self, kind: &str) {
         let Some(note_id) = self.editing.selected.first().cloned() else {
-            self.flash("先选中一个音符", StatusKind::Warn, ctx);
+            self.flash("先选中一个音符", StatusKind::Warn);
             return;
         };
         let snapshot = self.controller.session.snapshot();
@@ -26,7 +26,7 @@ impl Editor {
         };
         let span = note.end_tick - note.start_tick;
         if span < 40 {
-            self.flash("音符过短，放不下曲线控制点", StatusKind::Warn, ctx);
+            self.flash("音符过短，放不下曲线控制点", StatusKind::Warn);
             return;
         }
         let points = match kind {
@@ -53,14 +53,10 @@ impl Editor {
             PinDraft::PitchOffset(points),
             &self.pin_host(),
         );
-        self.report_edit(
-            result,
-            "已写入手调曲线（1 步记录，可在下方拖动控制点）",
-            ctx,
-        );
+        self.report_edit(result, "已写入手调曲线（1 步记录，可在下方拖动控制点）");
     }
 
-    pub fn clear_note_pins(&mut self, note_id: &str, ctx: &egui::Context) {
+    pub fn clear_note_pins(&mut self, note_id: &str) {
         let Some(check) = &self.cache.check_cache else {
             return;
         };
@@ -76,31 +72,21 @@ impl Editor {
             &ids,
             "discard_pin",
         );
-        self.report_edit(result, "已移除该音符的手调（可撤销恢复）", ctx);
+        self.report_edit(result, "已移除该音符的手调（可撤销恢复）");
         self.editing.draft = self.make_draft(&self.editing.track.clone(), note_id);
     }
 
     /// 仅覆盖选中音符的读音（写入显式音素），保留音符当前歌词不变。
-    pub fn apply_pronunciation(&mut self, pinyin: &str, ctx: &egui::Context) {
-        self.apply_pronunciation_inner(None, pinyin, ctx);
+    pub fn apply_pronunciation(&mut self, pinyin: &str) {
+        self.apply_pronunciation_inner(None, pinyin);
     }
 
     #[cfg(feature = "demo-harness")]
-    pub(crate) fn set_lyric_and_pronunciation(
-        &mut self,
-        lyric: &str,
-        pinyin: &str,
-        ctx: &egui::Context,
-    ) {
-        self.apply_pronunciation_inner(Some(lyric.to_owned()), pinyin, ctx);
+    pub(crate) fn set_lyric_and_pronunciation(&mut self, lyric: &str, pinyin: &str) {
+        self.apply_pronunciation_inner(Some(lyric.to_owned()), pinyin);
     }
 
-    fn apply_pronunciation_inner(
-        &mut self,
-        force_lyric: Option<String>,
-        pinyin: &str,
-        ctx: &egui::Context,
-    ) {
+    fn apply_pronunciation_inner(&mut self, force_lyric: Option<String>, pinyin: &str) {
         if self.preview_node.is_some() {
             return;
         }
@@ -127,11 +113,11 @@ impl Editor {
         } else {
             format!("已切换读音为 {pinyin}（写入显式音素，可清空恢复词典）")
         };
-        self.report_edit(result, msg, ctx);
+        self.report_edit(result, msg);
         self.editing.draft = self.make_draft(&self.editing.track.clone(), &note_id);
     }
 
-    pub fn apply_repatch_checked(&mut self, ctx: &egui::Context) {
+    pub fn apply_repatch_checked(&mut self) {
         if self.preview_node.is_some() {
             return;
         }
@@ -153,7 +139,6 @@ impl Editor {
             self.flash(
                 "请至少勾选一项「原样保留」或「改挂位置」的手调",
                 StatusKind::Warn,
-                ctx,
             );
             return;
         }
@@ -175,13 +160,13 @@ impl Editor {
                 });
                 self.receipt.last_degraded_run = None;
                 let msg = format!("已应用 {count} 处调整并记入 1 步历史 · 按一次 Ctrl+Z 整组退回");
-                self.flash(msg, StatusKind::Good, ctx);
+                self.flash(msg, StatusKind::Good);
             }
-            Err(error) => self.flash(app_error_zh(&error), StatusKind::Error, ctx),
+            Err(error) => self.flash(app_error_zh(&error), StatusKind::Error),
         }
     }
 
-    pub fn run_all_degraded_to_prove_zero_edge(&mut self, ctx: &egui::Context) {
+    pub fn run_all_degraded_to_prove_zero_edge(&mut self) {
         self.refresh_caches();
         let Some(plan) = &self.cache.receipt_plan else {
             return;
@@ -221,21 +206,14 @@ impl Editor {
                         after_nodes
                     ),
                     StatusKind::Good,
-                    ctx,
                 );
             }
-            Err(error) => self.flash(app_error_zh(&error), StatusKind::Error, ctx),
+            Err(error) => self.flash(app_error_zh(&error), StatusKind::Error),
         }
     }
 
     /// 按精确 `channel` 卸载某音符的一笔手调（不影响同音符其他通道）；一次调用至多一条历史边。
-    pub(crate) fn discard_channel_pin(
-        &mut self,
-        track_id: &str,
-        note_id: &str,
-        channel: &str,
-        ctx: &egui::Context,
-    ) {
+    pub(crate) fn discard_channel_pin(&mut self, track_id: &str, note_id: &str, channel: &str) {
         if self.preview_node.is_some() {
             return;
         }
@@ -261,11 +239,11 @@ impl Editor {
             self.controller
                 .session
                 .discard_pins(self.displayed_pin, track_id, &ids, "discard_pin");
-        self.report_edit(result, format!("已移除「{label}」手调（可撤销）"), ctx);
+        self.report_edit(result, format!("已移除「{label}」手调（可撤销）"));
         self.refresh_caches();
     }
 
-    pub fn rescale_all_degraded(&mut self, ctx: &egui::Context) {
+    pub fn rescale_all_degraded(&mut self) {
         if self.preview_node.is_some() {
             return;
         }
@@ -291,7 +269,6 @@ impl Editor {
         self.report_edit(
             result,
             "已按比例收进音符时长并恢复手调（新增 1 条修改记录，可整组撤销）",
-            ctx,
         );
         self.editing.draft = self
             .editing
@@ -309,7 +286,6 @@ mod tests {
 
     #[test]
     fn pronunciation_override_preserves_selected_note_lyric_and_is_undoable() {
-        let ctx = egui::Context::default();
         let session = scene_session(DemoScene::Studio, &Editor::with_audio_mode(true).pin_host());
         let mut editor = Editor::with_audio_mode(true);
         editor.install_project(session, "lead".into(), "test.json".into(), true);
@@ -340,7 +316,7 @@ mod tests {
         editor.displayed_pin = editor.controller.session.history_pin();
         editor.select_single("poly_yue");
 
-        editor.apply_pronunciation("yue4", &ctx);
+        editor.apply_pronunciation("yue4");
         let snap = editor.controller.session.snapshot();
         let note = snap.track("lead").unwrap().note("poly_yue").unwrap();
         assert_eq!(note.content.lyric.as_deref(), Some("乐"));

@@ -1,7 +1,7 @@
 use crate::*;
 
 impl Editor {
-    pub fn apply_note_draft(&mut self, use_latest_pin: bool, ctx: &egui::Context) {
+    pub fn apply_note_draft(&mut self, use_latest_pin: bool) {
         if self.preview_node.is_some() {
             return;
         }
@@ -22,7 +22,7 @@ impl Editor {
         if result.is_ok() {
             self.editing.draft_error = None;
         }
-        self.report_edit(result, "已应用歌词 / 音高修改（1 步记录）", ctx);
+        self.report_edit(result, "已应用歌词 / 音高修改（1 步记录）");
         if self
             .controller
             .session
@@ -34,9 +34,8 @@ impl Editor {
         }
     }
 
-    pub fn apply_duration_draft(&mut self, ctx: &egui::Context) {
+    pub fn apply_duration_draft(&mut self) {
         if self.preview_node.is_some() {
-            let _ = ctx;
             return;
         }
         let Some(draft) = self.editing.draft.clone() else {
@@ -65,7 +64,6 @@ impl Editor {
                 "音素时长已更新为 {:.0} ms",
                 duration_tick as f64 * 60_000.0 / (self.project_bpm() * 480.0)
             ),
-            ctx,
         );
         if let Some(fresh) = self.make_draft(&draft.track_id, &draft.note_id) {
             self.editing.draft = Some(fresh);
@@ -101,17 +99,11 @@ impl Editor {
         }
     }
 
-    pub fn request_gesture(
-        &mut self,
-        request: parhelion_app::GestureRequest,
-        title: String,
-        ctx: &egui::Context,
-    ) {
+    pub fn request_gesture(&mut self, request: parhelion_app::GestureRequest, title: String) {
         if self.preview_node.is_some() {
             self.flash(
                 "正在只读预览历史版本；请先点「退出预览，回到现在」或按 Esc",
                 StatusKind::Warn,
-                ctx,
             );
             return;
         }
@@ -129,24 +121,20 @@ impl Editor {
                         expected: self.displayed_pin,
                         title,
                     });
-                    self.flash(
-                        "拆分/合并可能影响手调发声，请确认预检",
-                        StatusKind::Info,
-                        ctx,
-                    );
+                    self.flash("拆分/合并可能影响手调发声，请确认预检", StatusKind::Info);
                 } else {
-                    self.execute_gesture_request(&request, self.displayed_pin, &title, ctx);
+                    self.execute_gesture_request(&request, self.displayed_pin, &title);
                 }
             }
-            Err(error) => self.flash(app_error_zh(&error), StatusKind::Error, ctx),
+            Err(error) => self.flash(app_error_zh(&error), StatusKind::Error),
         }
     }
 
-    pub fn confirm_pending_gesture(&mut self, ctx: &egui::Context) {
+    pub fn confirm_pending_gesture(&mut self) {
         let Some(pending) = self.editing.pending_gesture.take() else {
             return;
         };
-        self.execute_gesture_request(&pending.request, pending.expected, &pending.title, ctx);
+        self.execute_gesture_request(&pending.request, pending.expected, &pending.title);
     }
 
     pub fn execute_gesture_request(
@@ -154,7 +142,6 @@ impl Editor {
         request: &parhelion_app::GestureRequest,
         expected: HistoryPin,
         title: &str,
-        ctx: &egui::Context,
     ) {
         let result = match request {
             parhelion_app::GestureRequest::Split {
@@ -190,19 +177,19 @@ impl Editor {
                 // 冲突是否自动亮出对账单由 sync_after_history_change 统一决定，
                 // 不能在这里无条件覆盖回 Props（否则合并冲突后用户看不到「手调去哪了」）。
                 self.sync_after_history_change();
-                self.flash(format!("已{title} · 记入 1 步历史"), StatusKind::Good, ctx);
+                self.flash(format!("已{title} · 记入 1 步历史"), StatusKind::Good);
             }
-            Ok(_) => self.flash("内容未变化", StatusKind::Info, ctx),
+            Ok(_) => self.flash("内容未变化", StatusKind::Info),
             Err(error) => {
                 let msg = app_error_zh(error);
-                self.flash(msg, StatusKind::Error, ctx);
+                self.flash(msg, StatusKind::Error);
             }
         }
     }
 
-    pub fn split_selected_midpoint(&mut self, ctx: &egui::Context) {
+    pub fn split_selected_midpoint(&mut self) {
         let Some(note_id) = self.editing.selected.first().cloned() else {
-            self.flash("请先点选一个音符再拆分", StatusKind::Warn, ctx);
+            self.flash("请先点选一个音符再拆分", StatusKind::Warn);
             return;
         };
         let snapshot = self.controller.session.snapshot();
@@ -215,7 +202,7 @@ impl Editor {
             at_tick = raw_mid;
         }
         if at_tick <= note.start_tick || at_tick >= note.end_tick {
-            self.flash("音符太短，无法在当前位置拆分", StatusKind::Warn, ctx);
+            self.flash("音符太短，无法在当前位置拆分", StatusKind::Warn);
             return;
         }
         let new_id = match self
@@ -225,7 +212,7 @@ impl Editor {
         {
             Ok(id) => id,
             Err(error) => {
-                self.flash(app_error_zh(&error), StatusKind::Error, ctx);
+                self.flash(app_error_zh(&error), StatusKind::Error);
                 return;
             }
         };
@@ -238,11 +225,10 @@ impl Editor {
                 at_tick,
             },
             "拆分音符".to_owned(),
-            ctx,
         );
     }
 
-    pub fn merge_selection_or_next(&mut self, ctx: &egui::Context) {
+    pub fn merge_selection_or_next(&mut self) {
         let snapshot = self.controller.session.snapshot();
         let track_id = self.editing.track.clone();
         let Some(track) = snapshot.track(&track_id) else {
@@ -268,7 +254,6 @@ impl Editor {
             self.flash(
                 "请先选择一个音符（将合并下一相邻音）或点选多个相邻音符",
                 StatusKind::Warn,
-                ctx,
             );
             return;
         }
@@ -278,11 +263,10 @@ impl Editor {
                 note_ids: ids,
             },
             "合并音符".to_owned(),
-            ctx,
         );
     }
 
-    pub fn delete_selected(&mut self, ctx: &egui::Context) {
+    pub fn delete_selected(&mut self) {
         if self.editing.selected.is_empty() || self.preview_node.is_some() {
             return;
         }
@@ -298,10 +282,10 @@ impl Editor {
             .delete_notes(self.displayed_pin, addresses);
         self.editing.selected.clear();
         self.editing.draft = None;
-        self.report_edit(result, "已删除所选音符（连同其手调一并记入一步撤销）", ctx);
+        self.report_edit(result, "已删除所选音符（连同其手调一并记入一步撤销）");
     }
 
-    pub fn nudge_selected(&mut self, dtick: i64, dpitch: i64, ctx: &egui::Context) {
+    pub fn nudge_selected(&mut self, dtick: i64, dpitch: i64) {
         if self.editing.selected.is_empty() || self.preview_node.is_some() {
             return;
         }
@@ -329,7 +313,7 @@ impl Editor {
             .controller
             .session
             .retime_notes(self.displayed_pin, edits);
-        self.report_edit(result, "已调整音符位置 / 音高（1 步记录）", ctx);
+        self.report_edit(result, "已调整音符位置 / 音高（1 步记录）");
         if let Some(first) = self.editing.selected.first() {
             self.editing.draft = self.make_draft(&track_id, first);
         }

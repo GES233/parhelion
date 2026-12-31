@@ -14,7 +14,7 @@ impl CaptureRunner {
         editor: &mut Editor,
     ) {
         if frame == 0 {
-            editor.load_scene(DemoScene::Studio, ctx);
+            editor.load_scene(DemoScene::Studio);
             editor.panels.bottom_lane = BottomLane::PitchOffset;
             editor.select_single("n_yun");
         }
@@ -55,7 +55,7 @@ impl CaptureRunner {
         }
         if frame == f(7.4) {
             editor.receipt.receipt_unchecked.clear();
-            editor.apply_repatch_checked(ctx);
+            editor.apply_repatch_checked();
             editor.feedback.toast = None;
         }
         if frame == f(9.0) {

@@ -30,7 +30,7 @@ fn imported_project_drops_previous_interactions_and_needs_save_as() {
     assert_eq!(editor.files.saved_history_pin, None);
     assert_eq!(editor.files.generated.entries().count(), 0);
     assert!(!editor.files.generated_dirty);
-    editor.save_project_now(&egui::Context::default());
+    editor.save_project_now();
     assert_eq!(editor.files.file_modal, Some(FileModalMode::SaveAs));
     assert_eq!(editor.files.file_path_input, "import.json");
 }

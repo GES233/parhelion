@@ -17,9 +17,9 @@ impl Editor {
             .unwrap_or_default()
     }
 
-    pub(super) fn execute_split_at(&mut self, note: &NoteView, at_tick: u64, ctx: &egui::Context) {
+    pub(super) fn execute_split_at(&mut self, note: &NoteView, at_tick: u64, _ctx: &egui::Context) {
         if at_tick <= note.start_tick || at_tick >= note.end_tick {
-            self.flash("切分点必须严格在音符内部", StatusKind::Warn, ctx);
+            self.flash("切分点必须严格在音符内部", StatusKind::Warn);
             return;
         }
         let new_id = match self
@@ -29,7 +29,7 @@ impl Editor {
         {
             Ok(id) => id,
             Err(e) => {
-                self.flash(app_error_zh(&e), StatusKind::Error, ctx);
+                self.flash(app_error_zh(&e), StatusKind::Error);
                 return;
             }
         };
@@ -41,7 +41,6 @@ impl Editor {
                 at_tick,
             },
             "拆分音符".to_owned(),
-            ctx,
         );
     }
 
@@ -52,7 +51,7 @@ impl Editor {
         roll_top: f32,
         row_h: f32,
         track_notes: &[NoteView],
-        ctx: &egui::Context,
+        _ctx: &egui::Context,
     ) {
         let raw_tick = (geom.x_to_tick(pos.x).max(0.0) / self.view.snap as f64).floor()
             * self.view.snap as f64;
@@ -68,14 +67,13 @@ impl Editor {
                     self.flash(
                         "该位置已有音符；可拖动已有音符横移，或换一个空白位置双击",
                         StatusKind::Warn,
-                        ctx,
                     );
                     return;
                 }
             }
         }
         if end_tick <= start_tick {
-            self.flash("空白间隙太小，放不下新音符", StatusKind::Warn, ctx);
+            self.flash("空白间隙太小，放不下新音符", StatusKind::Warn);
             return;
         }
         let id = match self
@@ -85,7 +83,7 @@ impl Editor {
         {
             Ok(id) => id,
             Err(e) => {
-                self.flash(app_error_zh(&e), StatusKind::Error, ctx);
+                self.flash(app_error_zh(&e), StatusKind::Error);
                 return;
             }
         };
@@ -112,7 +110,7 @@ impl Editor {
                 focus_set: false,
             });
         }
-        self.report_edit(result, "已插入音符 · 直接输入歌词后回车", ctx);
+        self.report_edit(result, "已插入音符 · 直接输入歌词后回车");
     }
 
     pub(super) fn handle_roll_scroll_and_zoom(
@@ -276,7 +274,6 @@ impl Editor {
             self.report_edit(
                 result,
                 format!("歌词已改为「{}」（1 步记录）", inline.text.trim()),
-                ctx,
             );
             if ok {
                 self.editing.draft = self.make_draft(&inline.track_id, &note.id);

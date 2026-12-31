@@ -1,3 +1,5 @@
+//! 供后台交互回放 ack 使用的只读 UI 几何与状态投影。
+
 use crate::*;
 
 fn pin_model_json(pin: &parhelion_app::PinView) -> Option<serde_json::Value> {

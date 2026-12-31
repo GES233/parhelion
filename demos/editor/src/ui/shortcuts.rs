@@ -1,3 +1,5 @@
+//! 桌面端全局快捷键映射（egui 输入层）。
+
 use crate::*;
 
 impl Editor {
@@ -22,22 +24,22 @@ impl Editor {
         let shift = ctx.input(|i| i.modifiers.shift);
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
             if shift {
-                self.redo(ctx);
+                self.redo();
             } else {
-                self.undo(ctx);
+                self.undo();
             }
             return;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)) {
-            self.redo(ctx);
+            self.redo();
             return;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
-            self.save_project_now(ctx);
+            self.save_project_now();
             return;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
-            self.toggle_playback(ctx);
+            self.toggle_playback();
             return;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -66,19 +68,19 @@ impl Editor {
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::S)) {
             self.panels.tool = ToolMode::Split;
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::M)) {
-            self.merge_selection_or_next(ctx);
+            self.merge_selection_or_next();
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
             || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace))
         {
-            self.delete_selected(ctx);
+            self.delete_selected();
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
-            self.nudge_selected(-(self.view.snap as i64), 0, ctx);
+            self.nudge_selected(-(self.view.snap as i64), 0);
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) {
-            self.nudge_selected(self.view.snap as i64, 0, ctx);
+            self.nudge_selected(self.view.snap as i64, 0);
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
-            self.nudge_selected(0, 1, ctx);
+            self.nudge_selected(0, 1);
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
-            self.nudge_selected(0, -1, ctx);
+            self.nudge_selected(0, -1);
         }
     }
 }

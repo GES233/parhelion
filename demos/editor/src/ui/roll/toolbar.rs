@@ -8,7 +8,7 @@ impl Editor {
         rect: Rect,
         pin: parhelion_app::HistoryPin,
         snap: &SessionSnapshot,
-        ctx: &egui::Context,
+        _ctx: &egui::Context,
     ) {
         let _ = snap;
         ui.painter().rect_filled(
@@ -77,11 +77,16 @@ impl Editor {
                 self.displayed_pin = self.controller.session.history_pin();
                 self.sync_after_history_change();
             }
-            self.report_edit(result, "已跳到所选历史版本继续编辑（未新增历史边）", ctx);
+            self.report_edit(result, "已跳到所选历史版本继续编辑（未新增历史边）");
         }
     }
 
-    pub(super) fn draw_roll_toolbar(&mut self, ui: &mut egui::Ui, rect: Rect, ctx: &egui::Context) {
+    pub(super) fn draw_roll_toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        _ctx: &egui::Context,
+    ) {
         ui.painter().rect_filled(rect, 0.0, PANEL_BG);
         ui.painter().line_segment(
             [
@@ -157,7 +162,7 @@ impl Editor {
             .on_hover_text("在选中音符中点直接拆分；若会导致手调暂停发声才先出预检");
             self.ui_hit_rects.insert("split_btn".to_owned(), rs.rect);
             if rs.clicked() {
-                self.split_selected_midpoint(ctx);
+                self.split_selected_midpoint();
             }
             let rm = small_button(
                 &mut row,
@@ -167,7 +172,7 @@ impl Editor {
             .on_hover_text("合并所选相邻音符；单选时与下一相邻音符合并（M）。仅影响发声时才先预检");
             self.ui_hit_rects.insert("merge_btn".to_owned(), rm.rect);
             if rm.clicked() {
-                self.merge_selection_or_next(ctx);
+                self.merge_selection_or_next();
             }
         }
 
@@ -272,7 +277,7 @@ impl Editor {
         &mut self,
         ui: &mut egui::Ui,
         rect: Rect,
-        ctx: &egui::Context,
+        _ctx: &egui::Context,
     ) {
         let Some(pending) = &self.editing.pending_gesture else {
             return;
@@ -368,7 +373,7 @@ impl Editor {
         self.ui_hit_rects
             .insert("preflight_confirm".to_owned(), rc.rect);
         if rc.clicked() {
-            self.confirm_pending_gesture(ctx);
+            self.confirm_pending_gesture();
         }
         let rx = small_button(&mut row, "取消", true);
         self.ui_hit_rects
@@ -383,7 +388,7 @@ impl Editor {
         ui: &mut egui::Ui,
         rect: Rect,
         geom: &TimelineGeom,
-        ctx: &egui::Context,
+        _ctx: &egui::Context,
         snap: &SessionSnapshot,
     ) {
         let painter = ui.painter().clone();
@@ -576,7 +581,7 @@ impl Editor {
             if self.playback.player.state() != PlaybackState::Idle {
                 self.playback.player.stop();
                 self.playback.was_playing = false;
-                self.toggle_playback(ctx);
+                self.toggle_playback();
             }
         }
 

@@ -121,10 +121,9 @@ impl Editor {
                     self.flash(
                         "已导入 MIDI，请另存为 JSON 工程".to_owned(),
                         StatusKind::Good,
-                        ctx,
                     );
                 }
-                Err(error) => self.flash(error, StatusKind::Error, ctx),
+                Err(error) => self.flash(error, StatusKind::Error),
             }
         }
     }

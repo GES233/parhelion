@@ -1,17 +1,6 @@
 use crate::note_strip::{NoteStrip, StripNote, TickSpan};
 use crate::*;
 
-pub(crate) struct TrackDialog {
-    pin: HistoryPin,
-    id: String,
-    original: String,
-    name: String,
-    note_count: usize,
-    can_delete: bool,
-    deleting: bool,
-    focus: bool,
-}
-
 impl Editor {
     pub(crate) fn draw_track_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut dialog) = self.editing.track_dialog.take() else {
@@ -87,14 +76,14 @@ impl Editor {
                 .controller
                 .session
                 .remove_vocal_track(dialog.pin, &dialog.id);
-            self.report_edit(result, "已删除声乐轨 · 可撤销", ctx);
+            self.report_edit(result, "已删除声乐轨 · 可撤销");
         } else {
             let result = self.controller.session.rename_vocal_track(
                 dialog.pin,
                 &dialog.id,
                 Some(dialog.name.trim().to_owned()),
             );
-            self.report_edit(result, "已重命名声乐轨", ctx);
+            self.report_edit(result, "已重命名声乐轨");
         }
     }
 
@@ -150,7 +139,7 @@ impl Editor {
                             self.editing.draft = None;
                             self.sync_after_history_change();
                         }
-                        self.report_edit(result, "已添加声乐轨", ctx);
+                        self.report_edit(result, "已添加声乐轨");
                     }
                 });
             });
@@ -290,7 +279,7 @@ impl Editor {
                                     .collect();
                                 format!("独奏模式：只试听 {}", names.join("、"))
                             };
-                            self.flash(msg, StatusKind::Info, ctx);
+                            self.flash(msg, StatusKind::Info);
                             if self.playback.player.state() != PlaybackState::Idle {
                                 let resume = self
                                     .playhead_tick()
@@ -299,7 +288,7 @@ impl Editor {
                                 self.playback.player.stop();
                                 self.playback.was_playing = false;
                                 self.playback.cursor_tick = resume;
-                                self.toggle_playback(ctx);
+                                self.toggle_playback();
                             }
                         }
                         solo_resp.on_hover_text(if is_solo {
@@ -493,7 +482,7 @@ mod tests {
         let ctx = egui::Context::default();
         theme::configure(&ctx);
         let mut editor = Editor::with_audio_mode(true);
-        editor.load_scene(crate::DemoScene::Studio, &ctx);
+        editor.load_scene(crate::DemoScene::Studio);
         click(&mut editor, &ctx, "track_edit_0");
         assert!(!editor.ui_hit_rects.contains_key("scene_card_0"));
         editor.editing.track_dialog.as_mut().unwrap().name = "独唱".into();
@@ -511,7 +500,7 @@ mod tests {
         click(&mut editor, &ctx, "track_delete");
         assert!(!editor.editing.track_dialog.as_ref().unwrap().deleting);
         editor.editing.track_dialog = None;
-        editor.undo(&ctx);
+        editor.undo();
         assert_eq!(editor.controller.session.snapshot().tracks, renamed.tracks);
     }
 }
