@@ -150,6 +150,15 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   标量通道，因此自定义泳道右上角与 Inspector 自定义卡会显示中性提示「当前引擎不消费 · 手调保留」，而 `PinStatus` 与
   `lowered_curve` 照常工作（`Effective` 只代表内核 lowering 准入，不代表模型已消费），不为演示伪造影响 PCM 的假控制。
 
+- **图接缝槽位 `delivery` 与内置手调交付**：`DagSpec.seam` 的槽位可额外声明宿主扩展
+  `"delivery": { "kind": "pitch_offsets" | "score_pitches" | "duration_overrides", "stage": "..." }`（不进内核 `SeamInputSlot`）。
+  校验要求 `stage` 存在且 kind 匹配（`pitch_offsets`/`score_pitches` → `chimera.pitch_pins`，`duration_overrides` → `chimera.duration_pins`），
+  且槽 `value_schema` 与 kind 规范 schema 一致。默认 Chimera 模板 `ChimeraAdapter::dag_spec()` 仍未声明 seam（`seam: None`）；需显式启用时用
+  `ChimeraAdapter::seam_dag_spec()` 或经 `Edit::Seam` / `SessionController::edit_graph` 给图 revision 加 `seam`。接缝轨道的试听
+  `build_track_jobs` 只把 `project_seam_delivery` 判定为 `Delivered` 的内置桶送进 `RenderJob`（送入 `Controls` 触发对应 DAG 节点重算并改变 PCM）；
+  槽位无 `delivery`（`NoDeliveryTarget`）时即使 pin `Effective` 也不注入图。普通 `seam=None` 轨道仍按 `job_for_track` 交付全部 `lowered_*`。
+  自定义曲线 `ValuePoints` 本轮仍只画线，除非未来接入真实消费节点。
+
 ## 快捷键
 
 `V` 选择、`B` 手绘音高、`S` 拆分工具（点选切点，不与轨道独奏冲突）、`M` 合并相邻音符、

@@ -103,6 +103,7 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 `SessionController::bind_track_seam` 要求目标图声明 seam 且 `check_compatibility` 通过才落边；单独 `set_generation_graph`/`edit_graph`/
 `replace_template` 允许在接缝不兼容时保留存量 `TrackSeam`/pin 落 1 条边，`inspect_pins`/`inspect_pins_at` 按单 channel 规则区分全局/局部失配
 （`SeamIncompatible(Vec<SeamIssue>)`、`SeamSchemaUnavailable`、`SeamChannelUnrouted`）返回非致命报告，健康路由仍生效，`upsert_pins` 对失配目标渠道在提交前拒绝。
+S1 已落地：图槽位可选宿主扩展 `delivery`（不进内核）驱动内置手调桶经 `project_seam_delivery` 送入 Chimera DAG 消费节点并改变 PCM（`NoDeliveryTarget` 时即使 `Effective` 也不注入），共享单渠道解析公开为 `parhelion_app::resolve_seam_channel_source`；投影缓存 key 纳入图引用与解析出的 seam schema 并在失效时联动 `curves`/`receipt`；打开工程改为在 `refresh_caches` 前先装好图档案。
 
 未完成工作：
 

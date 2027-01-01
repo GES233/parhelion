@@ -8,15 +8,34 @@ impl EditorApp {
         path: String,
         saved: bool,
     ) {
+        self.install_project_with_graphs(
+            session,
+            track,
+            path,
+            saved,
+            project::TrackGraphs::default(),
+            project::generated::GeneratedArchive::default(),
+        );
+    }
+
+    pub(crate) fn install_project_with_graphs(
+        &mut self,
+        session: SvsSession,
+        track: String,
+        path: String,
+        saved: bool,
+        track_graphs: project::TrackGraphs,
+        generated: project::generated::GeneratedArchive,
+    ) {
         self.playback.player.clear_project();
-        self.files.generated = project::generated::GeneratedArchive::default();
+        self.files.generated = generated;
         self.files.generated_dirty = false;
         self.reset_transient_session_state();
         self.controller.session = session;
         if let Err(error) = self.restore_custom_curve_channels() {
             self.set_status(error, StatusKind::Error);
         }
-        self.controller.track_graphs.clear();
+        self.controller.track_graphs = track_graphs;
         self.displayed_pin = self.controller.session.history_pin();
         self.editing = EditingState {
             track,
@@ -120,14 +139,14 @@ impl EditorApp {
             Ok(loaded) => {
                 self.playback.voice_body = loaded.voice_body;
                 self.playback.pitch_engine = loaded.pitch_engine;
-                self.install_project(
+                self.install_project_with_graphs(
                     loaded.session,
                     loaded.initial_track,
                     self.files.file_path_input.trim().to_owned(),
                     true,
+                    loaded.graphs,
+                    loaded.generated,
                 );
-                self.controller.track_graphs = loaded.graphs;
-                self.files.generated = loaded.generated;
                 let extra =
                     if let Some(count) = loaded.non_effective_pins.filter(|count| *count > 0) {
                         format!(" · {} 处手调保持原冲突状态待处理", count)

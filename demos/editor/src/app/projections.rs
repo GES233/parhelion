@@ -67,14 +67,32 @@ impl EditorApp {
         })
     }
 
+    fn track_graph_cache_key(
+        &self,
+        track: Option<&parhelion_app::TrackView>,
+    ) -> crate::app::state::GraphCacheKey {
+        let Some(track) = track else {
+            return (None, None);
+        };
+        let seam = self
+            .controller
+            .graph_for(track)
+            .ok()
+            .flatten()
+            .and_then(|graph| graph.spec().seam.clone());
+        (track.generation_graph, seam)
+    }
+
     pub fn view_check_report(&self) -> parhelion_app::PinCheckReport {
-        if let Some((pin, _)) = &self.preview_node {
+        if let Some((pin, snap)) = &self.preview_node {
             let current_pin = self.controller.session.history_pin();
-            if let Some((cached_pin, cached_current, cached_track, report)) =
+            let graph_key = self.track_graph_cache_key(snap.track(&self.editing.track));
+            if let Some((cached_pin, cached_current, cached_track, cached_graph, report)) =
                 &self.cache.preview_check
                 && cached_pin == pin
                 && cached_current == &current_pin
                 && cached_track == &self.editing.track
+                && cached_graph == &graph_key
             {
                 return report.clone();
             }
@@ -101,7 +119,7 @@ impl EditorApp {
                 .cache
                 .score_cache_key
                 .as_ref()
-                .is_some_and(|(_, t)| t == &self.editing.track)
+                .is_some_and(|(_, t, _)| t == &self.editing.track)
         {
             return check.clone();
         }
@@ -177,7 +195,12 @@ impl EditorApp {
                 .voice_body_for(track, self.playback.voice_body);
             self.playback.voice_body = body;
         }
-        let score_key = (snapshot.history_pin, self.editing.track.clone());
+        let graph_key = self.track_graph_cache_key(snapshot.track(&self.editing.track));
+        let score_key = (
+            snapshot.history_pin,
+            self.editing.track.clone(),
+            graph_key.clone(),
+        );
         if self.cache.score_cache_key.as_ref() != Some(&score_key) {
             let host = self.pin_host();
             self.cache.check_cache = self
@@ -189,17 +212,26 @@ impl EditorApp {
             if let Some(track) = snapshot.track(&self.editing.track) {
                 self.cache.phoneme_cache = phonetics::note_tokens_by_id(&track.notes);
             }
+            self.cache.curve_cache_key = None;
+            self.cache.receipt_key = None;
             self.cache.score_cache_key = Some(score_key);
         }
 
-        let preview_key = self
-            .preview_node
-            .as_ref()
-            .map(|(pin, _)| (*pin, snapshot.history_pin, self.editing.track.clone()));
-        if let Some((pin, current_pin, track_id)) = &preview_key {
+        let preview_key = self.preview_node.as_ref().map(|(pin, snap)| {
+            (
+                *pin,
+                snapshot.history_pin,
+                self.editing.track.clone(),
+                self.track_graph_cache_key(snap.track(&self.editing.track)),
+            )
+        });
+        if let Some((pin, current_pin, track_id, graph_key)) = &preview_key {
             let fresh = self.cache.preview_check.as_ref().is_some_and(
-                |(cached_pin, cached_current, cached_track, _)| {
-                    cached_pin == pin && cached_current == current_pin && cached_track == track_id
+                |(cached_pin, cached_current, cached_track, cached_graph, _)| {
+                    cached_pin == pin
+                        && cached_current == current_pin
+                        && cached_track == track_id
+                        && cached_graph == graph_key
                 },
             );
             if !fresh {
@@ -208,7 +240,13 @@ impl EditorApp {
                     .session
                     .inspect_pins_at(*pin, track_id, &self.pin_host())
                     .unwrap_or_default();
-                self.cache.preview_check = Some((*pin, *current_pin, track_id.clone(), report));
+                self.cache.preview_check = Some((
+                    *pin,
+                    *current_pin,
+                    track_id.clone(),
+                    graph_key.clone(),
+                    report,
+                ));
             }
         } else {
             self.cache.preview_check = None;

@@ -59,6 +59,14 @@ impl SessionController {
         self.edit_graph(expected, id, edits)
     }
 
+    pub(crate) fn seam_spec_for_ref(
+        &self,
+        track_id: &str,
+        reference: Option<parhelion_app::GenerationGraphRef>,
+    ) -> Option<&crate::adapter::SeamSchemaSpec> {
+        resolve_seam_spec_in(&self.track_graphs, track_id, reference)
+    }
+
     /// 按快照轨道记录的 `(track_id, generation_graph)` 解析当时图声明的 `SeamSchema`。
     /// `None` 引用与 `graph_for` 一致解析到轨道图档案的 revision 0；找不到图或图未声明 seam 返回 `None`。
     #[allow(dead_code)]
@@ -68,6 +76,21 @@ impl SessionController {
         reference: Option<parhelion_app::GenerationGraphRef>,
     ) -> Option<parhelion::seam::SeamSchema> {
         resolve_seam_schema_in(&self.track_graphs, track_id, reference)
+    }
+
+    /// 按轨道 `seam` 与该快照 `graph_for(track)` 的 `DagSpec.seam` 计算内置手调交付投影（只读纯查询）。
+    pub(crate) fn seam_delivery_projection(
+        &self,
+        track: &TrackView,
+        check: &parhelion_app::PinCheckReport,
+    ) -> crate::adapter::SeamDeliveryProjection {
+        if let Some(track_seam) = &track.seam
+            && let Ok(Some(graph)) = self.graph_for(track)
+            && let Some(seam_spec) = &graph.spec().seam
+        {
+            return crate::adapter::project_seam_delivery(track_seam, seam_spec, check);
+        }
+        crate::adapter::SeamDeliveryProjection::default()
     }
 
     /// 绑定/解绑轨道接缝与生成图引用：兼容时一次落一条历史边，预检失败不修改会话或图档案。
@@ -80,18 +103,33 @@ impl SessionController {
         target_graph: Option<parhelion_app::GenerationGraphRef>,
     ) -> Result<EditOutcome, AppError> {
         if let Some(seam) = &target_seam {
-            let schema = self
-                .seam_schema_for_ref(track_id, target_graph)
+            let seam_spec = self
+                .seam_spec_for_ref(track_id, target_graph)
                 .ok_or_else(|| {
                     AppError::Rejected(format!(
                         "轨道 {track_id} 目标图未声明 seam 或图引用无法解析，拒绝绑定接缝"
                     ))
                 })?;
-            let issues = parhelion::seam::check_compatibility(seam, &schema);
+            let issues = parhelion::seam::check_compatibility(seam, &seam_spec.to_kernel());
             if !issues.is_empty() {
                 return Err(AppError::Rejected(format!(
                     "接缝声明与目标图 seam schema 不兼容: {issues:?}"
                 )));
+            }
+            for (channel, target) in &seam.routes {
+                if let Some(delivery) = seam_spec
+                    .inputs
+                    .iter()
+                    .find(|slot| &slot.name == target)
+                    .and_then(|slot| slot.delivery.as_ref())
+                    && delivery.kind.expected_channel() != channel.as_str()
+                {
+                    return Err(AppError::Rejected(format!(
+                        "接缝通道 {channel} 映射到内置交付槽 {target}（{:?}），预期通道 {}",
+                        delivery.kind,
+                        delivery.kind.expected_channel()
+                    )));
+                }
             }
         }
         self.session
@@ -281,18 +319,26 @@ impl SessionController {
     }
 }
 
-pub(crate) fn resolve_seam_schema_in(
-    graphs: &crate::project::TrackGraphs,
+pub(crate) fn resolve_seam_spec_in<'a>(
+    graphs: &'a crate::project::TrackGraphs,
     track_id: &str,
     reference: Option<parhelion_app::GenerationGraphRef>,
-) -> Option<parhelion::seam::SeamSchema> {
+) -> Option<&'a crate::adapter::SeamSchemaSpec> {
     let archive = graphs.get(track_id)?;
     let reference = reference.unwrap_or(parhelion_app::GenerationGraphRef {
         graph_id: archive.reference().graph_id,
         revision: 0,
     });
     let instance = archive.resolve(reference).ok()?;
-    instance.spec().seam.as_ref().map(|seam| seam.to_kernel())
+    instance.spec().seam.as_ref()
+}
+
+pub(crate) fn resolve_seam_schema_in(
+    graphs: &crate::project::TrackGraphs,
+    track_id: &str,
+    reference: Option<parhelion_app::GenerationGraphRef>,
+) -> Option<parhelion::seam::SeamSchema> {
+    resolve_seam_spec_in(graphs, track_id, reference).map(|seam| seam.to_kernel())
 }
 
 #[cfg(test)]

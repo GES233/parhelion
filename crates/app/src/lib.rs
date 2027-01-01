@@ -27,7 +27,7 @@ pub use pins::{
     PinDraft, PinHost, PinIssueReason, PinIssueView, PinKind, PinStatus, PinUpsert, PinView,
     RepatchAction, RepatchItemView, RepatchOutcome, RepatchPreview, SeamSchemaForFn,
     SourcePhonemeProbeFn, SourcePhonologyFn, TrackPhonemeProbe, TrackPhonemeProbeFn,
-    note_member_index,
+    note_member_index, resolve_seam_channel_source,
 };
 pub use score_edit::{
     GesturePreview, GestureRequest, HistoryNodeView, InitialTrack, NoteAddress, NoteRetime,

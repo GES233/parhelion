@@ -1440,3 +1440,50 @@ fn repatch_rejects_incompatible_target_and_allows_healthy_target_without_wrong_s
         "version 失配下绝不重签 pin"
     );
 }
+
+
+#[test]
+fn public_resolve_seam_channel_source_matches_single_channel_rules() {
+    use parhelion_app::resolve_seam_channel_source;
+
+    let mut schema = default_schema();
+    schema.inputs.push(slot("required_idle", "dur/v1", None));
+    schema.inputs.last_mut().unwrap().required = true;
+    let seam = track_seam(&[("duration", "dur_in"), ("pitch", "pitch_b")]);
+
+    assert_eq!(
+        resolve_seam_channel_source(&seam, &schema, "duration"),
+        Ok(Some("srcA".to_owned())),
+        "MissingRequiredSlot 不阻断健康路由 channel"
+    );
+    assert_eq!(
+        resolve_seam_channel_source(&seam, &schema, "pitch"),
+        Ok(Some("srcB".to_owned()))
+    );
+    assert_eq!(
+        resolve_seam_channel_source(&seam, &schema, "pitch_offset"),
+        Err(PinIssueReason::SeamChannelUnrouted(
+            "pitch_offset".to_owned()
+        ))
+    );
+
+    let mut unknown_target = seam.clone();
+    unknown_target
+        .routes
+        .push(("pitch_offset".into(), "no_slot".into()));
+    unknown_target.channels.push(ChannelDecl {
+        id: "pitch_offset".into(),
+        value_schema: "pitch/v1".into(),
+    });
+    assert!(matches!(
+        resolve_seam_channel_source(&unknown_target, &schema, "pitch_offset"),
+        Err(PinIssueReason::SeamIncompatible(_))
+    ));
+
+    let mut wrong_vs = seam.clone();
+    wrong_vs.channels[0].value_schema = "other/v9".into();
+    assert!(matches!(
+        resolve_seam_channel_source(&wrong_vs, &schema, "duration"),
+        Err(PinIssueReason::SeamIncompatible(_))
+    ));
+}

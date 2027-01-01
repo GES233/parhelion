@@ -53,6 +53,46 @@ impl ChimeraAdapter {
             _ => PitchEngineKind::Portamento,
         }
     }
+
+    /// 显式声明接缝与内置手调交付槽的 Chimera 八节点图；`dag_spec()` 本身仍保持 `seam: None`。
+    pub fn seam_dag_spec(&self) -> DagSpec {
+        use crate::adapter::{
+            SeamDeliveryKind, SeamDeliverySpec, SeamInputSlotSpec, SeamSchemaSpec,
+        };
+        let slot = |name: &str, kind: SeamDeliveryKind, stage: &str| SeamInputSlotSpec {
+            name: name.into(),
+            value_schema: kind.expected_value_schema(),
+            required: false,
+            source: None,
+            delivery: Some(SeamDeliverySpec {
+                kind,
+                stage: stage.into(),
+            }),
+        };
+        let mut spec = self.dag_spec();
+        spec.seam = Some(SeamSchemaSpec {
+            id: "chimera.main.seam".into(),
+            version: 1,
+            inputs: vec![
+                slot(
+                    "pitch_offset_in",
+                    SeamDeliveryKind::PitchOffsets,
+                    "pitch_pins",
+                ),
+                slot(
+                    "score_pitch_in",
+                    SeamDeliveryKind::ScorePitches,
+                    "pitch_pins",
+                ),
+                slot(
+                    "duration_in",
+                    SeamDeliveryKind::DurationOverrides,
+                    "duration_pins",
+                ),
+            ],
+        });
+        spec
+    }
 }
 
 impl AcousticAdapter for ChimeraAdapter {

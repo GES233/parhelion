@@ -174,7 +174,9 @@ fn demo() -> Result<(), parhelion_app::AppError> {
   `seam_schema_for_ref(track_id, target_graph)` 解析到目标图的 `DagSpec.seam` 且内核 `check_compatibility` 返回空列表才调用
   `session.bind_track_seam`；目标图 `seam: None`、图引用不可解析或存在任何 `SeamIssue`（id/version 不符、未知槽、
   `valueSchema` 不符、缺 required 槽等）一律返回 `Err(AppError::Rejected)`——0 条历史边，`history_pin`、session 快照与
-  `track_graphs` 全部不变。`target_seam = None`（显式解绑）允许通过，不要求目标图声明 seam。
+  `track_graphs` 全部不变。此外，若目标槽在宿主 `SeamSchemaSpec` 中带 `delivery: Some(d)`，还要求 route 的 channel 等于
+  `d.kind.expected_channel()`（见「图槽位 delivery 与内置手调交付」小节），否则同样 `Rejected` 零边。`target_seam = None`
+  （显式解绑）允许通过，不要求目标图声明 seam。
 - 单独换图/换适配器：`SvsSession::set_generation_graph`、`SessionController::edit_graph`、`replace_template` 不做接缝兼容性拦截，
   也不改写 `TrackSeam`/`routes`/pin `base_digest`；图编辑本身合法即落 1 条边（label `"SetGenerationGraph"`）。
 
@@ -187,7 +189,9 @@ fn demo() -> Result<(), parhelion_app::AppError> {
   拿不到候选 schema（缺回调、返回 `None`）时返回 `Ok(report)`：全部 pin `NeedsReview` + `PinIssueReason::SeamSchemaUnavailable(msg)`，
   `track_passed=false`、无 lowering。
 - **单 channel 判定**：用 `seam::check_compatibility(track_seam, &schema)` 一次取得完整非短路 `all_issues`，再用共享纯函数
-  对每个 channel 判定（`inspect_pins` 与 `upsert_pins` 共用同一判定函数，口径一致）：
+  对每个 channel 判定（`inspect_pins` 与 `upsert_pins` 共用同一私有判定函数，口径一致；外部纯查询可调公开函数
+  `parhelion_app::resolve_seam_channel_source(track_seam, &schema, channel)`，内部同样先算 `check_compatibility`，
+  `Ok(source)` 只表示该 channel 路由与槽契约兼容并给出来源命名空间，不代表每笔 pin 都 `Effective`）：
   * **未声明 / 未接线**：channel 不在 `track_seam.channels` 中或没有对应 route -> `PinIssueReason::SeamChannelUnrouted(channel)`，
     pin 非生效（`NeedsReview`），不进 probe/adjudicate/lowering（即使全局 schema 失配也优先按此报未声明渠道）。
   * **全局阻断 issue（仅阻断已声明的受管 pin）**：`SchemaIdMismatch`、`SchemaVersionMismatch`、`EmptyTrackSchemaId`、
@@ -228,8 +232,48 @@ fn demo() -> Result<(), parhelion_app::AppError> {
 - **持久恢复**：`TrackSeam` 存于 `SvsExtras.seam`，随 `archive()` / `SessionArchive`（以及宿主工程 JSON 的 `SvsExtras` 编解码）持久化；
   `SvsSession::from_archive` 不需要 `PinHost`，不重签、不调用声库或 probe，恢复后传入含接缝端口的 `PinHost` 即得到一致检查。
 - **编辑器图声明与 schema 解析**：`DagSpec.seam` 声明图的 `SeamSchemaSpec`（serde 镜像，`None` 时 JSON 不含该键，Chimera 默认 8 节点
-  模板不声明 seam）；宿主经 `Edit::Seam` 或图模板 revision 持久化到 `GraphArchive`。`SessionController::seam_schema_for_ref` 按快照
-  `generation_graph`（`None` 时同 `graph_for` 解析到轨道档案 revision 0）解析 schema。
+  模板 `ChimeraAdapter::dag_spec()` 不声明 seam）；宿主经 `Edit::Seam` 或图模板 revision 持久化到 `GraphArchive`。
+  `SessionController::seam_schema_for_ref` 按快照 `generation_graph`（`None` 时同 `graph_for` 解析到轨道档案 revision 0）解析 schema。
+
+#### 图槽位 `delivery` 与内置手调交付（宿主图扩展）
+
+- **`delivery` JSON 形状与内核边界**：宿主镜像 `SeamInputSlotSpec` 增加可选字段
+  `#[serde(default, skip_serializing_if = "Option::is_none")] delivery: Option<SeamDeliverySpec>`；`delivery` 是
+  `{ "kind": "pitch_offsets" | "score_pitches" | "duration_overrides", "stage": "<stage id>" }`（`kind` 为 snake_case，
+  `SeamDeliverySpec` 同样 `deny_unknown_fields`），无 `delivery` 时 JSON 不含该键。它是编辑器图 revision 上的纯数据扩展，
+  `to_kernel()` 忽略它（不进入内核 `SeamInputSlot`），`from_kernel()` 恒填 `delivery: None`（持久化真身是 `SeamSchemaSpec` serde 本身）。
+- **`DagSpec` 校验规则**（`DagSpec::validate` / `topological_order` 执行，`validate`、`instantiate`、`compile`、`GraphInstance::commit`
+  与 `edit_graph` 共用该路径）：在内核 `validate_schema` 之外逐槽检查 `slot.delivery`：
+  1. `delivery.stage` 必须存在于 `DagSpec.stages`，且该 stage 的 `kind == delivery.kind.consumer_kind()`；
+  2. `slot.value_schema` 必须等于 `delivery.kind.expected_value_schema()`（由 `PinPayload` 空 Vec 构造后 `.schema()` 得出，非手抄字符串）。
+
+  三种内置 `delivery.kind` 的固定对应关系：
+
+  | `kind`（JSON） | `expected_channel()` | `consumer_kind()` | `expected_value_schema()` |
+  | --- | --- | --- | --- |
+  | `pitch_offsets` | `pitch_offset`（`pin_channel::PITCH_OFFSET`） | `chimera.pitch_pins` | `PinPayload::PitchOffsetV2(vec![]).schema()` |
+  | `score_pitches` | `pitch`（`pin_channel::PITCH`） | `chimera.pitch_pins` | `PinPayload::ScorePitchV2(vec![]).schema()` |
+  | `duration_overrides` | `duration`（`pin_channel::DURATION`） | `chimera.duration_pins` | `PinPayload::PhonemeDurationV2(vec![]).schema()` |
+
+- **交付投影 `Effective` ≠ 送入图**：`editor-core` 纯函数
+  `project_seam_delivery(track_seam, seam_spec, check) -> SeamDeliveryProjection` 对 `track_seam.channels` 每个 channel 先用共享的
+  `resolve_seam_channel_source(track_seam, &seam_spec.to_kernel(), channel)` 判路由兼容（不兼容或缺声明/缺接线 -> `Incompatible`），
+  兼容则看目标槽 `delivery`：无 `delivery` 为 `NoDeliveryTarget`（pin 内核可能仍 `Effective`、lowering 桶非空，但不注入图）；
+  有 `delivery` 且 `delivery.kind.expected_channel() == channel` 为 `Delivered` 并复制对应 `check.lowered_*` 桶；其余错配（如自定义 channel
+  配内置 delivery）为 `Incompatible` 不注入。结果 `SeamDeliveryProjection` 含 `pitch_offsets`、`score_pitches`、
+  `duration_overrides` 与逐渠道状态表 `channels: BTreeMap<String, SeamChannelDelivery>`。自定义曲线 `ValuePoints` 桶不由此投影消费。
+- **`RenderJob` 接法（`EditorApp::build_track_jobs`）**：非 `base_only` 时，普通 `tr.seam == None` 轨道 100% 保持 `job_for_track`
+  原行为（直接带全部 `lowered_*`）；`tr.seam == Some(_)` 且当前 `graph.spec().seam == Some(seam_spec)` 时用 `project_seam_delivery`
+  的三个输出字段**替换** `job_for_track` 塞入的全部手调字段；若轨道绑了 `TrackSeam` 但图 `spec().seam == None`，三个手调字段保持空
+  （绝不 fallback 注入默认手调）。`base_only` 路径手调仍全空，且各路径 `job.graph` 均照常设置。Chimera 算子侧继续经 `Controls`
+  上下文参与 `PipelineCache` 匹配：`pitch_offsets`/`score_pitches` 驱动 `pitch_pins` 节点、`duration_overrides` 驱动 `duration_pins`
+  节点重算并改变 PCM，无需端口覆盖或改 `compile`。启用内置交付可显式使用 `ChimeraAdapter::seam_dag_spec()`（八节点基础克隆 +
+  `chimera.main.seam@1` 三个 `delivery` 槽，槽 `source` 均为 `None` 先用轨道默认 phonology）。
+- **投影缓存与打开工程顺序**：编辑器 `score_cache_key` 为 `(history_pin, track_id, (generation_graph, 当前解析的 Option<SeamSchemaSpec>))`，
+  即使历史 pin 与图引用不变但宿主替换了图档案内容导致解析出的 `seam` 声明变化也会重算 `check_cache`；重算时同时清空
+  `curve_cache_key` 与 `receipt_key` 使 `curves`/`token_dur_map` 与 `receipt_plan` 同步刷新。`preview_check` 的 key 也纳入预览快照中该轨的
+  `(generation_graph, seam_spec)`，`view_check_report` 同样校验该 key。`load_project_now` 经 `install_project_with_graphs` 在
+  `refresh_caches()` 之前装入 `loaded.graphs` 与 `loaded.generated`，避免先按空图档案算缓存后补图；不产生额外历史边。
 
 ## 历史视图与游标语义
 

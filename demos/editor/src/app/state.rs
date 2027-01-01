@@ -113,9 +113,14 @@ impl Playback {
     }
 }
 
+pub(crate) type GraphCacheKey = (
+    Option<parhelion_app::GenerationGraphRef>,
+    Option<crate::adapter::SeamSchemaSpec>,
+);
+
 pub(crate) struct ProjectionCache {
     pub history: roll::HistoryTree,
-    pub score_cache_key: Option<(HistoryPin, String)>,
+    pub score_cache_key: Option<(HistoryPin, String, GraphCacheKey)>,
     pub check_cache: Option<parhelion_app::PinCheckReport>,
     pub phoneme_cache: HashMap<String, Vec<PhonemeToken>>,
     pub curve_cache_key: Option<(
@@ -134,6 +139,7 @@ pub(crate) struct ProjectionCache {
         HistoryPin,
         HistoryPin,
         String,
+        GraphCacheKey,
         parhelion_app::PinCheckReport,
     )>,
 }

@@ -870,3 +870,383 @@ fn non_chimera_g2p_stage_executes_via_adapter_registry_without_central_match() {
         .is_err()
     );
 }
+
+fn seam_delivery_fixture(
+    track_seam: &parhelion::seam::TrackSeam,
+    seam_spec: &crate::adapter::SeamSchemaSpec,
+) -> (
+    parhelion_app::SvsSession,
+    parhelion_app::PinCheckReport,
+    RenderJob,
+) {
+    use parhelion_app::{GenerationGraphRef, LocalPoint, NewNote, PinDraft, PinHost, SvsSession};
+    use parhelion_host::pin_base_digest;
+
+    let mut session = SvsSession::new("seam-delivery-pcm", "lead", 480).unwrap();
+    for (id, start, lyric, pitch) in [
+        ("n0", 0_u64, "风", 60),
+        ("n1", 480_u64, "吹", 64),
+        ("n2", 960_u64, "过", 67),
+    ] {
+        let mut note = NewNote::new(id, start, start + 480, pitch);
+        note.content.lyric = Some(lyric.to_owned());
+        session
+            .insert_note(session.history_pin(), "lead", note)
+            .unwrap();
+    }
+    session
+        .set_track_seam(session.history_pin(), "lead", Some(track_seam.clone()))
+        .unwrap();
+
+    let kernel_schema = seam_spec.to_kernel();
+    let schema_for = move |_: &str, _: Option<GenerationGraphRef>| Some(kernel_schema.clone());
+    let mint = |seq: u64, idx: u64| format!("seam-pcm-{seq}-{idx}");
+    let host = PinHost {
+        digest: &pin_base_digest,
+        voicebank_digest: None,
+        phonology_digest: Some("ph/seam-pcm"),
+        phonemes: crate::phonetics::probe_from_per_note(&crate::phonetics::kernel_phonemes),
+        seam_schema_for: Some(&schema_for),
+        source_phonology: None,
+        source_phonemes: None,
+        mint_id: &mint,
+    };
+    session
+        .upsert_pins(
+            session.history_pin(),
+            vec![
+                parhelion_app::PinUpsert::new(
+                    "lead",
+                    "n0",
+                    PinDraft::PitchOffset(vec![
+                        LocalPoint::from_offset_milli(0, 900),
+                        LocalPoint::from_offset_milli(240, -1100),
+                    ]),
+                ),
+                parhelion_app::PinUpsert::new(
+                    "lead",
+                    "n1",
+                    PinDraft::Duration {
+                        index: 0,
+                        duration_tick: 96,
+                    },
+                ),
+            ],
+            &host,
+        )
+        .unwrap();
+
+    let check = session.inspect_pins("lead", &host).unwrap();
+    let notes = session.snapshot().track("lead").unwrap().notes.clone();
+    let dag = crate::adapter::chimera::ChimeraAdapter::new().seam_dag_spec();
+    let job = RenderJob {
+        graph: Some(dag.instantiate().unwrap()),
+        notes,
+        tpqn: 480,
+        bpm: 120.0,
+        tempo: crate::RenderTempoMap::constant(480, 120.0, 0),
+        body: VoiceBody::Female,
+        pitch_engine: PitchEngineKind::Portamento,
+        pitch_offsets: Vec::new(),
+        score_pitches: Vec::new(),
+        duration_overrides: Vec::new(),
+        start_tick: 0,
+    };
+    (session, check, job)
+}
+
+fn full_builtin_track_seam() -> parhelion::seam::TrackSeam {
+    use crate::adapter::SeamDeliveryKind;
+    use parhelion::seam::ChannelDecl;
+    parhelion::seam::TrackSeam {
+        schema_id: "chimera.main.seam".into(),
+        schema_version: 1,
+        channels: vec![
+            ChannelDecl {
+                id: "pitch_offset".into(),
+                value_schema: SeamDeliveryKind::PitchOffsets.expected_value_schema(),
+            },
+            ChannelDecl {
+                id: "duration".into(),
+                value_schema: SeamDeliveryKind::DurationOverrides.expected_value_schema(),
+            },
+        ],
+        routes: vec![
+            ("pitch_offset".into(), "pitch_offset_in".into()),
+            ("duration".into(), "duration_in".into()),
+        ],
+    }
+}
+
+#[test]
+fn chimera_seam_template_declares_delivery_and_default_template_stays_unseamed() {
+    use crate::adapter::{
+        AcousticAdapter, SeamChannelDelivery, SeamDeliveryKind, graph::Edit, project_seam_delivery,
+    };
+    let adapter = crate::adapter::chimera::ChimeraAdapter::new();
+    let default_dag = adapter.dag_spec();
+    assert!(default_dag.seam.is_none());
+    assert!(
+        serde_json::to_value(&default_dag)
+            .unwrap()
+            .get("seam")
+            .is_none()
+    );
+
+    let seam_dag = adapter.seam_dag_spec();
+    seam_dag.validate().unwrap();
+    assert_eq!(seam_dag.seam.as_ref().unwrap().id, "chimera.main.seam");
+
+    let mut instance = default_dag.instantiate().unwrap();
+    assert!(
+        instance
+            .commit(vec![Edit::Seam(seam_dag.seam.clone())])
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(instance.spec().seam, seam_dag.seam);
+
+    let mut bad_stage = seam_dag.clone();
+    bad_stage.seam.as_mut().unwrap().inputs[0]
+        .delivery
+        .as_mut()
+        .unwrap()
+        .stage = "missing_node".into();
+    assert!(bad_stage.validate().is_err());
+    assert!(bad_stage.instantiate().is_err());
+    assert!(
+        default_dag
+            .instantiate()
+            .unwrap()
+            .commit(vec![Edit::Seam(bad_stage.seam.clone())])
+            .is_err()
+    );
+
+    let mut wrong_consumer = seam_dag.clone();
+    wrong_consumer.seam.as_mut().unwrap().inputs[0]
+        .delivery
+        .as_mut()
+        .unwrap()
+        .stage = "duration_pins".into();
+    assert!(wrong_consumer.validate().is_err());
+
+    let mut wrong_schema = seam_dag.clone();
+    wrong_schema.seam.as_mut().unwrap().inputs[2].value_schema =
+        SeamDeliveryKind::PitchOffsets.expected_value_schema();
+    assert!(wrong_schema.validate().is_err());
+
+    // `project_seam_delivery` 的非内置 channel 配内置 delivery 走 Incompatible 分支（纯投影防御）
+    let mut custom_channel_seam = full_builtin_track_seam();
+    custom_channel_seam
+        .channels
+        .push(parhelion::seam::ChannelDecl {
+            id: "energy".into(),
+            value_schema: SeamDeliveryKind::PitchOffsets.expected_value_schema(),
+        });
+    custom_channel_seam
+        .routes
+        .push(("energy".into(), "score_pitch_in".into()));
+    // energy 的 value_schema 与 score_pitch_in 不同 -> Incompatible（路由不兼容）
+    let (_, check, _) =
+        seam_delivery_fixture(&full_builtin_track_seam(), seam_dag.seam.as_ref().unwrap());
+    let projection = project_seam_delivery(
+        &custom_channel_seam,
+        seam_dag.seam.as_ref().unwrap(),
+        &check,
+    );
+    assert_eq!(
+        projection.channels.get("energy"),
+        Some(&SeamChannelDelivery::Incompatible)
+    );
+}
+
+#[test]
+fn seam_delivery_controls_pcm_and_distinguishes_effective_from_delivered() {
+    use crate::adapter::{SeamChannelDelivery, SeamInputSlotSpec, project_seam_delivery};
+
+    let track_seam = full_builtin_track_seam();
+    let seam_spec = crate::adapter::chimera::ChimeraAdapter::new()
+        .seam_dag_spec()
+        .seam
+        .unwrap();
+    let (_, check, base_job) = seam_delivery_fixture(&track_seam, &seam_spec);
+    assert_eq!(
+        check.effective_count(),
+        2,
+        "两笔 pin 内核准入全部 Effective"
+    );
+    assert!(!check.lowered_pitch_offsets.is_empty());
+    assert!(!check.lowered_durations.is_empty());
+
+    let cancel = AtomicBool::new(false);
+    let base = run_pipeline(&base_job, PipelineCache::default(), &cancel).unwrap();
+    assert_eq!(base.invoked.len(), 8);
+
+    // 1. 音高交付投影 -> pitch_pins 重算并改变 PCM
+    let mut pitch_only_seam = track_seam.clone();
+    pitch_only_seam.channels.truncate(1);
+    pitch_only_seam.routes.truncate(1);
+    let pitch_proj = project_seam_delivery(&pitch_only_seam, &seam_spec, &check);
+    assert_eq!(
+        pitch_proj.channels.get("pitch_offset"),
+        Some(&SeamChannelDelivery::Delivered)
+    );
+    assert!(pitch_proj.duration_overrides.is_empty());
+    let mut pitch_job = base_job.clone();
+    pitch_job.pitch_offsets = pitch_proj.pitch_offsets;
+    let pitch_out = run_pipeline(&pitch_job, base.cache.clone(), &cancel).unwrap();
+    assert!(pitch_out.invoked.iter().any(|id| id == "pitch_pins"));
+    assert!(!pitch_out.invoked.iter().any(|id| id == "duration_pins"));
+    assert_ne!(pitch_out.samples, base.samples);
+
+    // 2. 时长交付投影 -> duration_pins 重算并改变 PCM
+    let mut dur_only_seam = track_seam.clone();
+    dur_only_seam.channels.remove(0);
+    dur_only_seam.routes.remove(0);
+    let dur_proj = project_seam_delivery(&dur_only_seam, &seam_spec, &check);
+    assert_eq!(
+        dur_proj.channels.get("duration"),
+        Some(&SeamChannelDelivery::Delivered)
+    );
+    assert!(dur_proj.pitch_offsets.is_empty());
+    assert_eq!(dur_proj.duration_overrides.len(), 1);
+    let mut dur_job = base_job.clone();
+    dur_job.duration_overrides = dur_proj.duration_overrides;
+    let dur_out = run_pipeline(&dur_job, pitch_out.cache, &cancel).unwrap();
+    assert!(dur_out.invoked.iter().any(|id| id == "duration_pins"));
+    assert_ne!(dur_out.samples, base.samples);
+
+    // 3. pin 仍 Effective 且 check.lowered_* 非空，但路由到 delivery=None 的兼容槽 -> NoDeliveryTarget，PCM 回基线
+    let mut alt_slot_spec = seam_spec.clone();
+    alt_slot_spec.inputs.push(SeamInputSlotSpec {
+        name: "pitch_offset_plain".into(),
+        value_schema: crate::adapter::SeamDeliveryKind::PitchOffsets.expected_value_schema(),
+        required: false,
+        source: None,
+        delivery: None,
+    });
+    alt_slot_spec.inputs.push(SeamInputSlotSpec {
+        name: "duration_plain".into(),
+        value_schema: crate::adapter::SeamDeliveryKind::DurationOverrides.expected_value_schema(),
+        required: false,
+        source: None,
+        delivery: None,
+    });
+
+    let mut unrouted_delivery_seam = track_seam.clone();
+    unrouted_delivery_seam.routes[0].1 = "pitch_offset_plain".into();
+    unrouted_delivery_seam.routes[1].1 = "duration_plain".into();
+    let none_proj = project_seam_delivery(&unrouted_delivery_seam, &alt_slot_spec, &check);
+    assert_eq!(
+        none_proj.channels.get("pitch_offset"),
+        Some(&SeamChannelDelivery::NoDeliveryTarget)
+    );
+    assert_eq!(
+        none_proj.channels.get("duration"),
+        Some(&SeamChannelDelivery::NoDeliveryTarget)
+    );
+    assert!(none_proj.pitch_offsets.is_empty());
+    assert!(none_proj.duration_overrides.is_empty());
+    let mut undelivered_job = base_job.clone();
+    undelivered_job.pitch_offsets = none_proj.pitch_offsets;
+    undelivered_job.duration_overrides = none_proj.duration_overrides;
+    let undelivered = run_pipeline(&undelivered_job, dur_out.cache, &cancel).unwrap();
+    assert_eq!(undelivered.samples, base.samples);
+
+    // 槽位 delivery 直接置 None 同样 NoDeliveryTarget 且不注入
+    let mut slot_none_spec = seam_spec.clone();
+    for slot in &mut slot_none_spec.inputs {
+        slot.delivery = None;
+    }
+    let slot_none_proj = project_seam_delivery(&track_seam, &slot_none_spec, &check);
+    assert!(
+        slot_none_proj
+            .channels
+            .values()
+            .all(|s| s == &SeamChannelDelivery::NoDeliveryTarget)
+    );
+    assert!(slot_none_proj.pitch_offsets.is_empty());
+
+    // 4. 未知目标槽 / 非预期 channel 配内置 delivery -> Incompatible 且不注入
+    let mut unknown_target = track_seam.clone();
+    unknown_target.routes[0].1 = "does_not_exist".into();
+    let unknown_proj = project_seam_delivery(&unknown_target, &seam_spec, &check);
+    assert_eq!(
+        unknown_proj.channels.get("pitch_offset"),
+        Some(&SeamChannelDelivery::Incompatible)
+    );
+    assert!(unknown_proj.pitch_offsets.is_empty());
+    assert_eq!(
+        unknown_proj.channels.get("duration"),
+        Some(&SeamChannelDelivery::Delivered)
+    );
+
+    let mut mismatched_channel = track_seam.clone();
+    mismatched_channel
+        .channels
+        .push(parhelion::seam::ChannelDecl {
+            id: "custom_pitch_like".into(),
+            value_schema: crate::adapter::SeamDeliveryKind::PitchOffsets.expected_value_schema(),
+        });
+    // 第二个路由目标同 pitch_offset_in 会 DuplicateRouteTarget，改用独立同 schema delivery 槽
+    let mut extra_delivery_spec = seam_spec.clone();
+    extra_delivery_spec.inputs.push(SeamInputSlotSpec {
+        name: "pitch_offset_extra".into(),
+        value_schema: crate::adapter::SeamDeliveryKind::PitchOffsets.expected_value_schema(),
+        required: false,
+        source: None,
+        delivery: Some(crate::adapter::SeamDeliverySpec {
+            kind: crate::adapter::SeamDeliveryKind::PitchOffsets,
+            stage: "pitch_pins".into(),
+        }),
+    });
+    mismatched_channel
+        .routes
+        .push(("custom_pitch_like".into(), "pitch_offset_extra".into()));
+    let mismatch_proj = project_seam_delivery(&mismatched_channel, &extra_delivery_spec, &check);
+    assert_eq!(
+        mismatch_proj.channels.get("custom_pitch_like"),
+        Some(&SeamChannelDelivery::Incompatible)
+    );
+    assert_eq!(
+        mismatch_proj.pitch_offsets.len(),
+        check.lowered_pitch_offsets.len(),
+        "仅 pitch_offset 自身 Delivered 桶注入一次"
+    );
+}
+
+#[test]
+fn seam_delivery_pipeline_cache_reexecutes_and_recovers_baseline() {
+    use crate::adapter::project_seam_delivery;
+
+    let track_seam = full_builtin_track_seam();
+    let seam_spec = crate::adapter::chimera::ChimeraAdapter::new()
+        .seam_dag_spec()
+        .seam
+        .unwrap();
+    let (_, check, base_job) = seam_delivery_fixture(&track_seam, &seam_spec);
+    let projection = project_seam_delivery(&track_seam, &seam_spec, &check);
+
+    let cancel = AtomicBool::new(false);
+    let base = run_pipeline(&base_job, PipelineCache::default(), &cancel).unwrap();
+
+    let mut delivered_job = base_job.clone();
+    delivered_job.pitch_offsets = projection.pitch_offsets.clone();
+    delivered_job.duration_overrides = projection.duration_overrides.clone();
+    let delivered = run_pipeline(&delivered_job, base.cache, &cancel).unwrap();
+    assert!(delivered.invoked.iter().any(|id| id == "pitch_pins"));
+    assert!(delivered.invoked.iter().any(|id| id == "duration_pins"));
+    assert_ne!(delivered.samples, base.samples);
+
+    let cached_hit = run_pipeline(&delivered_job, delivered.cache, &cancel).unwrap();
+    assert!(
+        cached_hit.invoked.is_empty(),
+        "同参数命中缓存不重新执行节点"
+    );
+    assert_eq!(cached_hit.samples, delivered.samples);
+
+    let restored = run_pipeline(&base_job, cached_hit.cache, &cancel).unwrap();
+    assert!(restored.invoked.iter().any(|id| id == "pitch_pins"));
+    assert!(restored.invoked.iter().any(|id| id == "duration_pins"));
+    assert_eq!(restored.samples, base.samples);
+}

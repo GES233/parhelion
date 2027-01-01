@@ -28,6 +28,7 @@ fn seam_schema_spec(source: &str) -> SeamSchemaSpec {
             value_schema: "phoneme_duration_v2".to_owned(),
             required: false,
             source: Some(source.to_owned()),
+            delivery: None,
         }],
     }
 }
@@ -383,6 +384,7 @@ fn slot_spec(name: &str, vs: &str, source: Option<&str>) -> SeamInputSlotSpec {
         value_schema: vs.to_owned(),
         required: false,
         source: source.map(str::to_owned),
+        delivery: None,
     }
 }
 

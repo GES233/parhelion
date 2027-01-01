@@ -58,12 +58,13 @@ impl EditorApp {
         let mut jobs = Vec::new();
         for tid in &track_ids {
             let Some(tr) = snap.track(tid) else { continue };
+            let graph = self.controller.graph_for(tr)?;
             let body = self.controller.voice_body_for(tr, self.playback.voice_body);
             if base_only {
                 jobs.push((
                     tid.clone(),
                     RenderJob {
-                        graph: None,
+                        graph,
                         notes: tr.notes.clone(),
                         tpqn,
                         bpm,
@@ -86,25 +87,31 @@ impl EditorApp {
                     self.controller.session.inspect_pins(tid, &host).ok()
                 }
                 .unwrap_or_default();
-                jobs.push((
-                    tid.clone(),
-                    crate::audio::job_for_track(
-                        &tr.notes,
-                        &check,
-                        tpqn,
-                        bpm,
-                        body,
-                        self.playback.pitch_engine,
-                        start_tick,
-                    )
-                    .with_tempo_map(tempo.clone()),
-                ));
+                let mut job = crate::audio::job_for_track(
+                    &tr.notes,
+                    &check,
+                    tpqn,
+                    bpm,
+                    body,
+                    self.playback.pitch_engine,
+                    start_tick,
+                )
+                .with_tempo_map(tempo.clone());
+                if tr.seam.is_some() {
+                    if graph.as_ref().is_some_and(|g| g.spec().seam.is_some()) {
+                        let projection = self.controller.seam_delivery_projection(tr, &check);
+                        job.pitch_offsets = projection.pitch_offsets;
+                        job.score_pitches = projection.score_pitches;
+                        job.duration_overrides = projection.duration_overrides;
+                    } else {
+                        job.pitch_offsets = Vec::new();
+                        job.score_pitches = Vec::new();
+                        job.duration_overrides = Vec::new();
+                    }
+                }
+                job.graph = graph;
+                jobs.push((tid.clone(), job));
             }
-        }
-        for (track, job) in &mut jobs {
-            job.graph = self
-                .controller
-                .graph_for(snap.track(track).ok_or("试听轨道不存在")?)?;
         }
         Ok(jobs)
     }

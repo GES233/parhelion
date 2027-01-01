@@ -1006,6 +1006,18 @@ fn seam_issue_related_to_channel(issue: &SeamIssue, channel: &str, target: &str)
     }
 }
 
+/// 单渠道接缝路由兼容性解析（只读纯函数）：内部运行一次 `seam::check_compatibility`。
+/// `Ok(source)` 只表示该 channel 已声明、已接线且槽/路由契约兼容并给出来源命名空间；
+/// 不代表该渠道下每笔 pin 都 `Effective`（逐 pin 有效性仍以 `PinCheckReport` 为准）。
+pub fn resolve_seam_channel_source(
+    track_seam: &TrackSeam,
+    schema: &SeamSchema,
+    channel: &str,
+) -> Result<Option<String>, PinIssueReason> {
+    let all_issues = seam::check_compatibility(track_seam, schema);
+    seam_channel_source(track_seam, schema, &all_issues, channel)
+}
+
 fn seam_channel_source(
     track_seam: &TrackSeam,
     schema: &SeamSchema,

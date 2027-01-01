@@ -19,3 +19,5 @@ mod g5_7_tests;
 mod project_switch_tests;
 #[cfg(test)]
 mod seam_binding_tests;
+#[cfg(test)]
+mod seam_delivery_tests;

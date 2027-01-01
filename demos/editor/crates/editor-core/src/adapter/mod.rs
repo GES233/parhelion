@@ -15,7 +15,10 @@ pub mod execution;
 pub mod graph;
 pub mod seam;
 
-pub use seam::{SeamInputSlotSpec, SeamSchemaSpec};
+pub use seam::{
+    SeamChannelDelivery, SeamDeliveryKind, SeamDeliveryProjection, SeamDeliverySpec,
+    SeamInputSlotSpec, SeamSchemaSpec, project_seam_delivery,
+};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -173,6 +176,36 @@ impl DagSpec {
             let issues = parhelion::seam::validate_schema(&seam.to_kernel());
             if !issues.is_empty() {
                 return Err(format!("DAG 接缝 schema 声明无效: {issues:?}"));
+            }
+            for slot in &seam.inputs {
+                if let Some(delivery) = &slot.delivery {
+                    let stage = self
+                        .stages
+                        .iter()
+                        .find(|stage| stage.id == delivery.stage)
+                        .ok_or_else(|| {
+                            format!(
+                                "接缝槽 {} 的 delivery 目标 stage 不存在: {}",
+                                slot.name, delivery.stage
+                            )
+                        })?;
+                    if stage.kind != delivery.kind.consumer_kind() {
+                        return Err(format!(
+                            "接缝槽 {} 的 delivery 目标 {} kind 为 {}，预期 {}",
+                            slot.name,
+                            delivery.stage,
+                            stage.kind,
+                            delivery.kind.consumer_kind()
+                        ));
+                    }
+                    let expected_schema = delivery.kind.expected_value_schema();
+                    if slot.value_schema != expected_schema {
+                        return Err(format!(
+                            "接缝槽 {} 的 value_schema {} 与 delivery kind 预期 {} 不符",
+                            slot.name, slot.value_schema, expected_schema
+                        ));
+                    }
+                }
             }
         }
         if self.stages.is_empty() {
