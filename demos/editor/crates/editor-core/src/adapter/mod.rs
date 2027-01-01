@@ -16,8 +16,9 @@ pub mod graph;
 pub mod seam;
 
 pub use seam::{
-    SeamChannelDelivery, SeamDeliveryKind, SeamDeliveryProjection, SeamDeliverySpec,
-    SeamInputSlotSpec, SeamSchemaSpec, SeamSourceSpec, project_seam_delivery,
+    BoundaryBindingIssue, GraphBoundarySpec, SeamChannelDelivery, SeamDeliveryKind,
+    SeamDeliveryProjection, SeamDeliverySpec, SeamInputSlotSpec, SeamSourceSpec,
+    boundary_binding_issue_zh, check_track_boundary_binding, project_seam_delivery,
 };
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -158,7 +159,7 @@ pub struct DagSpec {
     pub terminal_stage: String,
     pub terminal_port: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seam: Option<SeamSchemaSpec>,
+    pub seam: Option<GraphBoundarySpec>,
 }
 
 impl DagSpec {

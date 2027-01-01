@@ -2,7 +2,7 @@ pub mod archive;
 
 use std::sync::Arc;
 
-use super::{DagEdge, DagSpec, ExtraValue, SeamSchemaSpec, StageNodeSpec};
+use super::{DagEdge, DagSpec, ExtraValue, GraphBoundarySpec, StageNodeSpec};
 
 #[derive(Clone, Debug)]
 pub struct GraphInstance {
@@ -26,7 +26,7 @@ pub enum Edit {
         stage: String,
         port: String,
     },
-    Seam(Option<SeamSchemaSpec>),
+    Seam(Option<GraphBoundarySpec>),
 }
 
 #[derive(Clone, Debug)]
@@ -65,8 +65,24 @@ impl GraphInstance {
 
     pub fn commit(&mut self, edits: Vec<Edit>) -> Result<Option<ChangeSet>, String> {
         let mut draft = self.spec().clone();
+        let mut overlay_param_touched = std::collections::BTreeSet::new();
         for edit in &edits {
+            if let Edit::Parameter { stage, key, .. } = edit
+                && key == "mandarin_overlay"
+            {
+                overlay_param_touched.insert(stage.as_str());
+            }
             edit.apply(&mut draft)?;
+        }
+        for node in &mut draft.stages {
+            // 只对显式声明 mandarin_overlay 参数或被本次 Parameter 修改词表的节点派生同步 overlay
+            // 资源哈希；无参节点上的显式 dependency 锁定保持原样，由 compile 的 Identity::verify 裁决。
+            if node.kind == "chimera.phonemize"
+                && (node.params.contains_key("mandarin_overlay")
+                    || overlay_param_touched.contains(node.id.as_str()))
+            {
+                super::dependencies::sync_node_resources(node)?;
+            }
         }
         draft.validate()?;
         if same_graph(self.spec(), &draft) {

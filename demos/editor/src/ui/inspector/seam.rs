@@ -4,7 +4,9 @@ use parhelion::seam::SeamIssue;
 use parhelion_app::GenerationGraphRef;
 
 use super::*;
-use crate::adapter::{SeamChannelDelivery, project_seam_delivery};
+use crate::adapter::{
+    BoundaryBindingIssue, SeamChannelDelivery, check_track_boundary_binding, project_seam_delivery,
+};
 use crate::app::controller::graphs::resolve_seam_spec_in;
 use crate::app::seam_form::seam_issue_zh;
 
@@ -19,6 +21,13 @@ fn delivery_style(status: &SeamChannelDelivery) -> (&'static str, Color32) {
         SeamChannelDelivery::Delivered => ("已送入图节点", GOOD_GREEN),
         SeamChannelDelivery::NoDeliveryTarget => ("图槽未配置交付 · 手调保留", SAND),
         SeamChannelDelivery::Incompatible => ("接缝失配 · 未送入", CORAL),
+    }
+}
+
+fn draft_issue_label_zh(issue: &BoundaryBindingIssue) -> String {
+    match issue {
+        BoundaryBindingIssue::Contract(c) => seam_issue_zh(c),
+        other => crate::adapter::boundary_binding_issue_zh(other),
     }
 }
 
@@ -73,6 +82,7 @@ impl Editor {
             &draft.track_id,
             draft.target_graph,
         );
+        let draft_binding_issues = check_track_boundary_binding(&draft.seam, target_spec);
         let target_label = match (&draft.target_graph, &target_spec) {
             (None, Some(spec)) => {
                 format!("未绑定默认（解析 rev0：{}@v{}）", spec.id, spec.version)
@@ -96,6 +106,32 @@ impl Editor {
                 .unwrap_or_else(|| "未接线".to_owned());
             channel_rows.push((decl.id.clone(), target));
         }
+
+        well_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                if draw_seam_button(
+                    self,
+                    ui,
+                    "装载接缝演示",
+                    !preview_mode,
+                    false,
+                    "seam_load_demo",
+                ) {
+                    let _ = self.load_seam_demo();
+                }
+                ui.add_space(6.0);
+                ui.add(
+                    egui::Label::new(rich(
+                        "临时演示入口 · 后续并入图模板/声库正式入口",
+                        10.5,
+                        TEXT_MUTED,
+                    ))
+                    .wrap(),
+                );
+            });
+        });
+        ui.add_space(6.0);
 
         if preview_mode {
             well_frame().show(ui, |ui| {
@@ -208,6 +244,31 @@ impl Editor {
                     11.0,
                     HUMAN_GOLD,
                 ));
+            }
+            if draft_binding_issues.is_empty() {
+                ui.add(
+                    egui::Label::new(rich(
+                        "草稿原子绑定预检：通过（与提交同一校验）",
+                        10.5,
+                        GOOD_GREEN,
+                    ))
+                    .wrap(),
+                );
+            } else {
+                ui.add(
+                    egui::Label::new(rich(
+                        format!(
+                            "草稿原子绑定预检未通过（{} 项）",
+                            draft_binding_issues.len()
+                        ),
+                        10.5,
+                        CORAL,
+                    ))
+                    .wrap(),
+                );
+                for issue in draft_binding_issues.iter().take(2) {
+                    ui.add(egui::Label::new(rich(draft_issue_label_zh(issue), 10.0, CORAL)).wrap());
+                }
             }
             ui.add_space(4.0);
             if channel_rows.is_empty() {
@@ -512,6 +573,112 @@ mod tests {
             nodes_before_bad
         );
         assert_eq!(editor.panels.seam.seam, draft_before_preview);
+    }
+
+    #[test]
+    fn seam_demo_button_visible_at_1440x960_clickable_and_disabled_in_preview() {
+        let ctx = egui::Context::default();
+        crate::theme::configure(&ctx);
+        let mut editor = Editor::with_audio_mode(true);
+        editor.panels.inspector_tab = InspectorTab::Seam;
+
+        let sized_frame = |editor: &mut Editor, ctx: &egui::Context, events: Vec<egui::Event>| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 960.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    editor.ui_hit_rects.clear();
+                    egui::SidePanel::right("seam_demo_test_panel")
+                        .exact_width(340.0)
+                        .show(ctx, |ui| {
+                            editor.draw_inspector_panel(ui, ctx);
+                        });
+                },
+            );
+        };
+
+        sized_frame(&mut editor, &ctx, vec![]);
+        let r = editor
+            .ui_hit_rects
+            .get("seam_load_demo")
+            .copied()
+            .expect("seam_load_demo hit rect 已注册");
+        assert!(r.min.x >= 0.0 && r.min.y >= 0.0);
+        assert!(r.max.x <= 1440.0 && r.max.y <= 960.0);
+        assert!(r.width() > 40.0 && r.height() > 15.0);
+
+        let click_sized = |editor: &mut Editor, ctx: &egui::Context| {
+            let pos = r.center();
+            for pressed in [true, false] {
+                sized_frame(
+                    editor,
+                    ctx,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            sized_frame(editor, ctx, vec![]);
+        };
+        click_sized(&mut editor, &ctx);
+        assert_eq!(editor.panels.inspector_tab, InspectorTab::Seam);
+        assert_eq!(editor.editing.track, "seam_demo");
+        assert!(
+            editor
+                .controller
+                .session
+                .snapshot()
+                .track(&editor.editing.track)
+                .unwrap()
+                .seam
+                .is_some()
+        );
+        assert!(
+            editor
+                .controller
+                .session
+                .inspect_pins(&editor.editing.track, &editor.pin_host())
+                .unwrap()
+                .track_passed
+        );
+
+        let pin_before = editor.controller.session.history_pin();
+        let nodes_before = editor.controller.session.history_nodes().len();
+        editor.preview_node = Some((pin_before, editor.controller.session.snapshot()));
+        sized_frame(&mut editor, &ctx, vec![]);
+        assert!(editor.ui_hit_rects.contains_key("seam_load_demo"));
+        let rp = editor.ui_hit_rects["seam_load_demo"].center();
+        for pressed in [true, false] {
+            sized_frame(
+                &mut editor,
+                &ctx,
+                vec![
+                    egui::Event::PointerMoved(rp),
+                    egui::Event::PointerButton {
+                        pos: rp,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        sized_frame(&mut editor, &ctx, vec![]);
+        assert_eq!(editor.controller.session.history_pin(), pin_before);
+        assert_eq!(
+            editor.controller.session.history_nodes().len(),
+            nodes_before
+        );
+        assert!(r.max.y <= 960.0);
     }
 
     #[test]

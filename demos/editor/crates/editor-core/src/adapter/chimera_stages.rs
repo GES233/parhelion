@@ -126,6 +126,14 @@ impl Stage<Value> for Operator {
         super::dependencies::installed(&self.kind)
     }
 
+    fn verified_identity_for(&self, node: &StageNodeSpec) -> Result<Identity, String> {
+        if self.kind == "chimera.phonemize" {
+            super::dependencies::expected_phonemize_identity(node)
+        } else {
+            self.verified_identity()
+        }
+    }
+
     fn validate(&self, node: &StageNodeSpec) -> Result<(), String> {
         validate_stage_spec(&self.schema, node)
     }

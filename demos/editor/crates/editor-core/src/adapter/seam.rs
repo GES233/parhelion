@@ -77,7 +77,7 @@ impl SeamInputSlotSpec {
             value_schema: slot.value_schema.clone(),
             required: slot.required,
             source: slot.source.clone(),
-            // 持久化真身是 SeamSchemaSpec serde 本身；从内核镜像重建时不携带宿主交付扩展。
+            // 持久化真身是 GraphBoundarySpec serde 本身；从内核镜像重建时不携带宿主交付扩展。
             delivery: None,
         }
     }
@@ -94,7 +94,7 @@ pub struct SeamSourceSpec {
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SeamSchemaSpec {
+pub struct GraphBoundarySpec {
     pub id: String,
     pub version: u64,
     pub inputs: Vec<SeamInputSlotSpec>,
@@ -103,7 +103,7 @@ pub struct SeamSchemaSpec {
     pub sources: Vec<SeamSourceSpec>,
 }
 
-impl SeamSchemaSpec {
+impl GraphBoundarySpec {
     pub fn to_kernel(&self) -> SeamSchema {
         SeamSchema {
             id: self.id.clone(),
@@ -130,15 +130,70 @@ impl SeamSchemaSpec {
     }
 }
 
-impl From<&SeamSchema> for SeamSchemaSpec {
+impl From<&SeamSchema> for GraphBoundarySpec {
     fn from(schema: &SeamSchema) -> Self {
         Self::from_kernel(schema)
     }
 }
 
-impl From<&SeamSchemaSpec> for SeamSchema {
-    fn from(spec: &SeamSchemaSpec) -> Self {
+impl From<&GraphBoundarySpec> for SeamSchema {
+    fn from(spec: &GraphBoundarySpec) -> Self {
         spec.to_kernel()
+    }
+}
+
+/// 宿主图边界绑定的完整纯校验问题（UI 表单预览与 `SessionController::bind_track_seam` 唯一预检口径）。
+/// 注意与 `SvsSession::bind_track_seam` 区分：后者是内核纯数据原子写入，不查宿主图档案。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BoundaryBindingIssue {
+    MissingBoundary,
+    Contract(parhelion::seam::SeamIssue),
+    DeliveryChannelMismatch {
+        channel: String,
+        slot: String,
+        expected_channel: String,
+    },
+}
+
+/// 非短路、顺序确定的宿主边界绑定纯校验：边界存在 → 内核 `check_compatibility` 全部问题 →
+/// routes 顺序检查 delivery 目标槽的预期 channel 匹配。
+pub fn check_track_boundary_binding(
+    track_seam: &TrackSeam,
+    boundary: Option<&GraphBoundarySpec>,
+) -> Vec<BoundaryBindingIssue> {
+    let Some(boundary) = boundary else {
+        return vec![BoundaryBindingIssue::MissingBoundary];
+    };
+    let mut out = parhelion::seam::check_compatibility(track_seam, &boundary.to_kernel())
+        .into_iter()
+        .map(BoundaryBindingIssue::Contract)
+        .collect::<Vec<_>>();
+    for (channel, target) in &track_seam.routes {
+        if let Some(slot) = boundary.inputs.iter().find(|slot| &slot.name == target)
+            && let Some(delivery) = &slot.delivery
+            && delivery.kind.expected_channel() != channel.as_str()
+        {
+            out.push(BoundaryBindingIssue::DeliveryChannelMismatch {
+                channel: channel.clone(),
+                slot: target.clone(),
+                expected_channel: delivery.kind.expected_channel().to_owned(),
+            });
+        }
+    }
+    out
+}
+
+pub fn boundary_binding_issue_zh(issue: &BoundaryBindingIssue) -> String {
+    match issue {
+        BoundaryBindingIssue::MissingBoundary => {
+            "目标图未声明边界契约 seam 或图引用不可解析".into()
+        }
+        BoundaryBindingIssue::Contract(issue) => format!("接缝契约问题：{issue:?}"),
+        BoundaryBindingIssue::DeliveryChannelMismatch {
+            channel,
+            slot,
+            expected_channel,
+        } => format!("接缝通道 {channel} 映射到内置交付槽 {slot}，预期通道 {expected_channel}"),
     }
 }
 
@@ -161,7 +216,7 @@ pub struct SeamDeliveryProjection {
 
 pub fn project_seam_delivery(
     track_seam: &TrackSeam,
-    seam_spec: &SeamSchemaSpec,
+    seam_spec: &GraphBoundarySpec,
     check: &PinCheckReport,
 ) -> SeamDeliveryProjection {
     let kernel_schema = seam_spec.to_kernel();
@@ -246,19 +301,22 @@ mod tests {
                 },
             ],
         };
-        let spec = SeamSchemaSpec::from_kernel(&kernel);
+        let spec = GraphBoundarySpec::from_kernel(&kernel);
         assert_eq!(spec.to_kernel(), kernel);
         assert_eq!(
-            SeamSchemaSpec::from_kernel(&SeamSchema::from(&spec)).to_kernel(),
+            GraphBoundarySpec::from_kernel(&SeamSchema::from(&spec)).to_kernel(),
             kernel
         );
         let json = serde_json::to_string(&spec).unwrap();
         assert!(!json.contains("\"source\":null"));
         assert!(!json.contains("\"delivery\""));
         assert!(!json.contains("\"sources\""));
-        assert_eq!(serde_json::from_str::<SeamSchemaSpec>(&json).unwrap(), spec);
+        assert_eq!(
+            serde_json::from_str::<GraphBoundarySpec>(&json).unwrap(),
+            spec
+        );
         assert!(
-            serde_json::from_str::<SeamSchemaSpec>(
+            serde_json::from_str::<GraphBoundarySpec>(
                 r#"{"id":"mix","version":1,"inputs":[],"extra":1}"#
             )
             .is_err()
@@ -328,7 +386,7 @@ mod tests {
 
     #[test]
     fn seam_sources_spec_serde_optional_and_ignored_by_kernel() {
-        let spec = SeamSchemaSpec {
+        let spec = GraphBoundarySpec {
             id: "mix".into(),
             version: 1,
             inputs: vec![],
@@ -342,7 +400,7 @@ mod tests {
         assert_eq!(value["sources"][0]["name"], "g2p_main");
         assert_eq!(value["sources"][0]["node"], "phon_b");
         assert_eq!(value["sources"][0]["port"], "phones");
-        let decoded: SeamSchemaSpec = serde_json::from_value(value).unwrap();
+        let decoded: GraphBoundarySpec = serde_json::from_value(value).unwrap();
         assert_eq!(decoded, spec);
         assert_eq!(
             spec.to_kernel(),
@@ -353,7 +411,7 @@ mod tests {
             }
         );
         assert_eq!(
-            SeamSchemaSpec::from_kernel(&spec.to_kernel()).sources,
+            GraphBoundarySpec::from_kernel(&spec.to_kernel()).sources,
             Vec::new()
         );
         assert!(
@@ -362,5 +420,56 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn check_track_boundary_binding_aggregates_non_short_circuit_issues() {
+        use parhelion::seam::ChannelDecl;
+
+        assert_eq!(
+            check_track_boundary_binding(&TrackSeam::default(), None),
+            vec![BoundaryBindingIssue::MissingBoundary]
+        );
+
+        let dag = crate::adapter::chimera::ChimeraAdapter::new().seam_dag_spec();
+        let boundary = dag.seam.as_ref().unwrap();
+        let mut ts = TrackSeam {
+            schema_id: boundary.id.clone(),
+            schema_version: boundary.version + 99,
+            channels: vec![
+                ChannelDecl {
+                    id: "duration".into(),
+                    value_schema: SeamDeliveryKind::DurationOverrides.expected_value_schema(),
+                },
+                ChannelDecl {
+                    id: "custom_dur".into(),
+                    value_schema: SeamDeliveryKind::DurationOverrides.expected_value_schema(),
+                },
+            ],
+            routes: vec![
+                ("duration".into(), "duration_in".into()),
+                ("custom_dur".into(), "duration_in".into()),
+            ],
+        };
+        // 先把版本号改对以去掉版本 Contract，再测试混合 Contract + DeliveryChannelMismatch
+        let issues = check_track_boundary_binding(&ts, Some(boundary));
+        assert!(
+            issues
+                .iter()
+                .any(|i| matches!(i, BoundaryBindingIssue::Contract(_)))
+        );
+        assert!(issues.iter().any(|i| matches!(
+            i,
+            BoundaryBindingIssue::DeliveryChannelMismatch { channel, slot, expected_channel }
+                if channel == "custom_dur" && slot == "duration_in" && expected_channel == "duration"
+        )));
+        // 非短路：Contract 与 DeliveryChannelMismatch 同时出现（DuplicateRouteTarget 也不短路 delivery 检查）
+        let total_len = issues.len();
+        assert!(total_len >= 3, "非短路聚合问题数应 >= 3，实际 {issues:?}");
+
+        ts.schema_version = boundary.version;
+        ts.routes.retain(|(ch, _)| ch != "custom_dur");
+        ts.channels.retain(|c| c.id != "custom_dur");
+        assert!(check_track_boundary_binding(&ts, Some(boundary)).is_empty());
     }
 }

@@ -35,7 +35,7 @@ fn default_track_seam_prefers_delivery_slot_and_fixed_channel_order() {
         .track("lead")
         .unwrap()
         .clone();
-    let mut spec = crate::adapter::SeamSchemaSpec {
+    let mut spec = crate::adapter::GraphBoundarySpec {
         id: "pref-seam".into(),
         version: 4,
         inputs: vec![

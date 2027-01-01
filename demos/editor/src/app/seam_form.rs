@@ -3,7 +3,7 @@
 use parhelion::seam::{ChannelDecl, SeamIssue, TrackSeam};
 use parhelion_app::TrackView;
 
-use crate::adapter::{SeamDeliveryKind, SeamSchemaSpec};
+use crate::adapter::{GraphBoundarySpec, SeamDeliveryKind};
 
 pub(crate) fn empty_draft_track_seam() -> TrackSeam {
     TrackSeam {
@@ -16,7 +16,10 @@ pub(crate) fn empty_draft_track_seam() -> TrackSeam {
 
 /// 从目标图 seam 声明构造内置三渠道的默认接线草稿：只纳入存在同 value_schema 槽位的内置渠道，
 /// 优先选择 delivery kind 与该渠道匹配的槽，否则取第一个匹配槽。渠道顺序固定为 pitch_offset、pitch、duration。
-pub(crate) fn default_track_seam_for_spec(_track: &TrackView, spec: &SeamSchemaSpec) -> TrackSeam {
+pub(crate) fn default_track_seam_for_spec(
+    _track: &TrackView,
+    spec: &GraphBoundarySpec,
+) -> TrackSeam {
     let mut seam = TrackSeam {
         schema_id: spec.id.clone(),
         schema_version: spec.version,

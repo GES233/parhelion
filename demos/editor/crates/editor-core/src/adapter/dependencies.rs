@@ -35,15 +35,14 @@ fn mandarin_base_hashes() -> (&'static str, &'static str) {
     (full.as_str(), builtin.as_str())
 }
 
+fn mandarin_overlay_content_hash(overlay_text: &str) -> String {
+    parhelion_host::tagged_sha256("parhelion.mandarin-overlay.v1", overlay_text.as_bytes())
+}
+
 fn mandarin_resource_hashes() -> Result<(&'static str, &'static str, &'static str), String> {
     static OVERLAY: OnceLock<Result<String, String>> = OnceLock::new();
     let overlay = OVERLAY
-        .get_or_init(|| {
-            Ok(parhelion_host::tagged_sha256(
-                "parhelion.mandarin-overlay.v1",
-                dictionary()?.as_bytes(),
-            ))
-        })
+        .get_or_init(|| Ok(mandarin_overlay_content_hash(dictionary()?)))
         .as_ref()
         .map(String::as_str)
         .map_err(Clone::clone)?;
@@ -51,12 +50,46 @@ fn mandarin_resource_hashes() -> Result<(&'static str, &'static str, &'static st
     Ok((full, builtin, overlay))
 }
 
+/// 节点实际有效 overlay 文本的内容哈希：`verified_identity_for`、节点 dependency 同步与窄化
+/// 音系摘要共用 `mandarin_overlay_for_node`，保证同源。
+pub fn mandarin_overlay_hash_for_node(node: &super::StageNodeSpec) -> Result<String, String> {
+    let text = crate::synth::mandarin_overlay_for_node(node)?;
+    Ok(mandarin_overlay_content_hash(&text))
+}
+
+/// 节点级已验证依赖身份：`installed("chimera.phonemize")` 基础上把 `mandarin-overlay` 资源哈希
+/// 换成该节点实际有效 overlay 文本哈希（`Operator::verified_identity_for` 与节点来源 probe 共用）。
+pub fn expected_phonemize_identity(
+    node: &super::StageNodeSpec,
+) -> Result<super::execution::Identity, String> {
+    let mut identity = installed("chimera.phonemize")?;
+    identity.resources.insert(
+        "mandarin-overlay".to_owned(),
+        mandarin_overlay_hash_for_node(node)?,
+    );
+    Ok(identity)
+}
+
+/// 按节点实际有效 overlay 同步 `dependency.resources["mandarin-overlay"]`：保留显式锁定的
+/// dependency 版本与其它资源字段，仅修正实际加载词表的内容哈希；`dependency` 为 None 时保持
+/// None 交由原有缺锁校验报错。
+pub fn sync_node_resources(node: &mut super::StageNodeSpec) -> Result<(), String> {
+    if node.kind == "chimera.phonemize" {
+        let overlay_hash = mandarin_overlay_hash_for_node(node)?;
+        if let Some(dependency) = &mut node.dependency {
+            dependency
+                .resources
+                .insert("mandarin-overlay".to_owned(), overlay_hash);
+        }
+    }
+    Ok(())
+}
+
 /// 窄化音系契约摘要：full/builtin 静态词表哈希 + 指定 overlay 内容哈希 + G2P 版本戳。
 /// 不含 `builtin-executable`、不含节点 id，同一词表内容在不同节点得到同一 digest。
 pub fn mandarin_phonology_digest_for_overlay(overlay_text: &str) -> String {
     let (full, builtin) = mandarin_base_hashes();
-    let overlay_hash =
-        parhelion_host::tagged_sha256("parhelion.mandarin-overlay.v1", overlay_text.as_bytes());
+    let overlay_hash = mandarin_overlay_content_hash(overlay_text);
     phonology_digest_of(full, builtin, &overlay_hash, CHIMERA_G2P_VERSION)
 }
 
@@ -142,6 +175,7 @@ pub fn installed(kind: &str) -> Result<Identity, String> {
 pub fn select_installed(node: &super::StageNodeSpec) -> Result<super::StageNodeSpec, String> {
     let mut next = node.clone();
     next.dependency = Some(installed(&node.kind)?);
+    sync_node_resources(&mut next)?;
     Ok(next)
 }
 

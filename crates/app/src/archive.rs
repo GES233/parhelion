@@ -63,9 +63,12 @@ impl SvsSession {
             };
             state.validate().map_err(map_workspace_error)?;
         }
+        let curve_channels = parhelion::pin_lifecycle::default_curve_channels();
+        let channel_spec_signatures = crate::channel_spec_signatures_of(&curve_channels);
         Ok(Self {
             history,
-            curve_channels: parhelion::pin_lifecycle::default_curve_channels(),
+            curve_channels,
+            channel_spec_signatures,
         })
     }
 

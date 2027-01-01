@@ -873,7 +873,7 @@ fn non_chimera_g2p_stage_executes_via_adapter_registry_without_central_match() {
 
 fn seam_delivery_fixture(
     track_seam: &parhelion::seam::TrackSeam,
-    seam_spec: &crate::adapter::SeamSchemaSpec,
+    seam_spec: &crate::adapter::GraphBoundarySpec,
 ) -> (
     parhelion_app::SvsSession,
     parhelion_app::PinCheckReport,

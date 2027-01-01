@@ -465,6 +465,7 @@ impl SvsSession {
         let curve_channels = parhelion::pin_lifecycle::default_curve_channels();
         workspace = apply_initial_pins(&workspace, &initial_pins, host, &curve_channels)?;
 
+        let channel_spec_signatures = crate::channel_spec_signatures_of(&curve_channels);
         Ok(Self {
             history: SvsHistory::new(
                 workspace,
@@ -472,6 +473,7 @@ impl SvsSession {
                 parhelion::history::DEFAULT_MAX_EDGES,
             ),
             curve_channels,
+            channel_spec_signatures,
         })
     }
 

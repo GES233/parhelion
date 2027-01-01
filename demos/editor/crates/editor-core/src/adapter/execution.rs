@@ -19,6 +19,11 @@ pub trait Stage<Value: Artifact> {
     fn verified_identity(&self) -> Result<Identity, String> {
         Ok(self.identity())
     }
+    /// 节点级已验证资源身份：默认回退到算子级 `verified_identity`；资源随节点参数变化的算子
+    /// （如 `chimera.phonemize` 的 `mandarin_overlay` 词表）必须按实际加载内容报告身份。
+    fn verified_identity_for(&self, _node: &StageNodeSpec) -> Result<Identity, String> {
+        self.verified_identity()
+    }
     fn validate(&self, node: &StageNodeSpec) -> Result<(), String>;
 
     fn run(
@@ -137,7 +142,7 @@ impl DagSpec {
                 .validate(node)
                 .map_err(|error| format!("{}: {error}", node.id))?;
             let identity = implementation
-                .verified_identity()
+                .verified_identity_for(node)
                 .map_err(|error| format!("{}: {error}", node.id))?;
             identity.verify(node)?;
             steps.push(Step {
@@ -213,7 +218,7 @@ impl<Value: Artifact> Plan<'_, Value> {
             check()?;
             let actual = step
                 .implementation
-                .verified_identity()
+                .verified_identity_for(step.node)
                 .map_err(Failure::Invalid)?;
             actual.verify(step.node).map_err(Failure::Invalid)?;
             if actual != step.identity {

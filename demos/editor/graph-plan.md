@@ -50,7 +50,7 @@ Lean NeumeCore 仍是编辑语义真值源。Orchid 系列只提供宿主架构�
   G1 `Edit::Parameter` → `edit_graph` 一次提交并预检参数 schema；顶栏声道体格与基底唱法都走图历史。G2P 作为
   `chimera.phonemize` 独立 Step，词表/上下文消歧与 pin probe 由同一 Chimera 实现提供，见 `docs/g2p-dag-step-plan.md`。）
 - [ ] 所有图写入走 G1，不另写连线规则；UI 与无头 API 完成相同替换得到相同图和检查结论，拖动布局不触发推理，无效连线不破坏可用版本。
-  （接缝子集现状记录：Inspector「接缝」页签的原子绑定走 `SessionController::bind_track_seam`、仅换图走 `set_generation_graph`；无头测试已覆盖部分场景下 UI 本地草稿经指针点击绑定后与无头 `SessionController` API 得到相同绑定结果与接缝检查/交付结论，但通用节点/端口连线画布 UI 仍未完成，故本项复选框保持未勾选。）
+  （接缝子集现状记录：Inspector「接缝」页签的原子绑定走 `SessionController::bind_track_seam`、仅换图走 `set_generation_graph`；无头测试已覆盖部分场景下 UI 本地草稿经指针点击绑定后与无头 `SessionController` API 得到相同绑定结果与接缝检查/交付结论，但通用节点/端口连线画布 UI 仍未完成，故本项复选框保持未勾选。另有临时脚手架「装载接缝演示」（hit key `seam_load_demo`，`src/app/seam_demo.rs`）在当前会话同一棵可撤销 History 上新增独立演示轨、用生产 `GraphArchive` 与绑定/插音符/挂手调 API 落 5 条可撤销边并提供 4 个兄弟 revision 演示来源失配、槽名失配修复与 `NoDeliveryTarget`（连续 undo 可退回原工程），已由 `tools/seam_play_accept.py` 真窗回放验证；后续并入正式图模板/声库入口后移除。同时已完成五项语义收口：节点级 `verified_identity_for` 与 `commit` 词表依赖同步、宿主类型改名 `GraphBoundarySpec` 与唯一纯校验 `check_track_boundary_binding`、自定义曲线 `ChannelSpecSignature` 防同 id 偷换、宿主 v6 缺 `seam` 键宽容读（向量编解码不变）、演示非破坏可撤销。）
 - [ ] UX 验收覆盖首次选声库并试听、修改后比较、手调冲突处理、历史重访和缺依赖恢复。
 
 ### G6 特性 · 工程时间轴：变速、变拍与历史（无头验收已完成，GUI/声卡人工验证待做）

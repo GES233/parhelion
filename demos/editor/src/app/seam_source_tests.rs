@@ -9,7 +9,7 @@ use crate::adapter::dependencies::phonology_digest_for_node;
 use crate::adapter::graph::Edit;
 use crate::adapter::graph::archive::{GraphArchive, Template};
 use crate::adapter::{
-    AcousticAdapter, ExtraValue, SeamDeliveryKind, SeamInputSlotSpec, SeamSchemaSpec,
+    AcousticAdapter, ExtraValue, GraphBoundarySpec, SeamDeliveryKind, SeamInputSlotSpec,
     SeamSourceSpec,
 };
 use crate::app::controller::graphs::{
@@ -29,6 +29,7 @@ fn hang_node(id: &str) -> crate::adapter::StageNodeSpec {
         "mandarin_overlay".into(),
         ExtraValue::Text("行\thang2\n".into()),
     );
+    crate::adapter::dependencies::sync_node_resources(&mut node).unwrap();
     node
 }
 
@@ -38,6 +39,7 @@ fn xing_node(id: &str) -> crate::adapter::StageNodeSpec {
         "mandarin_overlay".into(),
         ExtraValue::Text("行\txing2\n".into()),
     );
+    crate::adapter::dependencies::sync_node_resources(&mut node).unwrap();
     node
 }
 
@@ -47,7 +49,7 @@ fn source_resolution_explicit_sources_priority_fallback_and_unknown() {
     dag.stages.push(hang_node("phon_a"));
     dag.stages.push(xing_node("phon_b"));
     dag.stages.push(hang_node("g2p_main"));
-    dag.seam = Some(SeamSchemaSpec {
+    dag.seam = Some(GraphBoundarySpec {
         id: "resolve-src".into(),
         version: 1,
         inputs: vec![SeamInputSlotSpec {
@@ -172,6 +174,7 @@ fn editor_host_source_switch_history_preview_and_explicit_remount() {
                 ExtraValue::Text("行\thang2\n".into()),
             );
         }
+        crate::adapter::dependencies::sync_node_resources(stage).unwrap();
     }
     for edge in &mut dag.edges {
         if edge.from_stage == "phonemize" {
@@ -180,7 +183,7 @@ fn editor_host_source_switch_history_preview_and_explicit_remount() {
     }
     dag.stages.push(xing_node("phon_b"));
 
-    let seam_spec = SeamSchemaSpec {
+    let seam_spec = GraphBoundarySpec {
         id: "s2-source-seam".into(),
         version: 1,
         inputs: vec![SeamInputSlotSpec {

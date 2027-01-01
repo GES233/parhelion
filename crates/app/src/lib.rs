@@ -44,8 +44,9 @@ use parhelion::{
     history::{DEFAULT_CHECKPOINT_INTERVAL, DEFAULT_MAX_EDGES, HistoryError},
     pin::PinNote,
     pin_lifecycle::{
-        LifecycleError, SvsCommand, SvsCurveSpec, SvsExtras, SvsHistory, SvsTrack, SvsWorkspace,
-        default_curve_channels, pin_channel,
+        CurveChannelContext, CurvePointV2, LifecycleError, PinPayload, SegmentDuration, SvsCommand,
+        SvsCurveSpec, SvsExtras, SvsHistory, SvsTrack, SvsWorkspace, default_curve_channels,
+        pin_channel,
     },
     pitch::Pitch,
     temporal::{coord::Coord, op::Op},
@@ -263,15 +264,110 @@ impl std::error::Error for AppError {}
 /// 会话是应用层唯一持有的编辑状态；界面拿到的是 [`SessionSnapshot`]，提交的是
 /// [`NewNote`] / [`NoteContent`] 这类用例输入。所有修改都以 `expected` 指定的
 /// 历史节点为前提，成功提交后才推进游标。
+/// 曲线通道运行语义纯数据指纹：不哈希闭包指针、不含 IO，只记录纯元数据字段与固定代表样本上
+/// 纯回调 `matches`/`describe`/`expressible`/`lower` 的确定性结果编码，用于会话内拒绝同 channel id 偷换闭包。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChannelSpecSignature {
+    pub support_anchor_key: String,
+    pub requires_probe: bool,
+    pub matches_samples: Vec<bool>,
+    pub describe_samples: Vec<String>,
+    pub expressible_samples: Vec<String>,
+    pub lower_samples: Vec<String>,
+}
+
+/// 用固定代表样本计算 `SvsCurveSpec` 的纯运行签名（纯回调试算，不读外部状态）。
+pub fn channel_spec_signature(spec: &SvsCurveSpec) -> ChannelSpecSignature {
+    let i60 = Coord::new(BigInt::from(60), BigInt::from(1));
+    let i62 = Coord::new(BigInt::from(62), BigInt::from(1));
+    let payloads = vec![
+        PinPayload::ScorePitchV2(vec![
+            (BigInt::from(0), Pitch::Midi(i60.clone())),
+            (BigInt::from(120), Pitch::Midi(i62)),
+        ]),
+        PinPayload::PitchOffsetV2(vec![
+            (
+                BigInt::from(0),
+                Coord::new(BigInt::from(1), BigInt::from(2)),
+            ),
+            (
+                BigInt::from(120),
+                Coord::new(BigInt::from(3), BigInt::from(4)),
+            ),
+        ]),
+        PinPayload::PitchCurveV2(vec![CurvePointV2 {
+            offset_tick: BigInt::from(0),
+            value: Pitch::Midi(i60.clone()),
+            handle_left: None,
+            handle_right: None,
+        }]),
+        PinPayload::PhonemeDurationV2(vec![SegmentDuration {
+            segment: parhelion::phonology::phonology_ref::SegmentRef {
+                unit: "sig_note".to_owned(),
+                member: 0,
+                index: 0,
+            },
+            duration_tick: BigInt::from(108),
+        }]),
+    ];
+    let ph_len = |_: &str| Some(3usize);
+    let ctx = CurveChannelContext {
+        track_id: "sig_track".to_owned(),
+        notes: vec![PinNote {
+            id: "sig_note".to_owned(),
+            start_tick: 0,
+            end_tick: 480,
+            pitch: Pitch::Midi(i60),
+            lyric: Some("啊".to_owned()),
+            explicit_phonemes: None,
+            melisma_flag: false,
+        }],
+        phoneme_length: &ph_len,
+        ..Default::default()
+    };
+    let mut matches_samples = Vec::with_capacity(payloads.len());
+    let mut describe_samples = Vec::with_capacity(payloads.len());
+    let mut expressible_samples = Vec::with_capacity(payloads.len());
+    let mut lower_samples = Vec::with_capacity(payloads.len());
+    for payload in &payloads {
+        matches_samples.push((spec.matches)(payload));
+        describe_samples.push(format!("{:?}", (spec.describe)(payload)));
+        expressible_samples.push(format!(
+            "{:?}",
+            (spec.expressible)(&ctx, "sig_note", payload)
+        ));
+        lower_samples.push(format!("{:?}", (spec.lower)(&ctx, "sig_note", payload)));
+    }
+    ChannelSpecSignature {
+        support_anchor_key: spec.support_anchor_key.clone(),
+        requires_probe: spec.requires_probe,
+        matches_samples,
+        describe_samples,
+        expressible_samples,
+        lower_samples,
+    }
+}
+
+pub(crate) fn channel_spec_signatures_of(
+    channels: &[SvsCurveSpec],
+) -> std::collections::BTreeMap<String, ChannelSpecSignature> {
+    channels
+        .iter()
+        .map(|spec| (spec.id.clone(), channel_spec_signature(spec)))
+        .collect()
+}
+
 #[derive(Clone, Debug)]
 pub struct SvsSession {
     history: SvsHistory,
     curve_channels: Vec<SvsCurveSpec>,
+    channel_spec_signatures: std::collections::BTreeMap<String, ChannelSpecSignature>,
 }
 
 impl PartialEq for SvsSession {
     fn eq(&self, other: &Self) -> bool {
         self.history == other.history
+            && self.channel_spec_signatures == other.channel_spec_signatures
             && self
                 .curve_channels
                 .iter()
@@ -303,9 +399,12 @@ impl SvsSession {
         let track = SvsTrack::new(track_id.clone(), TrackKind::Vocal, (), SvsExtras::default());
         let present = workspace.add_track(track).map_err(map_workspace_error)?;
         let history = SvsHistory::new(present, DEFAULT_CHECKPOINT_INTERVAL, DEFAULT_MAX_EDGES);
+        let curve_channels = default_curve_channels();
+        let channel_spec_signatures = channel_spec_signatures_of(&curve_channels);
         Ok(Self {
             history,
-            curve_channels: default_curve_channels(),
+            curve_channels,
+            channel_spec_signatures,
         })
     }
 
@@ -324,6 +423,7 @@ impl SvsSession {
 
     /// 替换会话的曲线通道注册表。列表必须是 `with_custom_curve_channels(custom)` 的形状：
     /// id 非空且不重复，末尾按序保留内置 `pitch` / `pitch_offset` / `duration` 三个通道。
+    /// 同 channel id 一旦登记过运行语义签名，后续重装只有签名相同才幂等通过；签名不同拒绝且不修改任何状态。
     pub fn set_curve_channels(&mut self, channels: Vec<SvsCurveSpec>) -> Result<(), AppError> {
         let mut seen = std::collections::HashSet::new();
         for spec in &channels {
@@ -349,7 +449,22 @@ impl SvsSession {
                 "曲线注册表必须以默认内置通道 pitch/pitch_offset/duration 结尾；自定义通道请用 with_custom_curve_channels 拼接且不得占用内置 id".to_owned(),
             ));
         }
+        let mut next_signatures = self.channel_spec_signatures.clone();
+        for spec in &channels {
+            let sig = channel_spec_signature(spec);
+            if let Some(existing) = next_signatures.get(&spec.id) {
+                if existing != &sig {
+                    return Err(AppError::Rejected(format!(
+                        "曲线通道 {} 的运行语义签名与已注册版本不一致，拒绝同 id 偷换闭包；换语义请使用新的 channel id",
+                        spec.id
+                    )));
+                }
+            } else {
+                next_signatures.insert(spec.id.clone(), sig);
+            }
+        }
         self.curve_channels = channels;
+        self.channel_spec_signatures = next_signatures;
         Ok(())
     }
 

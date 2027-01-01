@@ -212,7 +212,33 @@ record!(Workspace<PinNote, (), SvsExtras, PinPayload>; id, edit_version, tracks,
 record!(Track<PinNote, (), SvsExtras, PinPayload>; id, kind, name, metadata, extras, space, spans_by_version, version_clock, elements_by_id, patches, dead_patches, seen_patch_ids);
 record!(Space<String>; ids, version, log, base_version, seen);
 record!(PinNote; id, start_tick, end_tick, pitch, lyric, explicit_phonemes, melisma_flag);
-record!(SvsExtras; unimplemented, generation_graph, seam);
+impl Json for SvsExtras {
+    fn encode(&self) -> Value {
+        Value::Object(Map::from_iter([
+            ("unimplemented".into(), self.unimplemented.encode()),
+            ("generation_graph".into(), self.generation_graph.encode()),
+            ("seam".into(), self.seam.encode()),
+        ]))
+    }
+
+    fn decode(value: Value) -> Result<Self, String> {
+        let mut fields = object(value)?;
+        let unimplemented = field(&mut fields, "unimplemented")?;
+        let generation_graph = field(&mut fields, "generation_graph")?;
+        // 宿主 v6 宽容读旧档：`seam` 缺键按 None；键存在时仍按 Option<TrackSeam> 严格解码。
+        // 编码端始终显式写出 `"seam"`，其余字段仍严格必需、未知字段仍拒绝。
+        let seam = match fields.remove("seam") {
+            Some(value) => Option::<TrackSeam>::decode(value).map_err(|e| format!("seam: {e}"))?,
+            None => None,
+        };
+        finish(fields)?;
+        Ok(Self {
+            unimplemented,
+            generation_graph,
+            seam,
+        })
+    }
+}
 record!(TrackSeam; schema_id, schema_version, channels, routes);
 record!(ChannelDecl; id, value_schema);
 record!(GenerationGraphRef; graph_id, revision);
@@ -301,9 +327,32 @@ mod tests {
             none_extras
         );
 
-        assert!(
+        // 宿主 v6：缺 seam 键默认 None；编码总是显式含 "seam"；其它字段仍严格必需
+        let missing_seam =
             SvsExtras::decode(serde_json::json!({"unimplemented": [], "generation_graph": null}))
-                .is_err()
+                .unwrap();
+        assert_eq!(missing_seam, SvsExtras::default());
+        let encoded_none = missing_seam.encode();
+        assert!(
+            encoded_none.get("seam").is_some(),
+            "编码必须显式包含 seam 键"
+        );
+        assert!(encoded_none["seam"].is_null());
+        assert!(
+            SvsExtras::decode(serde_json::json!({"generation_graph": null, "seam": null})).is_err()
+        );
+        assert!(SvsExtras::decode(serde_json::json!({"unimplemented": [], "seam": null})).is_err());
+        assert!(
+            SvsExtras::decode(serde_json::json!({
+                "unimplemented": [], "generation_graph": null, "seam": null, "extra": 1
+            }))
+            .is_err()
+        );
+        assert!(
+            SvsExtras::decode(serde_json::json!({
+                "unimplemented": [], "generation_graph": null, "seam": 123
+            }))
+            .is_err()
         );
         assert_eq!(TrackSeam::decode(TrackSeam::encode(&seam)).unwrap(), seam);
         let mut obj = TrackSeam::encode(&seam);
@@ -401,5 +450,42 @@ mod tests {
                 "expected rejection for {bad}"
             );
         }
+    }
+
+    #[test]
+    fn put_track_extras_command_and_track_extras_decode_missing_seam_as_none() {
+        let extras = SvsExtras {
+            unimplemented: Vec::new(),
+            generation_graph: Some(GenerationGraphRef {
+                graph_id: 9,
+                revision: 2,
+            }),
+            seam: Some(TrackSeam {
+                schema_id: "s".into(),
+                schema_version: 1,
+                channels: vec![],
+                routes: vec![],
+            }),
+        };
+        let cmd = SvsCommand::PutTrackExtras {
+            track_id: "lead".into(),
+            extras: extras.clone(),
+            label: "SetTrackSeam".into(),
+        };
+        let mut cmd_json = cmd.encode();
+        assert_eq!(SvsCommand::decode(cmd_json.clone()).unwrap(), cmd);
+        cmd_json["extras"].as_object_mut().unwrap().remove("seam");
+        let decoded = SvsCommand::decode(cmd_json).unwrap();
+        assert_eq!(
+            decoded,
+            SvsCommand::PutTrackExtras {
+                track_id: "lead".into(),
+                extras: SvsExtras {
+                    seam: None,
+                    ..extras
+                },
+                label: "SetTrackSeam".into(),
+            }
+        );
     }
 }

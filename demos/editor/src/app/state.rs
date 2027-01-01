@@ -116,7 +116,7 @@ impl Playback {
 
 pub(crate) type GraphCacheKey = (
     Option<parhelion_app::GenerationGraphRef>,
-    Option<crate::adapter::SeamSchemaSpec>,
+    Option<crate::adapter::GraphBoundarySpec>,
 );
 
 pub(crate) struct ProjectionCache {

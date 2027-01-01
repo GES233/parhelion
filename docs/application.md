@@ -135,6 +135,16 @@ fn demo() -> Result<(), parhelion_app::AppError> {
   校验 id 非空白、不重复，且列表末尾三个 spec 的 id 依次是 `pitch`/`pitch_offset`/`duration`（自定义
   spec 不得占用内置 id），不合法时返回 `AppError::Rejected` 且不改变原注册表；`curve_channels()`
   只读返回当前注册表。
+- **运行语义签名防偷换（`ChannelSpecSignature`）**：`SvsSession` 内部保存纯数据签名表
+  `channel_spec_signatures: BTreeMap<String, ChannelSpecSignature>`（不进 `History`，`PartialEq` 一并比较纯签名）。
+  `channel_spec_signature(spec)` 由纯字段 `support_anchor_key`、`requires_probe` 与固定代表 `PinPayload` 样本
+  （非空 `ScorePitchV2`/`PitchOffsetV2`/`PitchCurveV2`/`PhonemeDurationV2`）在固定 `CurveChannelContext` 样本上调用
+  `matches`/`describe`/`expressible`/`lower` 的确定性结果编码组成（纯值 Debug 编码，不哈希闭包指针、不用 sha2、不读 IO）。
+  `set_curve_channels` 在改表前先做整表原子预检：任一 channel id（含内置三通道）已登记签名与新 spec 签名不同则整批返回
+  `AppError::Rejected`，`curve_channels` 与签名表均不变；同签名重装幂等通过。新出现的 custom id（如 `from_archive` 后首次
+  装回宿主 custom spec）直接登记；已删除后又重注册的 id 仍受会话内历史签名约束。要换闭包语义必须使用**新的 channel id**，
+  保证历史预览 `inspect_pins_at` 不会拿新闭包错释旧 pin。`TrackSeam` 中 `ChannelDecl.value_schema` 对内置交付槽等于载荷
+  payload schema 标签；自定义 channel 若允许宿主自定义标签，运行期 spec 闭包身份由上述签名表固定。
 - **存档恢复硬契约（宿主必守）**：自定义 `SvsCurveSpec` 含闭包，**不进工程 JSON，也不进 `SessionArchive`**；
   存档只保存 pin 的 `channel` 与载荷。`SvsSession::from_archive`（以及 `new`）只装默认三通道，恢复含
   自定义 pin 的存档时必须用 `from_archive_with_channels(archive, SvsSession::with_custom_curve_channels(custom))`，
@@ -172,13 +182,16 @@ fn demo() -> Result<(), parhelion_app::AppError> {
 
 - `SvsSession::bind_track_seam` / `set_track_seam`：纯数据原子历史操作（内核 `seam::bind` / `seam::set`），只校验 `TrackSeam`
   自身合法性、人声轨与 `expected` pin，不读取图档案 schema；stale（含 no-op）抛 `StaleHistory`，非法结构抛 `Rejected`。
-- 编辑器表单事务 `SessionController::bind_track_seam`（宿主侧组合预检）：当 `target_seam` 为 `Some` 时，必须能通过
-  `seam_schema_for_ref(track_id, target_graph)` 解析到目标图的 `DagSpec.seam` 且内核 `check_compatibility` 返回空列表才调用
-  `session.bind_track_seam`；目标图 `seam: None`、图引用不可解析或存在任何 `SeamIssue`（id/version 不符、未知槽、
-  `valueSchema` 不符、缺 required 槽等）一律返回 `Err(AppError::Rejected)`——0 条历史边，`history_pin`、session 快照与
-  `track_graphs` 全部不变。此外，若目标槽在宿主 `SeamSchemaSpec` 中带 `delivery: Some(d)`，还要求 route 的 channel 等于
-  `d.kind.expected_channel()`（见「图槽位 delivery 与内置手调交付」小节），否则同样 `Rejected` 零边。`target_seam = None`
-  （显式解绑）允许通过，不要求目标图声明 seam。
+- **分层与单一纯校验入口**：`SvsSession::bind_track_seam` 是内核纯数据原子写入（Lean `seam::bind` 向量语义，不查宿主图档案）；
+  宿主完整图边界绑定校验只有一份纯函数 `editor-core::adapter::check_track_boundary_binding(track_seam, boundary: Option<&GraphBoundarySpec>) -> Vec<BoundaryBindingIssue>`：
+  `boundary` 为 `None` 返回 `MissingBoundary`；否则先按序收集内核 `check_compatibility` 的全部问题为 `BoundaryBindingIssue::Contract(SeamIssue)`（非短路），
+  再按 `track_seam.routes` 顺序追加目标槽带 `delivery` 且 channel 不等于 `delivery.kind.expected_channel()` 的
+  `BoundaryBindingIssue::DeliveryChannelMismatch { channel, slot, expected_channel }`。
+  编辑器 `DagSpec.seam` 的宿主类型名为 **`GraphBoundarySpec`**（消除与内核 `SeamSchema` 的同名错觉；serde JSON 键 `"seam"`/`id`/`version`/`inputs`/`sources`/`delivery` 完全不变，`SeamSchemaSpec` 已移除且无别名）。
+- 编辑器表单事务 `SessionController::bind_track_seam`：当 `target_seam` 为 `Some` 时解析目标图 `GraphBoundarySpec` 并调用上述唯一纯函数
+  `check_track_boundary_binding`，返回列表非空则 `Err(AppError::Rejected(中文可读详情))`——0 条历史边，`history_pin`、session 快照与
+  `track_graphs` 全部不变；为空才调 `session.bind_track_seam`。Inspector 接缝表单草稿上的「草稿原子绑定预检」提示也调用同一个
+  `check_track_boundary_binding`，与提交口径完全一致。`target_seam = None`（显式解绑）跳过宿主预检直接调 session 解绑。
 - 单独换图/换适配器：`SvsSession::set_generation_graph`、`SessionController::edit_graph`、`replace_template` 不做接缝兼容性拦截，
   也不改写 `TrackSeam`/`routes`/pin `base_digest`；图编辑本身合法即落 1 条边（label `"SetGenerationGraph"`）。
 
@@ -233,10 +246,15 @@ fn demo() -> Result<(), parhelion_app::AppError> {
 
 #### 持久恢复与图声明
 
-- **持久恢复**：`TrackSeam` 存于 `SvsExtras.seam`，随 `archive()` / `SessionArchive`（以及宿主工程 JSON 的 `SvsExtras` 编解码）持久化；
+- **持久恢复与宿主 JSON v6 编解码严格度**：`TrackSeam` 存于 `SvsExtras.seam`，随 `archive()` / `SessionArchive`（以及宿主工程 JSON v6 的 `SvsExtras` 编解码）持久化；
   `SvsSession::from_archive` 不需要 `PinHost`，不重签、不调用声库或 probe，恢复后传入含接缝端口的 `PinHost` 即得到一致检查。
-- **编辑器图声明与 schema 解析**：`DagSpec.seam` 声明图的 `SeamSchemaSpec`（serde 镜像，`None` 时 JSON 不含该键，Chimera 默认 8 节点
-  模板 `ChimeraAdapter::dag_spec()` 不声明 seam）；宿主经 `Edit::Seam` 或图模板 revision 持久化到 `GraphArchive`。
+  宿主工程 JSON v6（`editor-core/src/project/history.rs`）对 `SvsExtras` 手写编解码：编码端**总是显式写出 `"seam"` 键**（`None` 写 `null`）；
+  解码端仅在 `"seam"` 键缺失时按 `None` 处理（兼容加入该键之前保存的旧 v6 档），键存在时仍按 `Option<TrackSeam>` 严格解码（类型错误如 `123` 拒绝），
+  `unimplemented`/`generation_graph` 仍严格必需、未知字段仍 `finish` 拒绝，因此轨道 `extras` 与 `PutTrackExtras` 命令里的 `extras` 均适用此规则。
+  顶层 `version != 6` 仍由 `decode_project` 拒绝，顶层未知字段仍由 `ProjectHistory` `deny_unknown_fields` 拒绝；pin 载荷与 `base_digest` 原样恢复、不迁移不重签，解码全程不调用 `PinHost`。
+  **向量回放编解码（根 `tests/common` 与 `tests/`）保持严格不变**，NeumeCore 向量中的 `"seam"` 键仍必需。
+- **编辑器图声明与 schema 解析**：`DagSpec.seam` 声明图的 `GraphBoundarySpec`（serde 镜像，`None` 时 JSON 不含该键，Chimera 默认 8 节点
+  模板 `ChimeraAdapter::dag_spec()` 不声明 seam）；宿主经 `Edit::Seam` 或图模板 revision 持久化到 `GraphArchive`。`GraphBoundarySpec` 的 `delivery`/`sources` 只在宿主图 JSON 中持久化，`to_kernel()` 时忽略（内核 `SeamSchema` 不含这两项），从内核镜像重建时 `delivery: None`、`sources: []`。
   `SessionController::seam_schema_for_ref` 按快照 `generation_graph`（`None` 时同 `graph_for` 解析到轨道档案 revision 0）解析 schema。
 
 #### 图槽位 `delivery` 与内置手调交付（宿主图扩展）
@@ -245,7 +263,7 @@ fn demo() -> Result<(), parhelion_app::AppError> {
   `#[serde(default, skip_serializing_if = "Option::is_none")] delivery: Option<SeamDeliverySpec>`；`delivery` 是
   `{ "kind": "pitch_offsets" | "score_pitches" | "duration_overrides", "stage": "<stage id>" }`（`kind` 为 snake_case，
   `SeamDeliverySpec` 同样 `deny_unknown_fields`），无 `delivery` 时 JSON 不含该键。它是编辑器图 revision 上的纯数据扩展，
-  `to_kernel()` 忽略它（不进入内核 `SeamInputSlot`），`from_kernel()` 恒填 `delivery: None`（持久化真身是 `SeamSchemaSpec` serde 本身）。
+  `to_kernel()` 忽略它（不进入内核 `SeamInputSlot`），`from_kernel()` 恒填 `delivery: None`（持久化真身是 `GraphBoundarySpec` serde 本身）。
 - **`DagSpec` 校验规则**（`DagSpec::validate` / `topological_order` 执行，`validate`、`instantiate`、`compile`、`GraphInstance::commit`
   与 `edit_graph` 共用该路径）：在内核 `validate_schema` 之外逐槽检查 `slot.delivery`：
   1. `delivery.stage` 必须存在于 `DagSpec.stages`，且该 stage 的 `kind == delivery.kind.consumer_kind()`；
@@ -273,7 +291,7 @@ fn demo() -> Result<(), parhelion_app::AppError> {
   上下文参与 `PipelineCache` 匹配：`pitch_offsets`/`score_pitches` 驱动 `pitch_pins` 节点、`duration_overrides` 驱动 `duration_pins`
   节点重算并改变 PCM，无需端口覆盖或改 `compile`。启用内置交付可显式使用 `ChimeraAdapter::seam_dag_spec()`（八节点基础克隆 +
   `chimera.main.seam@1` 三个 `delivery` 槽，槽 `source` 均为 `None` 先用轨道默认 phonology）。
-- **投影缓存与打开工程顺序**：编辑器 `score_cache_key` 为 `(history_pin, track_id, (generation_graph, 当前解析的 Option<SeamSchemaSpec>))`，
+- **投影缓存与打开工程顺序**：编辑器 `score_cache_key` 为 `(history_pin, track_id, (generation_graph, 当前解析的 Option<GraphBoundarySpec>))`，
   即使历史 pin 与图引用不变但宿主替换了图档案内容导致解析出的 `seam` 声明变化也会重算 `check_cache`；重算时同时清空
   `curve_cache_key` 与 `receipt_key` 使 `curves`/`token_dur_map` 与 `receipt_plan` 同步刷新。`preview_check` 的 key 也纳入预览快照中该轨的
   `(generation_graph, seam_spec)`，`view_check_report` 同样校验该 key。`load_project_now` 经 `install_project_with_graphs` 在
@@ -281,7 +299,7 @@ fn demo() -> Result<(), parhelion_app::AppError> {
 
 #### 来源绑定表 `sources`、`mandarin_overlay` 词表参数与 `graph_ref` 解析
 
-- **`SeamSourceSpec` 与 `SeamSchemaSpec.sources`**（宿主图声明扩展，不进内核）：
+- **`SeamSourceSpec` 与 `GraphBoundarySpec.sources`**（宿主图声明扩展，不进内核）：
   `sources: Vec<SeamSourceSpec>` 条目为 `{ "name": "<逻辑来源名>", "node": "<stage id>", "port": "<输出端口>" }`
   （`#[serde(default, skip_serializing_if = "Vec::is_empty")]`，空列表时 JSON 不含 `"sources"` 键，`deny_unknown_fields`）。
   `to_kernel()` 忽略 `sources`（内核 `SeamSchema` 仍只看 `slot.source` 字符串）；`from_kernel()` 设 `sources: Vec::new()`。
@@ -308,7 +326,17 @@ fn demo() -> Result<(), parhelion_app::AppError> {
   - **DAG G2P Stage 与来源 probe 共用词表**：`chimera_stages` 的 `Operator::run` `phonemize` 分支与 `probe_notes_for_phonemize_node`
     都通过 `g2p_track_with_lexicon(notes, &lexicon)` 解析音节（`g2p_track` 保留签名委托给它），probe 用共享
     `track_probe_from_g2p` 转换 `by_note`/`failed_notes`/`model_errors`（probe 不裁剪 `clipped` 且保留部分成功；Stage 遇 `model_errors`
-    仍整步 `Err`）。`probe_notes_for_phonemize_node` 先核对 `node.dependency == installed("chimera.phonemize")`，不一致返回 `unsupported`。
+    仍整步 `Err`）。`probe_notes_for_phonemize_node` 先核对 `node.dependency == expected_phonemize_identity(node)`（与下述 `verified_identity_for` 同源），不一致返回 `unsupported`。
+  - **节点级执行身份 `verified_identity_for` 与 dependency 派生同步**：`Stage` trait 新增默认方法
+    `verified_identity_for(&self, _node: &StageNodeSpec) -> Result<Identity, String>`（默认委托 `verified_identity()`，旧实现不变）；
+    `DagSpec::compile` 与 `Plan` 执行前二次核验都调用它，再经 `Identity::verify(node)` 与 `node.dependency` 比对。
+    `Operator` 对 `chimera.phonemize` 重写该方法返回 `expected_phonemize_identity(node)`：`installed("chimera.phonemize")` 的
+    `resources["mandarin-overlay"]` 替换为 `mandarin_overlay_for_node(node)` 有效文本哈希（`tagged_sha256("parhelion.mandarin-overlay.v1", ...)`）——
+    与 `phonology_digest_for_node` 使用同一个 overlay 文本源，与实际加载词表严格一致；无参默认节点结果与 `installed` 完全相等。
+    `GraphInstance::commit` 在 `Edit::apply` 之后、`validate` 之前对声明了 `mandarin_overlay` 参数或被本次 `Edit::Parameter` 改词表的节点调
+    `sync_node_resources` 同步 `node.dependency` 的 `mandarin-overlay` 字段（保留显式 dependency 版本与其它资源；`Edit::Parameter` 增删改参数均覆盖），
+    `select_installed` 也调它；因此 `GraphArchive::append` 与 `ChangeSet::replay` 自动一致。无参节点上的显式 `dependency` 锁定不在 commit 中被自动改写，
+    加载/实例化（`instantiate`/`SavedGraph::restore` 的 rev0 模板）不做自动修复，篡改依赖哈希仍会在 `compile` 被拒绝。
   - **窄化音系摘要 `phonology_digest_for_node`**：对 `chimera.phonemize` 节点按有效 overlay 文本算
     `mandarin_phonology_digest_for_overlay` = `phonology_digest_of(full_hash, builtin_hash, tagged_sha256("parhelion.mandarin-overlay.v1", overlay), CHIMERA_G2P_VERSION)`，
     由 `Result<String, String>` 显式报错（非 `chimera.phonemize` 或 `dictionary()` 读取失败/非法参数返回 `Err`）。不含
@@ -340,6 +368,6 @@ fn demo() -> Result<(), parhelion_app::AppError> {
 - 工程文件格式读写与版本迁移属于宿主适配（demo 的 JSON v6 在
   `demos/editor/crates/editor-core/src/project/mod.rs`，完整历史编解码在
   `demos/editor/crates/editor-core/src/project/history.rs`，可选生成归档在同目录 `generated.rs`；
-  v6 还锁定默认图及节点依赖，未发布旧格式不做迁移）；`parhelion-app` 不读写文件系统，也不依赖 JSON。
+  v6 还锁定默认图及节点依赖，未发布旧格式不做迁移；`SvsExtras.seam` 宿主旧档缺键按 `None` 宽容读取，编码总是显式写出）；`parhelion-app` 不读写文件系统，也不依赖 JSON。
 - 音频合成、声卡播放、Chimera 模型调用与 UI 均不属于 `parhelion-app`；demo 通过显式端口与
   独立宿主 crate 组合这些能力。

@@ -63,7 +63,7 @@ impl SessionController {
         &self,
         track_id: &str,
         reference: Option<parhelion_app::GenerationGraphRef>,
-    ) -> Option<&crate::adapter::SeamSchemaSpec> {
+    ) -> Option<&crate::adapter::GraphBoundarySpec> {
         resolve_seam_spec_in(&self.track_graphs, track_id, reference)
     }
 
@@ -103,33 +103,18 @@ impl SessionController {
         target_graph: Option<parhelion_app::GenerationGraphRef>,
     ) -> Result<EditOutcome, AppError> {
         if let Some(seam) = &target_seam {
-            let seam_spec = self
-                .seam_spec_for_ref(track_id, target_graph)
-                .ok_or_else(|| {
-                    AppError::Rejected(format!(
-                        "轨道 {track_id} 目标图未声明 seam 或图引用无法解析，拒绝绑定接缝"
-                    ))
-                })?;
-            let issues = parhelion::seam::check_compatibility(seam, &seam_spec.to_kernel());
+            let boundary = self.seam_spec_for_ref(track_id, target_graph);
+            let issues = crate::adapter::check_track_boundary_binding(seam, boundary);
             if !issues.is_empty() {
-                return Err(AppError::Rejected(format!(
-                    "接缝声明与目标图 seam schema 不兼容: {issues:?}"
-                )));
-            }
-            for (channel, target) in &seam.routes {
-                if let Some(delivery) = seam_spec
-                    .inputs
+                let detail = issues
                     .iter()
-                    .find(|slot| &slot.name == target)
-                    .and_then(|slot| slot.delivery.as_ref())
-                    && delivery.kind.expected_channel() != channel.as_str()
-                {
-                    return Err(AppError::Rejected(format!(
-                        "接缝通道 {channel} 映射到内置交付槽 {target}（{:?}），预期通道 {}",
-                        delivery.kind,
-                        delivery.kind.expected_channel()
-                    )));
-                }
+                    .map(crate::adapter::boundary_binding_issue_zh)
+                    .collect::<Vec<_>>()
+                    .join("；");
+                return Err(AppError::Rejected(format!(
+                    "轨道 {track_id} 接缝边界绑定预检未通过（{} 项）：{detail}",
+                    issues.len()
+                )));
             }
         }
         self.session
@@ -323,7 +308,7 @@ pub(crate) fn resolve_seam_spec_in<'a>(
     graphs: &'a crate::project::TrackGraphs,
     track_id: &str,
     reference: Option<parhelion_app::GenerationGraphRef>,
-) -> Option<&'a crate::adapter::SeamSchemaSpec> {
+) -> Option<&'a crate::adapter::GraphBoundarySpec> {
     let archive = graphs.get(track_id)?;
     let reference = reference.unwrap_or(parhelion_app::GenerationGraphRef {
         graph_id: archive.reference().graph_id,

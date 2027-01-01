@@ -37,6 +37,7 @@ fn overlay_node(id: &str, overlay: Option<&str>) -> super::StageNodeSpec {
         node.params
             .insert("mandarin_overlay".into(), ExtraValue::Text(text.into()));
     }
+    super::dependencies::sync_node_resources(&mut node).unwrap();
     node
 }
 
@@ -129,7 +130,7 @@ fn node_lexicon_digest_cache_and_default_equivalence() {
 fn dag_g2p_output_matches_source_probe_per_node_lexicon() {
     use super::chimera_stages::{build_registry, validate_stage_spec};
 
-    let mut dag = ChimeraAdapter::new().dag_spec();
+    let dag = ChimeraAdapter::new().dag_spec();
     let phon_a = overlay_node("phon_a", Some("行\thang2\n"));
     let phon_b = overlay_node("phon_b", Some("行\txing2\n"));
     let schema_node = dag
@@ -140,11 +141,12 @@ fn dag_g2p_output_matches_source_probe_per_node_lexicon() {
         .clone();
     validate_stage_spec(&schema_node, &phon_a).unwrap();
     validate_stage_spec(&schema_node, &phon_b).unwrap();
-    dag.stages.push(phon_a.clone());
-    dag.stages.push(phon_b.clone());
+    let mut graph = ChimeraAdapter::new().dag_spec().instantiate().unwrap();
+    graph
+        .commit(vec![Edit::Add(phon_a.clone()), Edit::Add(phon_b.clone())])
+        .unwrap();
+    let dag = graph.spec().clone();
     dag.validate().unwrap();
-
-    let graph = dag.instantiate().unwrap();
     let notes = vec![note("n1", 0, "行"), note("n2", 480, "行")];
     let job = RenderJob {
         graph: Some(graph),
@@ -208,7 +210,7 @@ fn dag_seam_sources_structural_validation() {
     let mut dag = ChimeraAdapter::new().dag_spec();
     let phon_b = overlay_node("phon_b", None);
     dag.stages.push(phon_b);
-    dag.seam = Some(super::SeamSchemaSpec {
+    dag.seam = Some(super::GraphBoundarySpec {
         id: "src-schema".into(),
         version: 1,
         inputs: vec![super::SeamInputSlotSpec {
@@ -273,4 +275,175 @@ fn dag_seam_sources_structural_validation() {
                 .is_err()
         );
     }
+}
+
+#[test]
+fn phonemize_identity_matches_loaded_overlay_and_commit_syncs_dependency() {
+    use super::chimera_stages::build_registry;
+    use super::dependencies::{
+        expected_phonemize_identity, installed, phonology_digest_for_node, select_installed,
+    };
+    use crate::pipeline::Value;
+
+    let overlay_text = "行\thang2\n";
+    let overlay_hash =
+        parhelion_host::tagged_sha256("parhelion.mandarin-overlay.v1", overlay_text.as_bytes());
+
+    // 1. 无参数默认节点 verified_identity_for == installed == node.dependency
+    let default_node = overlay_node("phonemize", None);
+    let default_hash = default_node
+        .dependency
+        .as_ref()
+        .unwrap()
+        .resources
+        .get("mandarin-overlay")
+        .unwrap()
+        .clone();
+    assert_ne!(default_hash, overlay_hash);
+
+    let base_dag = ChimeraAdapter::new().dag_spec();
+    let mut base_graph = base_dag.instantiate().unwrap();
+    let mut job = crate::pipeline::RenderJob {
+        graph: Some(base_graph.clone()),
+        notes: vec![note("n1", 0, "行")],
+        tpqn: 480,
+        bpm: 120.0,
+        tempo: crate::RenderTempoMap::constant(480, 120.0, 0),
+        body: crate::synth::VoiceBody::Female,
+        pitch_engine: crate::pipeline::PitchEngineKind::Portamento,
+        pitch_offsets: Vec::new(),
+        score_pitches: Vec::new(),
+        duration_overrides: Vec::new(),
+        start_tick: 0,
+    };
+    let mut registry: Registry<Value> = Registry::new();
+    build_registry(&job, base_graph.spec(), &mut registry);
+    let op = registry.get("chimera.phonemize").unwrap();
+    assert_eq!(
+        op.verified_identity_for(&default_node).unwrap(),
+        installed("chimera.phonemize").unwrap()
+    );
+    assert_eq!(
+        op.verified_identity_for(&default_node).unwrap(),
+        *default_node.dependency.as_ref().unwrap()
+    );
+
+    // 2. Edit::Parameter 一次 commit 同步 dependency overlay 哈希，edits 列表长度不变
+    let overlay_edit = Edit::Parameter {
+        stage: "phonemize".into(),
+        key: "mandarin_overlay".into(),
+        value: Some(ExtraValue::Text(overlay_text.into())),
+    };
+    let change = base_graph
+        .commit(vec![overlay_edit.clone()])
+        .unwrap()
+        .unwrap();
+    assert_eq!(change.edits().len(), 1);
+    assert_eq!(
+        serde_json::to_value(&change.edits()[0]).unwrap(),
+        serde_json::to_value(&overlay_edit).unwrap()
+    );
+
+    // ChangeSet::replay 走同一确定性同步路径
+    let mut replayed = base_dag.instantiate().unwrap();
+    change.replay(&mut replayed).unwrap();
+    assert_eq!(replayed.spec(), base_graph.spec());
+
+    let node = base_graph
+        .spec()
+        .stages
+        .iter()
+        .find(|s| s.id == "phonemize")
+        .unwrap();
+    assert_eq!(
+        node.dependency
+            .as_ref()
+            .unwrap()
+            .resources
+            .get("mandarin-overlay"),
+        Some(&overlay_hash)
+    );
+    assert_eq!(
+        node.dependency.as_ref().unwrap(),
+        &expected_phonemize_identity(node).unwrap()
+    );
+    assert_eq!(
+        op.verified_identity_for(node).unwrap(),
+        *node.dependency.as_ref().unwrap()
+    );
+    assert_eq!(
+        phonology_digest_for_node(node).unwrap(),
+        super::dependencies::mandarin_phonology_digest_for_overlay(overlay_text)
+    );
+
+    // select_installed 也同步 overlay 哈希
+    let selected = select_installed(node).unwrap();
+    assert_eq!(
+        selected
+            .dependency
+            .as_ref()
+            .unwrap()
+            .resources
+            .get("mandarin-overlay"),
+        Some(&overlay_hash)
+    );
+
+    // 3. compile + execute 通过 Identity 核验（Target::Output 只跑 G2P）
+    job.graph = Some(base_graph.clone());
+    build_registry(&job, base_graph.spec(), &mut registry);
+    let plan = base_graph
+        .spec()
+        .compile(Target::Output("phonemize", "phones"), &registry)
+        .unwrap();
+    let prepared = prepare_score(&job).unwrap();
+    let score_value = Value(Arc::new(Data::Score(Arc::new(prepared))));
+    let exec = plan.execute(&score_value, &AtomicBool::new(false));
+    assert!(
+        exec.output.is_ok(),
+        "overlay 节点 G2P 目标输出执行成功: {:?}",
+        exec.output.err()
+    );
+
+    // 4a. 手工篡改 dependency 而不改参数（绕过 commit）-> compile 拒绝
+    let mut tampered_dep = base_graph.spec().clone();
+    tampered_dep
+        .stages
+        .iter_mut()
+        .find(|s| s.id == "phonemize")
+        .unwrap()
+        .dependency
+        .as_mut()
+        .unwrap()
+        .resources
+        .insert("mandarin-overlay".into(), default_hash.clone());
+    assert!(
+        tampered_dep
+            .compile(Target::Output("phonemize", "phones"), &registry)
+            .err()
+            .expect("tampered dependency must reject")
+            .contains("依赖不匹配")
+    );
+
+    // 4b. 绕过 commit 只改 params 不同步 dependency（旧依赖哈希）-> compile 同样拒绝
+    let mut stale_dep = base_dag.clone();
+    let mut tampered_node = overlay_node("phonemize", Some(overlay_text));
+    tampered_node.dependency = base_dag
+        .stages
+        .iter()
+        .find(|s| s.id == "phonemize")
+        .unwrap()
+        .dependency
+        .clone();
+    stale_dep.stages[0] = tampered_node;
+    assert!(
+        stale_dep
+            .compile(Target::Output("phonemize", "phones"), &registry)
+            .err()
+            .expect("stale dependency must reject")
+            .contains("依赖不匹配")
+    );
+
+    // 节点级来源 probe 对同步后的已提交节点正常工作
+    let p = probe_notes_for_phonemize_node(node, &[note("n1", 0, "行")]);
+    assert!(p.model_errors.is_empty() && p.by_note.contains_key("n1"));
 }

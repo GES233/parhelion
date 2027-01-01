@@ -56,7 +56,7 @@ pub fn probe_notes_for_phonemize_node(
             node.id, node.kind
         ));
     }
-    let installed = match super::dependencies::installed("chimera.phonemize") {
+    let installed = match super::dependencies::expected_phonemize_identity(node) {
         Ok(identity) => identity,
         Err(error) => {
             return TrackPhonemeProbe::unsupported(format!("G2P 实现不可用：{error}"));
@@ -117,7 +117,7 @@ impl ChimeraAdapter {
     /// 显式声明接缝与内置手调交付槽的 Chimera 八节点图；`dag_spec()` 本身仍保持 `seam: None`。
     pub fn seam_dag_spec(&self) -> DagSpec {
         use crate::adapter::{
-            SeamDeliveryKind, SeamDeliverySpec, SeamInputSlotSpec, SeamSchemaSpec,
+            GraphBoundarySpec, SeamDeliveryKind, SeamDeliverySpec, SeamInputSlotSpec,
         };
         let slot = |name: &str, kind: SeamDeliveryKind, stage: &str| SeamInputSlotSpec {
             name: name.into(),
@@ -130,7 +130,7 @@ impl ChimeraAdapter {
             }),
         };
         let mut spec = self.dag_spec();
-        spec.seam = Some(SeamSchemaSpec {
+        spec.seam = Some(GraphBoundarySpec {
             id: "chimera.main.seam".into(),
             version: 1,
             inputs: vec![

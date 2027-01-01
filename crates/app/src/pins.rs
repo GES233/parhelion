@@ -2621,4 +2621,100 @@ mod tests {
             ));
         }
     }
+
+    #[test]
+    fn custom_channel_id_rejects_semantic_swap_but_allows_idempotent_reinstall() {
+        use crate::channel_spec_signature;
+        use parhelion::pin_lifecycle::default_curve_channels;
+
+        let mut session = curve_session(Vec::new());
+        let good = scalar_curve_spec("demo/stable");
+        let good_sig = channel_spec_signature(&good);
+        session
+            .set_curve_channels(SvsSession::with_custom_curve_channels(vec![
+                scalar_curve_spec("demo/stable"),
+            ]))
+            .unwrap();
+        // 连续两次重装同语义 spec：幂等通过
+        for _ in 0..2 {
+            session
+                .set_curve_channels(SvsSession::with_custom_curve_channels(vec![
+                    scalar_curve_spec("demo/stable"),
+                ]))
+                .unwrap();
+        }
+        assert_eq!(
+            channel_spec_signature(
+                session
+                    .curve_channels()
+                    .iter()
+                    .find(|s| s.id == "demo/stable")
+                    .unwrap()
+            ),
+            good_sig
+        );
+
+        let mut tamper_expressible = scalar_curve_spec("demo/stable");
+        tamper_expressible.expressible =
+            Arc::new(|_, _, _| Err(LifecycleError::UnknownNote("tampered".to_owned())));
+        let mut tamper_lower = scalar_curve_spec("demo/stable");
+        tamper_lower.lower = Arc::new(|_, _, _| {
+            Ok(LoweredPayload::ValuePoints(
+                "tampered".to_owned(),
+                Vec::new(),
+            ))
+        });
+        let mut tamper_describe = scalar_curve_spec("demo/stable");
+        tamper_describe.describe = Arc::new(|p| {
+            let mut d = (scalar_curve_spec("demo/stable").describe)(p)?;
+            d.base_schema = "tampered_base_schema".to_owned();
+            Ok(d)
+        });
+
+        for bad in [tamper_expressible, tamper_lower, tamper_describe] {
+            assert_ne!(channel_spec_signature(&bad), good_sig);
+            let before_eq = session.clone();
+            let before_channels = session.curve_channels().len();
+            let err = session
+                .set_curve_channels(SvsSession::with_custom_curve_channels(vec![bad]))
+                .unwrap_err();
+            assert!(matches!(err, AppError::Rejected(_)));
+            assert_eq!(session.curve_channels().len(), before_channels);
+            assert_eq!(session, before_eq, "拒绝偷换后曲线注册表与签名表完全不变");
+            assert_eq!(
+                channel_spec_signature(
+                    session
+                        .curve_channels()
+                        .iter()
+                        .find(|s| s.id == "demo/stable")
+                        .unwrap()
+                ),
+                good_sig
+            );
+        }
+
+        // 归档恢复后第一次装回同一语义 custom spec 通过，之后换同 id 语义仍拒绝
+        let archive = session.archive();
+        let mut restored = SvsSession::from_archive(archive).unwrap();
+        restored
+            .set_curve_channels(SvsSession::with_custom_curve_channels(vec![
+                scalar_curve_spec("demo/stable"),
+            ]))
+            .unwrap();
+        assert_eq!(restored, session);
+        let mut tamper_after_restore = scalar_curve_spec("demo/stable");
+        tamper_after_restore.requires_probe = !tamper_after_restore.requires_probe;
+        assert!(
+            restored
+                .set_curve_channels(SvsSession::with_custom_curve_channels(vec![
+                    tamper_after_restore,
+                ]))
+                .is_err()
+        );
+
+        // 内置通道也不允许替换运行签名
+        let mut bad_builtin = default_curve_channels();
+        bad_builtin[0].requires_probe = !bad_builtin[0].requires_probe;
+        assert!(session.set_curve_channels(bad_builtin).is_err());
+    }
 }

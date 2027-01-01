@@ -11,7 +11,7 @@ use crate::adapter::chimera::ChimeraAdapter;
 use crate::adapter::graph::Edit;
 use crate::adapter::graph::archive::{GraphArchive, Template};
 use crate::adapter::{
-    AcousticAdapter, DagSpec, PortSpec, PortType, SeamInputSlotSpec, SeamSchemaSpec,
+    AcousticAdapter, DagSpec, GraphBoundarySpec, PortSpec, PortType, SeamInputSlotSpec,
 };
 use crate::pipeline::PitchEngineKind;
 use crate::project::{TrackGraphs, decode_project, encode_project};
@@ -19,8 +19,8 @@ use crate::synth::VoiceBody;
 
 use super::controller::{SessionController, resolve_seam_schema_in};
 
-fn seam_schema_spec(source: &str) -> SeamSchemaSpec {
-    SeamSchemaSpec {
+fn seam_schema_spec(source: &str) -> GraphBoundarySpec {
+    GraphBoundarySpec {
         id: "studio-mix-seam".to_owned(),
         version: 1,
         inputs: vec![SeamInputSlotSpec {
@@ -134,7 +134,7 @@ fn graph_seam_spec_and_edit_seam_roundtrip_and_optional_json_key() {
     dag.validate().unwrap();
     let spec = dag.seam.as_ref().unwrap();
     assert_eq!(spec.to_kernel().inputs[0].source.as_deref(), Some("srcA"));
-    assert_eq!(SeamSchemaSpec::from_kernel(&spec.to_kernel()), *spec);
+    assert_eq!(GraphBoundarySpec::from_kernel(&spec.to_kernel()), *spec);
 
     let mut bad = graph_dag("srcA");
     bad.seam.as_mut().unwrap().id.clear();
@@ -353,7 +353,7 @@ fn session_controller_bind_switch_undo_and_project_persistence_keep_sources() {
         .spec()
         .seam
         .as_ref()
-        .map(SeamSchemaSpec::to_kernel)
+        .map(GraphBoundarySpec::to_kernel)
         .unwrap();
     assert_eq!(
         graphs_b.inputs[0].source.as_deref(),
@@ -372,8 +372,8 @@ fn session_controller_bind_switch_undo_and_project_persistence_keep_sources() {
     );
 }
 
-fn multi_slot_spec(inputs: Vec<SeamInputSlotSpec>) -> SeamSchemaSpec {
-    SeamSchemaSpec {
+fn multi_slot_spec(inputs: Vec<SeamInputSlotSpec>) -> GraphBoundarySpec {
+    GraphBoundarySpec {
         id: "studio-mix-seam".to_owned(),
         version: 1,
         inputs,
@@ -412,7 +412,7 @@ fn two_channel_track_seam() -> TrackSeam {
     }
 }
 
-fn dag_with_seam(seam: Option<SeamSchemaSpec>) -> DagSpec {
+fn dag_with_seam(seam: Option<GraphBoundarySpec>) -> DagSpec {
     DagSpec {
         seam,
         ..graph_dag("srcA")

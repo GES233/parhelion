@@ -728,4 +728,177 @@ mod tests {
         reopened.redo(reopened.history_pin()).unwrap();
         assert_eq!(reopened, session);
     }
+
+    #[test]
+    fn host_v6_missing_extras_seam_decodes_as_none_without_provider_or_resign() {
+        let minter = WorkspaceScopedMinter::new("v6-missing-seam").unwrap();
+        let mint = |scope, index| minter.mint(scope, index);
+        let host = make_host(&mint, &phonemes);
+        let mut session = SvsSession::new("v6-missing-seam", "lead", 480).unwrap();
+        let mut note = NewNote::new("n", 0, 480, 60);
+        note.content.lyric = Some("风".into());
+        session
+            .insert_note(session.history_pin(), "lead", note)
+            .unwrap();
+        session
+            .upsert_pin(
+                session.history_pin(),
+                "lead",
+                "n",
+                PinDraft::PitchOffset(vec![LocalPoint::from_offset_milli(0, 500)]),
+                &host,
+            )
+            .unwrap();
+        session
+            .set_track_seam(
+                session.history_pin(),
+                "lead",
+                Some(parhelion::seam::TrackSeam {
+                    schema_id: "v6-test-seam".into(),
+                    schema_version: 1,
+                    channels: vec![parhelion::seam::ChannelDecl {
+                        id: "pitch_offset".into(),
+                        value_schema: "pitch_offset_v2".into(),
+                    }],
+                    routes: vec![],
+                }),
+            )
+            .unwrap();
+
+        let text = encode_project(
+            &session,
+            &TrackGraphs::new(),
+            VoiceBody::Female,
+            PitchEngineKind::Portamento,
+            &host,
+        )
+        .unwrap();
+        let normal = decode_project(&text, &host).unwrap();
+        assert_eq!(normal.session, session, "显式 seam 正常往返");
+
+        let poison_digest = |_: &parhelion::pin_lifecycle::PinBase| -> String {
+            panic!("decode_project 不得调用 PinHost.digest")
+        };
+        let poison_mint =
+            |_: u64, _: u64| -> String { panic!("decode_project 不得调用 PinHost.mint_id") };
+        let poison_phonemes: parhelion_app::TrackPhonemeProbeFn<'_> =
+            std::sync::Arc::new(|_, _| panic!("decode_project 不得调用 PinHost.phonemes"));
+        let poison_host = PinHost {
+            digest: &poison_digest,
+            voicebank_digest: None,
+            phonology_digest: None,
+            phonemes: poison_phonemes,
+            seam_schema_for: None,
+            source_phonology: None,
+            source_phonemes: None,
+            mint_id: &poison_mint,
+        };
+        let intact_poison = decode_project(&text, &poison_host).unwrap();
+        assert_eq!(
+            intact_poison.session, session,
+            "显式 seam 解码不调用 PinHost"
+        );
+
+        let mut legacy_value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let raw_text = serde_json::to_string(&legacy_value).unwrap();
+        assert!(
+            raw_text.contains("PutTrackExtras"),
+            "历史里应含 PutTrackExtras 命令记录"
+        );
+
+        fn strip_extras_seam(v: &mut serde_json::Value, count: &mut usize) {
+            match v {
+                serde_json::Value::Object(map) => {
+                    if map.contains_key("unimplemented")
+                        && map.contains_key("generation_graph")
+                        && map.remove("seam").is_some()
+                    {
+                        *count += 1;
+                    }
+                    for child in map.values_mut() {
+                        strip_extras_seam(child, count);
+                    }
+                }
+                serde_json::Value::Array(items) => {
+                    for child in items {
+                        strip_extras_seam(child, count);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut removed = 0;
+        strip_extras_seam(&mut legacy_value, &mut removed);
+        assert!(
+            removed >= 2,
+            "轨道 extras 与命令 extras 的 seam 键均被移除，实际 {removed}"
+        );
+
+        let legacy_text = serde_json::to_string(&legacy_value).unwrap();
+        let loaded = decode_project(&legacy_text, &poison_host)
+            .expect("缺 seam 键的旧 v6 应能解码且全程不调用 PinHost");
+        assert!(
+            loaded
+                .session
+                .snapshot()
+                .tracks
+                .iter()
+                .all(|t| t.seam.is_none()),
+            "缺 seam 键全部按未绑定 None 处理"
+        );
+        assert_eq!(
+            loaded.session.history_nodes().len(),
+            session.history_nodes().len(),
+            "历史节点结构保持"
+        );
+        // 原签名原样保留（恢复默认通道后 pin 原 base_digest 不变、无需重签）
+        let restored_check = loaded.session.inspect_pins("lead", &host).unwrap();
+        assert_eq!(restored_check.pins.len(), 1);
+        let orig_check = session.inspect_pins("lead", &host).unwrap();
+        assert_eq!(
+            restored_check.pins[0].base_digest,
+            orig_check.pins[0].base_digest
+        );
+        assert_eq!(
+            restored_check.pins[0].status,
+            parhelion_app::PinStatus::Effective
+        );
+
+        for bad_ver in [5_u32, 7_u32] {
+            let mut bad_v = legacy_value.clone();
+            bad_v["version"] = serde_json::json!(bad_ver);
+            assert!(decode_project(&bad_v.to_string(), &poison_host).is_err());
+        }
+        let mut extra_root = legacy_value.clone();
+        extra_root["unexpected_field"] = serde_json::json!(true);
+        assert!(decode_project(&extra_root.to_string(), &poison_host).is_err());
+
+        let mut extra_extras = legacy_value.clone();
+        fn inject_extras_extra(v: &mut serde_json::Value, done: &mut bool) {
+            match v {
+                serde_json::Value::Object(map) => {
+                    if !*done
+                        && map.contains_key("unimplemented")
+                        && map.contains_key("generation_graph")
+                    {
+                        map.insert("extra_extras_key".into(), serde_json::json!(1));
+                        *done = true;
+                    }
+                    for child in map.values_mut() {
+                        inject_extras_extra(child, done);
+                    }
+                }
+                serde_json::Value::Array(items) => {
+                    for child in items {
+                        inject_extras_extra(child, done);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut injected = false;
+        inject_extras_extra(&mut extra_extras, &mut injected);
+        assert!(injected);
+        assert!(decode_project(&extra_extras.to_string(), &poison_host).is_err());
+    }
 }
