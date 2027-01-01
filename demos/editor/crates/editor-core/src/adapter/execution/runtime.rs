@@ -3,7 +3,6 @@ use crate::adapter::graph::{ChangeSet, Edit, GraphInstance};
 use parhelion_generic::pin_binding::{Decision, Evidence, inspect_aligned};
 
 pub type Address = (String, String);
-pub(super) type Overrides<Value> = BTreeMap<Address, Value>;
 pub type Cache<Value> = BTreeMap<String, Entry<Value>>;
 
 #[derive(Clone)]
@@ -12,7 +11,11 @@ pub struct Entry<Value> {
     pub node: StageNodeSpec,
     pub identity: Identity,
     pub inputs: BTreeMap<String, Value>,
+    /// 未叠加节点端口干预的原始产物，供干预变化时复用内部计算结果。
+    pub inner_outputs: BTreeMap<String, Value>,
+    /// 叠加本节点端口干预后的生效产物（下游缓存键输入与实际消费值）。
     pub outputs: BTreeMap<String, Value>,
+    pub intervention_key: String,
 }
 
 impl<Value: Artifact> Entry<Value> {
@@ -228,7 +231,7 @@ impl<Value: Artifact> Runtime<Value> {
     }
 
     pub fn preview(&mut self, cancel: &AtomicBool) -> Result<Execution<Value>, String> {
-        let mut overrides = Overrides::new();
+        let mut overrides = PortInterventions::new();
         for (address, pin) in &self.pins {
             if pin
                 .evidence
@@ -245,12 +248,21 @@ impl<Value: Artifact> Runtime<Value> {
             }) {
                 return Err(format!("覆盖目标已变更: {address:?}"));
             }
-            overrides.insert(address.clone(), pin.replacement.clone());
+            let key = format!(
+                "override:{}:{}:{:?}",
+                address.0,
+                address.1,
+                pin.replacement.port_type()
+            );
+            overrides.insert(
+                address.clone(),
+                PortIntervention::override_value(key, pin.replacement.clone()),
+            );
         }
-        let plan = self
-            .graph
-            .spec()
-            .compile_with(Target::Terminal, &self.registry, overrides)?;
+        let plan =
+            self.graph
+                .spec()
+                .compile_intervened(Target::Terminal, &self.registry, overrides)?;
         Ok(plan.cached(&self.score, cancel, &mut self.cache))
     }
 }

@@ -4,7 +4,45 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::{DagEdge, DagSpec, PortType, StageNodeSpec};
 
 pub mod runtime;
-use runtime::{Cache, Entry, Overrides};
+pub use runtime::Address;
+use runtime::{Cache, Entry};
+use std::sync::Arc;
+
+pub type MergeFn<Value> = Arc<dyn Fn(&Value) -> Result<Value, String> + Send + Sync>;
+
+#[derive(Clone)]
+pub enum PortIntervention<Value> {
+    Override { key: String, value: Value },
+    Merge { key: String, apply: MergeFn<Value> },
+}
+
+impl<Value> PortIntervention<Value> {
+    pub fn override_value(key: impl Into<String>, value: Value) -> Self {
+        Self::Override {
+            key: key.into(),
+            value,
+        }
+    }
+
+    pub fn merge(key: impl Into<String>, apply: MergeFn<Value>) -> Self {
+        Self::Merge {
+            key: key.into(),
+            apply,
+        }
+    }
+
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Override { key, .. } | Self::Merge { key, .. } => key,
+        }
+    }
+
+    pub fn uses_inner(&self) -> bool {
+        matches!(self, Self::Merge { .. })
+    }
+}
+
+pub type PortInterventions<Value> = BTreeMap<Address, PortIntervention<Value>>;
 
 pub trait Artifact: Clone + Eq {
     fn port_type(&self) -> PortType;
@@ -85,7 +123,7 @@ struct Step<'a, Value> {
 }
 
 pub struct Plan<'a, Value> {
-    overrides: Overrides<Value>,
+    interventions: PortInterventions<Value>,
     steps: Vec<Step<'a, Value>>,
     target: (&'a str, &'a str),
 }
@@ -96,16 +134,67 @@ impl DagSpec {
         target: Target<'a>,
         registry: &'a Registry<Value>,
     ) -> Result<Plan<'a, Value>, String> {
-        self.compile_with(target, registry, Overrides::new())
+        self.compile_with(target, registry, PortInterventions::new())
+    }
+
+    pub fn compile_intervened<'a, Value: Artifact>(
+        &'a self,
+        target: Target<'a>,
+        registry: &'a Registry<Value>,
+        interventions: PortInterventions<Value>,
+    ) -> Result<Plan<'a, Value>, String> {
+        self.compile_with(target, registry, interventions)
+    }
+
+    /// 探针观测入口：只求值到目标输出端口 `(node, port)` 所在子图（可带端口干预），
+    /// 返回目标产物与本次实际参与计算的端口产物表。纯内存计算，不进入历史、不碰主音频输出。
+    pub fn evaluate_port<Value: Artifact>(
+        &self,
+        target: (&str, &str),
+        score: &Value,
+        registry: &Registry<Value>,
+        interventions: PortInterventions<Value>,
+        cache: &mut Cache<Value>,
+        cancel: &AtomicBool,
+    ) -> Result<(Value, BTreeMap<Address, Value>), Failure> {
+        let (node, port) = target;
+        let plan = self
+            .compile_intervened(Target::Output(node, port), registry, interventions)
+            .map_err(Failure::Invalid)?;
+        let run = plan.cached(score, cancel, cache);
+        let value = run.output?;
+        Ok((value, run.port_outputs))
     }
 
     fn compile_with<'a, Value: Artifact>(
         &'a self,
         target: Target<'a>,
         registry: &'a Registry<Value>,
-        overrides: Overrides<Value>,
+        interventions: PortInterventions<Value>,
     ) -> Result<Plan<'a, Value>, String> {
         let order = self.topological_order()?;
+        for ((node_id, port_name), intervention) in &interventions {
+            let port = self
+                .stages
+                .iter()
+                .find(|node| node.id == *node_id)
+                .and_then(|node| node.outputs.iter().find(|p| p.name == *port_name))
+                .ok_or_else(|| format!("干预目标输出不存在: {node_id}.{port_name}"))?;
+            if intervention.key().trim().is_empty() {
+                return Err(format!("干预缓存键不能为空: {node_id}.{port_name}"));
+            }
+            if let PortIntervention::Override { value, .. } = intervention
+                && value.port_type() != port.port_type
+            {
+                return Err(format!(
+                    "干预值类型 {:?} 与端口 {}.{} 声明类型 {:?} 不符",
+                    value.port_type(),
+                    node_id,
+                    port_name,
+                    port.port_type
+                ));
+            }
+        }
         let (stage, port) = match target {
             Target::Terminal => (self.terminal_stage.as_str(), self.terminal_port.as_str()),
             Target::Output(stage, port) => (stage, port),
@@ -120,8 +209,13 @@ impl DagSpec {
         for edge in &self.edges {
             incoming.entry(&edge.to_stage).or_default().push(edge);
         }
+        let short_circuits = |node_id: &str, port_name: &str| {
+            interventions
+                .get(&(node_id.to_owned(), port_name.to_owned()))
+                .is_some_and(|intervention| !intervention.uses_inner())
+        };
         let mut needed = BTreeSet::new();
-        if !overrides.contains_key(&(stage.to_owned(), port.to_owned())) {
+        if !short_circuits(stage, port) {
             needed.insert(stage);
         }
         let mut steps = Vec::new();
@@ -131,7 +225,7 @@ impl DagSpec {
             }
             let edges = incoming.remove(node.id.as_str()).unwrap_or_default();
             for edge in &edges {
-                if !overrides.contains_key(&(edge.from_stage.clone(), edge.from_port.clone())) {
+                if !short_circuits(&edge.from_stage, &edge.from_port) {
                     needed.insert(edge.from_stage.as_str());
                 }
             }
@@ -154,7 +248,7 @@ impl DagSpec {
         }
         steps.reverse();
         Ok(Plan {
-            overrides,
+            interventions,
             steps,
             target: (stage, port),
         })
@@ -171,6 +265,8 @@ pub enum Failure {
 pub struct Execution<Value> {
     pub invoked: Vec<String>,
     pub output: Result<Value, Failure>,
+    /// 本次成功执行实际参与计算的节点输出端口值（已应用端口干预后的生效值）。
+    pub port_outputs: BTreeMap<Address, Value>,
 }
 
 impl<Value: Artifact> Plan<'_, Value> {
@@ -190,11 +286,80 @@ impl<Value: Artifact> Plan<'_, Value> {
     ) -> Execution<Value> {
         let mut invoked = Vec::new();
         let mut fresh = Cache::new();
-        let output = self.evaluate(score, cancel, &mut invoked, cache, &mut fresh);
+        let (output, port_outputs) = self.evaluate(score, cancel, &mut invoked, cache, &mut fresh);
         if output.is_ok() {
             cache.extend(fresh);
+        } else {
+            return Execution {
+                invoked,
+                output,
+                port_outputs: BTreeMap::new(),
+            };
         }
-        Execution { invoked, output }
+        Execution {
+            invoked,
+            output,
+            port_outputs,
+        }
+    }
+
+    fn node_interventions<'b>(
+        &'b self,
+        node_id: &str,
+    ) -> Vec<(&'b str, &'b PortIntervention<Value>)> {
+        let mut list: Vec<_> = self
+            .interventions
+            .iter()
+            .filter(|((id, _), _)| id == node_id)
+            .map(|((_, port), intervention)| (port.as_str(), intervention))
+            .collect();
+        list.sort_by_key(|(port, _)| *port);
+        list
+    }
+
+    fn node_intervention_key(&self, node_id: &str) -> String {
+        let parts: Vec<String> = self
+            .node_interventions(node_id)
+            .into_iter()
+            .map(|(port, intervention)| format!("{port}={}", intervention.key()))
+            .collect();
+        parts.join(";")
+    }
+
+    fn apply_node_interventions(
+        &self,
+        node: &StageNodeSpec,
+        mut outputs: BTreeMap<String, Value>,
+    ) -> Result<BTreeMap<String, Value>, Failure> {
+        for (port_name, intervention) in self.node_interventions(&node.id) {
+            match intervention {
+                PortIntervention::Override { value, .. } => {
+                    outputs.insert(port_name.to_owned(), value.clone());
+                }
+                PortIntervention::Merge { apply, .. } => {
+                    let inner = outputs.get(port_name).ok_or_else(|| {
+                        Failure::Invalid(format!("缺少干预输入: {}.{}", node.id, port_name))
+                    })?;
+                    let merged = apply(inner).map_err(Failure::Invalid)?;
+                    let declared = node
+                        .outputs
+                        .iter()
+                        .find(|p| p.name == port_name)
+                        .expect("干预端口已在编译期校验");
+                    if merged.port_type() != declared.port_type {
+                        return Err(Failure::Invalid(format!(
+                            "端口干预合并结果类型 {:?} 与 {}.{} 声明 {:?} 不符",
+                            merged.port_type(),
+                            node.id,
+                            port_name,
+                            declared.port_type
+                        )));
+                    }
+                    outputs.insert(port_name.to_owned(), merged);
+                }
+            }
+        }
+        Ok(outputs)
     }
 
     fn evaluate(
@@ -204,7 +369,36 @@ impl<Value: Artifact> Plan<'_, Value> {
         invoked: &mut Vec<String>,
         cache: &Cache<Value>,
         fresh: &mut Cache<Value>,
-    ) -> Result<Value, Failure> {
+    ) -> (Result<Value, Failure>, BTreeMap<Address, Value>) {
+        match self.run_steps(score, cancel, invoked, cache, fresh) {
+            Ok(effective) => {
+                let flat: BTreeMap<Address, Value> = effective
+                    .into_iter()
+                    .flat_map(|(node_id, ports)| {
+                        ports
+                            .into_iter()
+                            .map(move |(port_name, value)| ((node_id.clone(), port_name), value))
+                    })
+                    .collect();
+                let (stage, port) = self.target;
+                let output = flat
+                    .get(&(stage.to_owned(), port.to_owned()))
+                    .cloned()
+                    .ok_or_else(|| Failure::Invalid(format!("缺少目标输出: {stage}.{port}")));
+                (output, flat)
+            }
+            Err(error) => (Err(error), BTreeMap::new()),
+        }
+    }
+
+    fn run_steps(
+        &self,
+        score: &Value,
+        cancel: &AtomicBool,
+        invoked: &mut Vec<String>,
+        cache: &Cache<Value>,
+        fresh: &mut Cache<Value>,
+    ) -> Result<BTreeMap<String, BTreeMap<String, Value>>, Failure> {
         let check = || {
             if cancel.load(Ordering::Acquire) {
                 Err(Failure::Cancelled)
@@ -212,7 +406,15 @@ impl<Value: Artifact> Plan<'_, Value> {
                 Ok(())
             }
         };
-        let mut results = BTreeMap::<&str, BTreeMap<String, Value>>::new();
+        let mut effective = BTreeMap::<String, BTreeMap<String, Value>>::new();
+        for ((node_id, port_name), intervention) in &self.interventions {
+            if let PortIntervention::Override { value, .. } = intervention {
+                effective
+                    .entry(node_id.clone())
+                    .or_default()
+                    .insert(port_name.clone(), value.clone());
+            }
+        }
         // Recheck before cache lookup or any stage runs: plans may outlive host resource changes.
         for step in &self.steps {
             check()?;
@@ -231,7 +433,16 @@ impl<Value: Artifact> Plan<'_, Value> {
         for step in &self.steps {
             check()?;
             let node = step.node;
-            let mut inputs = BTreeMap::new();
+            let all_outputs_overridden = !node.outputs.is_empty()
+                && node.outputs.iter().all(|port| {
+                    self.interventions
+                        .get(&(node.id.clone(), port.name.clone()))
+                        .is_some_and(|intervention| !intervention.uses_inner())
+                });
+            if all_outputs_overridden {
+                continue;
+            }
+            let mut inputs_owned = BTreeMap::<String, Value>::new();
             for port in node.inputs.iter().filter(|port| port.from_request) {
                 if score.port_type() != port.port_type {
                     return Err(Failure::Invalid(format!(
@@ -239,36 +450,83 @@ impl<Value: Artifact> Plan<'_, Value> {
                         node.id, port.name
                     )));
                 }
-                inputs.insert(port.name.as_str(), score);
+                inputs_owned.insert(port.name.clone(), score.clone());
             }
             for edge in &step.incoming {
-                let value = self
-                    .overrides
-                    .get(&(edge.from_stage.clone(), edge.from_port.clone()))
-                    .or_else(|| results.get(edge.from_stage.as_str())?.get(&edge.from_port))
+                let value = effective
+                    .get(&edge.from_stage)
+                    .and_then(|ports| ports.get(&edge.from_port))
+                    .cloned()
                     .ok_or_else(|| {
                         Failure::Invalid(format!(
                             "缺少输出: {}.{}",
                             edge.from_stage, edge.from_port
                         ))
                     })?;
-                inputs.insert(edge.to_port.as_str(), value);
+                inputs_owned.insert(edge.to_port.clone(), value);
             }
             let identity = step.identity.clone();
             let context = step.implementation.context();
-            if let Some(hit) = cache
-                .get(&node.id)
-                .filter(|entry| entry.context == context && entry.matches(node, &identity, &inputs))
-            {
-                results.insert(&node.id, hit.outputs.clone());
+            let intervention_key = self.node_intervention_key(&node.id);
+            let effective_hit = {
+                let inputs_refs: BTreeMap<&str, &Value> = inputs_owned
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value))
+                    .collect();
+                cache
+                    .get(&node.id)
+                    .filter(|entry| {
+                        entry.context == context
+                            && entry.intervention_key == intervention_key
+                            && entry.matches(node, &identity, &inputs_refs)
+                    })
+                    .map(|hit| hit.outputs.clone())
+            };
+            if let Some(outputs) = effective_hit {
+                effective.insert(node.id.clone(), outputs);
                 continue;
             }
-            invoked.push(node.id.clone());
-            let result = step.implementation.run(node, &inputs, cancel);
+            let cached_inner = {
+                let inputs_refs: BTreeMap<&str, &Value> = inputs_owned
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value))
+                    .collect();
+                cache
+                    .get(&node.id)
+                    .filter(|entry| {
+                        entry.context == context && entry.matches(node, &identity, &inputs_refs)
+                    })
+                    .map(|hit| hit.inner_outputs.clone())
+            };
+            if let Some(inner_outputs) = cached_inner {
+                let outputs = self.apply_node_interventions(node, inner_outputs.clone())?;
+                fresh.insert(
+                    node.id.clone(),
+                    Entry {
+                        context,
+                        node: node.clone(),
+                        identity,
+                        inputs: inputs_owned,
+                        inner_outputs,
+                        outputs: outputs.clone(),
+                        intervention_key,
+                    },
+                );
+                effective.insert(node.id.clone(), outputs);
+                continue;
+            }
             check()?;
-            let outputs =
-                result.map_err(|error| Failure::Invalid(format!("{}: {error}", node.id)))?;
-            for (name, value) in &outputs {
+            invoked.push(node.id.clone());
+            let inner_outputs = {
+                let inputs_refs: BTreeMap<&str, &Value> = inputs_owned
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value))
+                    .collect();
+                let result = step.implementation.run(node, &inputs_refs, cancel);
+                check()?;
+                result.map_err(|error| Failure::Invalid(format!("{}: {error}", node.id)))?
+            };
+            for (name, value) in &inner_outputs {
                 if !node
                     .outputs
                     .iter()
@@ -281,37 +539,30 @@ impl<Value: Artifact> Plan<'_, Value> {
                 }
             }
             for port in &node.outputs {
-                if port.required && !outputs.contains_key(&port.name) {
+                if port.required && !inner_outputs.contains_key(&port.name) {
                     return Err(Failure::Invalid(format!(
                         "缺少输出: {}.{}",
                         node.id, port.name
                     )));
                 }
             }
+            let outputs = self.apply_node_interventions(node, inner_outputs.clone())?;
             fresh.insert(
                 node.id.clone(),
                 Entry {
                     context,
                     node: node.clone(),
                     identity,
-                    inputs: inputs
-                        .into_iter()
-                        .map(|(key, value)| (key.to_owned(), value.clone()))
-                        .collect(),
+                    inputs: inputs_owned,
+                    inner_outputs,
                     outputs: outputs.clone(),
+                    intervention_key,
                 },
             );
-            results.insert(&node.id, outputs);
+            effective.insert(node.id.clone(), outputs);
         }
-        let (stage, port) = self.target;
         check()?;
-        if let Some(value) = self.overrides.get(&(stage.to_owned(), port.to_owned())) {
-            return Ok(value.clone());
-        }
-        results
-            .remove(stage)
-            .and_then(|mut outputs| outputs.remove(port))
-            .ok_or_else(|| Failure::Invalid(format!("缺少目标输出: {stage}.{port}")))
+        Ok(effective)
     }
 }
 

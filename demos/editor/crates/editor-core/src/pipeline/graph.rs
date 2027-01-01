@@ -30,7 +30,7 @@ impl PipelineCache {
                 .entries
                 .get(stage)
                 .ok_or_else(|| format!("已执行阶段 {stage} 缺少归档结果"))?;
-            for (port, output) in &entry.outputs {
+            for (port, output) in &entry.inner_outputs {
                 let fact = match &*output.0 {
                     Data::Phones(phrases) => {
                         let Some(Data::Score(score)) = entry.inputs.get("score").map(|v| &*v.0)
@@ -89,11 +89,6 @@ impl PipelineCache {
 pub enum Controls {
     Body(VoiceBody),
     Engine(PitchEngineKind),
-    Duration(Vec<(String, u64, i64)>),
-    Pitch(
-        Vec<(String, Vec<CurvePoint>)>,
-        Vec<(String, Vec<CurvePoint>)>,
-    ),
 }
 
 pub struct Timing {
@@ -123,7 +118,6 @@ pub enum Data {
     Score(Arc<PreparedScore>),
     Controls(Controls),
     Phones(Vec<Vec<Syllable>>),
-    Raw(Arc<Vec<phrase::RawPhrase>>),
     Native(Arc<Vec<phrase::RawPhrase>>),
     Timing(Arc<Timing>),
     Timeline(Timeline),
@@ -190,10 +184,14 @@ pub fn run_pipeline_with_adapters(
         .as_ref()
         .map_or(&template, |instance| instance.spec());
     let registry = adapters.build_stage_registry(job)?;
-    let score = Value(Arc::new(Data::Score(Arc::new(prepare_score(job)?))));
-    let plan = graph.compile(Target::Terminal, &registry)?;
+    let prepared = Arc::new(prepare_score(job)?);
+    let score = Value(Arc::new(Data::Score(prepared.clone())));
+    let interventions =
+        crate::adapter::chimera_stages::build_pin_port_interventions(job, &prepared, graph);
+    let plan = graph.compile_intervened(Target::Terminal, &registry, interventions)?;
     let completed = plan.stages().map(str::to_owned).collect();
     let execution = plan.cached(&score, cancel, &mut cache.entries);
+    let port_outputs = execution.port_outputs.clone();
     let output = execution.output.map_err(|error| match error {
         Failure::Cancelled => "渲染已取消".to_owned(),
         Failure::Invalid(reason) => reason,
@@ -225,6 +223,7 @@ pub fn run_pipeline_with_adapters(
         summary,
         cache,
         duration_sec,
+        port_outputs,
     })
 }
 
@@ -234,7 +233,7 @@ impl Artifact for Value {
             Data::Score(_) => PortType::Score,
             Data::Controls(_) => PortType::ExtraControl("chimera.request".into()),
             Data::Phones(_) => PortType::Phonemes,
-            Data::Raw(_) | Data::Timing(_) => PortType::DurationPlan,
+            Data::Timing(_) => PortType::DurationPlan,
             Data::Native(_) | Data::Artic(_) => PortType::AcousticFeatures,
             Data::Timeline(_) => PortType::Timeline,
             Data::Base(..) | Data::Pitch(_) => PortType::PitchCurve,

@@ -18,7 +18,7 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 
 ## 编辑器代码导航
 
-生成图已支持无界面编辑、变更重放、按目标执行、端口覆盖、缓存与两阶段检查。顶部基底唱法只改当前轨，支持撤销、重做和历史试听；未绑定的轨道沿用工程默认唱法。Chimera 试听、导出与录制共用八节点图。工程 JSON v6 保存完整历史窗口与图版本分支，重开恢复保留窗口内的撤销/分支历史与图绑定。后续验收见[双 DAG 施工计划](graph-plan.md)。
+生成图已支持无界面编辑、变更重放、按目标执行、端口干预 overlay、缓存与两阶段检查。顶部基底唱法只改当前轨，支持撤销、重做和历史试听；未绑定的轨道沿用工程默认唱法。Chimera 试听、导出与录制共用六节点图（手调经目标输出端口干预注入，不占专用 `*_pins` 节点）。工程 JSON v6 保存完整历史窗口与图版本分支，重开恢复保留窗口内的撤销/分支历史与图绑定。后续验收见[双 DAG 施工计划](graph-plan.md)。
 
 - `src/main.rs` 负责启动与帧编排。`src/app/` 放编辑器状态、会话控制和操作：`state.rs` 组织选区、拖拽、视口、播放、缓存等状态；`controller.rs` 与 `controller/graphs.rs` 的 `SessionController` 持有会话、轨道生成图档案与 `AdapterRegistry`，桌面端与无头端共用这一实现；`actions/` 下的 `note_actions.rs`、`pin_actions.rs` 和 `history_actions.rs` 负责写入与反馈；`curve_channels.rs` 是自定义标量曲线的元数据与 spec 工厂；`command.rs` 是 `EditorCommand` 分发。
 - `src/app/files.rs` 的 `install_project` 统一处理打开 JSON 和确认导入 MIDI 后的状态切换。仅预览时不切换会话。
@@ -158,21 +158,23 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   `RenderRequest.extra_inputs`（参考 `ChimeraAdapter` 消费 `EXTRA_VOICE_BODY` 的方式）。当前激活的 Chimera 默认不消费任何自定义
   标量通道，因此自定义泳道右上角与 Inspector 自定义卡会显示中性提示「当前引擎不消费 · 手调保留」，而 `PinStatus` 与
   `lowered_curve` 照常工作（`Effective` 只代表内核 lowering 准入，不代表模型已消费），不为演示伪造影响 PCM 的假控制。
-- **图接缝槽位 `delivery` 与内置手调交付**：`DagSpec.seam` 的槽位可额外声明宿主扩展
-  `"delivery": { "kind": "pitch_offsets" | "score_pitches" | "duration_overrides", "stage": "..." }`（不进内核 `SeamInputSlot`）。
-  校验要求 `stage` 存在且 kind 匹配（`pitch_offsets`/`score_pitches` → `chimera.pitch_pins`，`duration_overrides` → `chimera.duration_pins`），
-  且槽 `value_schema` 与 kind 规范 schema 一致。默认 Chimera 模板 `ChimeraAdapter::dag_spec()` 仍未声明 seam（`seam: None`）；需显式启用时用
-  `ChimeraAdapter::seam_dag_spec()` 或经 `Edit::Seam` / `SessionController::edit_graph` 给图 revision 加 `seam`。接缝轨道的试听
-  `build_track_jobs` 只把 `project_seam_delivery` 判定为 `Delivered` 的内置桶送进 `RenderJob`（送入 `Controls` 触发对应 DAG 节点重算并改变 PCM）；
-  槽位无 `delivery`（`NoDeliveryTarget`）时即使 pin `Effective` 也不注入图。普通 `seam=None` 轨道仍按 `job_for_track` 交付全部 `lowered_*`。
-  自定义曲线 `ValuePoints` 本轮仍只画线，除非未来接入真实消费节点。
+- **图接缝槽位 `delivery` 与内置手调交付（端口干预 overlay）**：`DagSpec.seam` 的槽位可额外声明宿主扩展
+  `"delivery": { "kind": "pitch_offsets" | "score_pitches" | "duration_overrides", "node": "<节点 id>", "port": "<输出端口名>" }`（不进内核 `SeamInputSlot`）。
+  校验要求目标输出端口 `node.port` 存在且端口类型匹配（`pitch_offsets`/`score_pitches` → `PitchCurve`，`duration_overrides` → `DurationPlan`，
+  不限定节点 id/kind），且槽 `value_schema` 与 kind 规范 schema 一致。默认 Chimera 模板 `ChimeraAdapter::dag_spec()` 仍未声明 seam（`seam: None`，6 个节点）；
+  需显式启用时用 `ChimeraAdapter::seam_dag_spec()`（默认指向 `pitch_stage.base` 与 `duration_predict.raw`）或经 `Edit::Seam` / `SessionController::edit_graph`
+  给图 revision 加 `seam`。接缝轨道的试听 `build_track_jobs` 把 `project_seam_delivery` 判为 `Delivered` 的内置桶与 `deliveries`（`check_engine` 的 `PortRef` 绑定列表）
+  送进 `RenderJob`；`run_pipeline` 经 `DagSpec::compile_intervened` 把合并闭包应用到目标输出端口上（`Merge` 复用缓存的 inner 产物，下游沿普通边收到合并值，
+  内部预测节点不重跑）。槽位无 `delivery`（`NoDeliveryTarget`）时即使 pin `Effective` 也不注入图。普通 `seam=None` 轨道仍按 `job_for_track` 交付全部
+  `lowered_*`（`port_deliveries: None` 走默认端口）。端口产物表通过 `PipelineOutput.port_outputs` / `DagSpec::evaluate_port` 暴露（纯 `editor-core`、零 egui），
+  供探针 UI 直接按 `(node, port)` 读取。自定义曲线 `ValuePoints` 本轮仍只画线，除非未来接入真实消费节点。
 
 ### 接缝与图接口（Inspector 第三个页签）
 
 - 右侧 Inspector 第三个页签「接缝」（`InspectorTab::Seam`，hit key `inspector_tab_seam`；前两个键 `inspector_tab_props`、
   `inspector_tab_receipt` 不变，三个页签等宽且 Receipt 角标按 `r.right()` 定位）展示已提交 `TrackSeam` 的 `schema_id@version`、
   当前图引用、图声明的 `DagSpec.seam`、`check_compatibility` 问题数与前 5 条中文原因，以及各渠道图交付状态
-  （`Delivered` 已送入图节点 / `NoDeliveryTarget` 图槽未配置交付 · 手调保留 / `Incompatible` 接缝失配 · 未送入）。
+  （`Delivered` 已送入图端口 / `NoDeliveryTarget` 图槽未配置交付 · 手调保留 / `Incompatible` 接缝失配 · 未送入）。
 - 草稿预检预览：表单内「草稿原子绑定预检」直接调用与提交同一个 `check_track_boundary_binding(draft.seam, target_boundary)` 纯函数展示通过/问题数与明细；
   正式提交（`SessionController::bind_track_seam`）也只调这一个预检函数（分层：`SvsSession::bind_track_seam` 是内核纯数据写入，宿主完整图边界校验只在宿主纯函数）。
 - 表单按钮 hit key 一览（所有按钮 `ui_hit_rects` 均登记）：
@@ -211,10 +213,10 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   因来源未变，原 `base_digest` 不变、原签名直接恢复 `Effective`。
 - **rev3**：`duration_in` 槽 `delivery = None`，并附带一个同 `source`、同样 `delivery = None` 的 `duration_fix_in` 槽
   （使从 rev0 原路由或 rev2 修线后路由切到 rev3 都保持兼容）——duration pin **仍 `Effective`** 且 `track_passed = true`，
-  但 `delivery.duration` 为 `NoDeliveryTarget`，演示轨 `RenderJob.duration_overrides` 为空（内核有效 ≠ 送入图节点）。
+  但 `delivery.duration` 为 `NoDeliveryTarget`，演示轨 `RenderJob.duration_overrides` 为空（内核有效 ≠ 送入图端口）。
 
 **6 步人工验收路线**（1440×960 窗口，右栏宽度内首屏可见；装载后自动切到新演示轨 `seam_demo`）：
-1. 切到「接缝」页签点「装载接缝演示」→ 左栏看到新增 `seam_demo` 轨（原轨道仍在）并自动选中，右栏确认兼容、两渠道「已送入图节点」、2 笔手调生效；
+1. 切到「接缝」页签点「装载接缝演示」→ 左栏看到新增 `seam_demo` 轨（原轨道仍在）并自动选中，右栏确认兼容、两渠道「已送入图端口」、2 笔手调生效；
 2. 循环「目标图」到 `#gid rev1` → 点「仅换图」→ 时长手调进入待确认（`BaseChanged`），音高偏移仍生效；此时按 `Space` 试听听感变化；
 3. 循环 `duration` 槽位错接到 `pitch_offset_in` → 点「原子绑定」→ 被拒（预检提示值契约不符、历史不变）且草稿保留错路由（表单内实时草稿预检提示同步变红）；
 4. 循环目标图到 rev2 → 点「按目标图生成接线草稿」→ 点「仅换图」→ 出现 `duration_in` 目标槽缺失失配 → 再点「按目标图生成接线草稿」

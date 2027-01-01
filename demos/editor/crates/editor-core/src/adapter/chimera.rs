@@ -114,19 +114,21 @@ impl ChimeraAdapter {
         }
     }
 
-    /// 显式声明接缝与内置手调交付槽的 Chimera 八节点图；`dag_spec()` 本身仍保持 `seam: None`。
+    /// 显式声明接缝与内置手调交付槽的 Chimera 图（手调经输出端口 overlay 注入，不占专用节点）；
+    /// `dag_spec()` 本身仍保持 `seam: None`。
     pub fn seam_dag_spec(&self) -> DagSpec {
         use crate::adapter::{
             GraphBoundarySpec, SeamDeliveryKind, SeamDeliverySpec, SeamInputSlotSpec,
         };
-        let slot = |name: &str, kind: SeamDeliveryKind, stage: &str| SeamInputSlotSpec {
+        let slot = |name: &str, kind: SeamDeliveryKind, node: &str, port: &str| SeamInputSlotSpec {
             name: name.into(),
             value_schema: kind.expected_value_schema(),
             required: false,
             source: None,
             delivery: Some(SeamDeliverySpec {
                 kind,
-                stage: stage.into(),
+                node: node.into(),
+                port: port.into(),
             }),
         };
         let mut spec = self.dag_spec();
@@ -137,17 +139,20 @@ impl ChimeraAdapter {
                 slot(
                     "pitch_offset_in",
                     SeamDeliveryKind::PitchOffsets,
-                    "pitch_pins",
+                    "pitch_stage",
+                    "base",
                 ),
                 slot(
                     "score_pitch_in",
                     SeamDeliveryKind::ScorePitches,
-                    "pitch_pins",
+                    "pitch_stage",
+                    "base",
                 ),
                 slot(
                     "duration_in",
                     SeamDeliveryKind::DurationOverrides,
-                    "duration_pins",
+                    "duration_predict",
+                    "raw",
                 ),
             ],
             sources: Vec::new(),
@@ -203,13 +208,6 @@ impl AcousticAdapter for ChimeraAdapter {
                         control(EXTRA_VOICE_BODY),
                     ],
                     vec![port("raw", DurationPlan), port("native", AcousticFeatures)],
-                    vec![],
-                ),
-                stage(
-                    "duration_pins",
-                    "时长手调与时间扭曲",
-                    vec![port("raw", DurationPlan)],
-                    vec![port("timing", DurationPlan)],
                     vec![PinKind::Duration],
                 ),
                 stage(
@@ -231,13 +229,6 @@ impl AcousticAdapter for ChimeraAdapter {
                     "基底音高",
                     vec![port("timeline", Timeline), control(EXTRA_PITCH_ENGINE)],
                     vec![port("base", PitchCurve)],
-                    vec![],
-                ),
-                stage(
-                    "pitch_pins",
-                    "音高手调",
-                    vec![port("base", PitchCurve), port("timeline", Timeline)],
-                    vec![port("f0_curve", PitchCurve)],
                     vec![PinKind::PitchOffset, PinKind::ScorePitch],
                 ),
                 stage(
@@ -254,15 +245,22 @@ impl AcousticAdapter for ChimeraAdapter {
             ],
             edges: vec![
                 link("phonemize", "phones", "duration_predict"),
-                link("duration_predict", "raw", "duration_pins"),
+                DagEdge {
+                    from_stage: "duration_predict".into(),
+                    from_port: "raw".into(),
+                    to_stage: "timeline".into(),
+                    to_port: "timing".into(),
+                },
                 link("duration_predict", "native", "artic_plan"),
-                link("duration_pins", "timing", "timeline"),
                 link("timeline", "timeline", "artic_plan"),
                 link("timeline", "timeline", "pitch_stage"),
-                link("timeline", "timeline", "pitch_pins"),
-                link("pitch_stage", "base", "pitch_pins"),
+                DagEdge {
+                    from_stage: "pitch_stage".into(),
+                    from_port: "base".into(),
+                    to_stage: "vocal_tract_render".into(),
+                    to_port: "f0_curve".into(),
+                },
                 link("artic_plan", "gestures", "vocal_tract_render"),
-                link("pitch_pins", "f0_curve", "vocal_tract_render"),
             ],
             terminal_stage: "vocal_tract_render".into(),
             terminal_port: "pcm".into(),
@@ -409,6 +407,7 @@ impl AcousticAdapter for ChimeraAdapter {
             score_pitches: request.score_pitches.clone(),
             duration_overrides: request.duration_overrides.clone(),
             start_tick: request.start_tick,
+            port_deliveries: None,
         };
         let prev_cache = self
             .cache
@@ -443,10 +442,10 @@ mod tests {
         let graph = adapter.dag_spec();
         graph.validate().expect("valid chimera dag");
         for (source, target) in [
-            ("duration_pins", "timeline"),
+            ("duration_predict", "timeline"),
             ("timeline", "pitch_stage"),
-            ("pitch_stage", "pitch_pins"),
-            ("pitch_pins", "vocal_tract_render"),
+            ("pitch_stage", "vocal_tract_render"),
+            ("artic_plan", "vocal_tract_render"),
         ] {
             assert!(
                 graph

@@ -215,20 +215,31 @@ impl DagSpec {
                     let stage = self
                         .stages
                         .iter()
-                        .find(|stage| stage.id == delivery.stage)
+                        .find(|stage| stage.id == delivery.node)
                         .ok_or_else(|| {
                             format!(
-                                "接缝槽 {} 的 delivery 目标 stage 不存在: {}",
-                                slot.name, delivery.stage
+                                "接缝槽 {} 的 delivery 目标节点不存在: {}",
+                                slot.name, delivery.node
                             )
                         })?;
-                    if stage.kind != delivery.kind.consumer_kind() {
+                    let port = stage
+                        .outputs
+                        .iter()
+                        .find(|port| port.name == delivery.port)
+                        .ok_or_else(|| {
+                            format!(
+                                "接缝槽 {} 的 delivery 目标输出端口不存在: {}.{}",
+                                slot.name, delivery.node, delivery.port
+                            )
+                        })?;
+                    if port.port_type != delivery.kind.expected_port_type() {
                         return Err(format!(
-                            "接缝槽 {} 的 delivery 目标 {} kind 为 {}，预期 {}",
+                            "接缝槽 {} 的 delivery 目标端口 {}.{} 类型 {:?} 不符合预期 {:?}",
                             slot.name,
-                            delivery.stage,
-                            stage.kind,
-                            delivery.kind.consumer_kind()
+                            delivery.node,
+                            delivery.port,
+                            port.port_type,
+                            delivery.kind.expected_port_type()
                         ));
                     }
                     let expected_schema = delivery.kind.expected_value_schema();

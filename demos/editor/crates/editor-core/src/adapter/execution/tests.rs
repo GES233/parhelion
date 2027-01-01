@@ -376,7 +376,9 @@ fn cached_node_requires_matching_version_resources_config_and_inputs() {
         node: node.clone(),
         identity: identity.clone(),
         inputs: BTreeMap::from([("score".into(), SCORE)]),
+        inner_outputs: BTreeMap::new(),
         outputs: BTreeMap::new(),
+        intervention_key: String::new(),
     };
     let inputs = BTreeMap::from([("score", &SCORE)]);
     assert!(entry.matches(&node, &identity, &inputs));
@@ -488,4 +490,200 @@ fn cancellation_and_bad_outputs_never_publish_partial_results() {
         .execute(&SCORE, &AtomicBool::new(false));
     assert_eq!(run.output, Err(Failure::Cancelled));
     assert_eq!(calls.take().last().unwrap(), "synth");
+}
+
+#[test]
+fn port_override_on_producer_output_short_circuits_and_leaves_raw_cache_clean() {
+    let calls = Calls::default();
+    let registry = registry(&calls);
+    let graph = diamond();
+    let cancel = AtomicBool::new(false);
+    let mut cache = Cache::new();
+    let mut interventions = PortInterventions::new();
+    interventions.insert(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::override_value("pin:test-offset", curve(40)),
+    );
+    let plan = graph
+        .compile_intervened(Target::Terminal, &registry, interventions)
+        .unwrap();
+    assert!(!plan.stages().any(|id| id == "left"));
+    let run = plan.cached(&SCORE, &cancel, &mut cache);
+    assert_eq!(run.output, Ok(Sample(PortType::Waveform, 44)));
+    assert_eq!(calls.take(), vec!["source", "right", "synth"]);
+    assert!(!cache.contains_key("left"), "短路节点不应写入原始缓存");
+    assert_eq!(
+        run.port_outputs.get(&("left".to_owned(), "out".to_owned())),
+        Some(&curve(40)),
+        "端口产物表暴露覆盖后的生效端口值"
+    );
+    assert_eq!(
+        run.port_outputs
+            .get(&("right".to_owned(), "out".to_owned())),
+        Some(&curve(4))
+    );
+
+    let plain = graph.compile(Target::Terminal, &registry).unwrap();
+    let restored = plain.cached(&SCORE, &cancel, &mut cache);
+    assert_eq!(restored.output, Ok(Sample(PortType::Waveform, 10)));
+}
+
+#[test]
+fn port_merge_reuses_cached_inner_and_memoizes_merge_result() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering as AOrdering};
+
+    let calls = Calls::default();
+    let registry = registry(&calls);
+    let graph = diamond();
+    let cancel = AtomicBool::new(false);
+    let mut cache = Cache::new();
+    graph
+        .compile(Target::Terminal, &registry)
+        .unwrap()
+        .cached(&SCORE, &cancel, &mut cache);
+    assert_eq!(calls.take(), vec!["source", "left", "right", "synth"]);
+
+    let merge_calls = Arc::new(AtomicUsize::new(0));
+    let make_plan = |offset: i32, counter: Arc<AtomicUsize>| {
+        let mut interventions = PortInterventions::new();
+        interventions.insert(
+            ("left".to_owned(), "out".to_owned()),
+            PortIntervention::merge(
+                format!("offset:{offset}"),
+                Arc::new(move |inner: &Sample| -> Result<Sample, String> {
+                    counter.fetch_add(1, AOrdering::Relaxed);
+                    Ok(Sample(PortType::PitchCurve, inner.1 + offset))
+                }),
+            ),
+        );
+        graph
+            .compile_intervened(Target::Terminal, &registry, interventions)
+            .unwrap()
+    };
+
+    let plan = make_plan(7, merge_calls.clone());
+    let run = plan.cached(&SCORE, &cancel, &mut cache);
+    assert_eq!(run.output, Ok(Sample(PortType::Waveform, 17)));
+    assert_eq!(
+        run.invoked,
+        vec!["synth".to_owned()],
+        "merge 作用于缓存 inner，只有消费合并值的下游重跑"
+    );
+    assert_eq!(calls.take(), vec!["synth"]);
+    assert_eq!(merge_calls.load(AOrdering::Relaxed), 1);
+    assert_eq!(
+        run.port_outputs.get(&("left".to_owned(), "out".to_owned())),
+        Some(&Sample(PortType::PitchCurve, 13)),
+        "探针从端口产物表读到合并后的端口产物"
+    );
+
+    let run2 = plan.cached(&SCORE, &cancel, &mut cache);
+    assert_eq!(run2.output, Ok(Sample(PortType::Waveform, 17)));
+    assert!(run2.invoked.is_empty());
+    assert_eq!(
+        merge_calls.load(AOrdering::Relaxed),
+        1,
+        "同 key 命中合并缓存不重复合并"
+    );
+
+    let plan3 = make_plan(10, merge_calls.clone());
+    let run3 = plan3.cached(&SCORE, &cancel, &mut cache);
+    assert_eq!(run3.output, Ok(Sample(PortType::Waveform, 20)));
+    assert_eq!(run3.invoked, vec!["synth".to_owned()]);
+    assert_eq!(
+        merge_calls.load(AOrdering::Relaxed),
+        2,
+        "merge key 改变只重跑 merge，不重跑 inner run"
+    );
+    assert_eq!(calls.take(), vec!["synth"]);
+}
+
+#[test]
+fn port_intervention_rejects_bad_targets_keys_and_result_types_explicitly() {
+    let calls = Calls::default();
+    let registry = registry(&calls);
+    let graph = diamond();
+    let cancel = AtomicBool::new(false);
+
+    let wrong_target = BTreeMap::from([(
+        ("left".to_owned(), "missing".to_owned()),
+        PortIntervention::override_value("k1", curve(5)),
+    )]);
+    assert!(
+        graph
+            .compile_intervened(Target::Terminal, &registry, wrong_target)
+            .is_err()
+    );
+
+    let wrong_type = BTreeMap::from([(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::override_value("k2", Sample(PortType::Score, 5)),
+    )]);
+    assert!(
+        graph
+            .compile_intervened(Target::Terminal, &registry, wrong_type)
+            .is_err()
+    );
+
+    let empty_key = BTreeMap::from([(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::override_value("", curve(5)),
+    )]);
+    assert!(
+        graph
+            .compile_intervened(Target::Terminal, &registry, empty_key)
+            .is_err()
+    );
+
+    let mut merge_bad_type = PortInterventions::new();
+    merge_bad_type.insert(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::merge(
+            "bad-merge",
+            std::sync::Arc::new(|_: &Sample| -> Result<Sample, String> {
+                Ok(Sample(PortType::Score, 99))
+            }),
+        ),
+    );
+    let mut cache = Cache::new();
+    let run = graph
+        .compile_intervened(Target::Terminal, &registry, merge_bad_type)
+        .unwrap()
+        .cached(&SCORE, &cancel, &mut cache);
+    assert!(matches!(run.output, Err(Failure::Invalid(_))));
+    assert!(run.port_outputs.is_empty(), "失败执行不发布端口产物");
+    assert!(cache.is_empty(), "失败执行不写入缓存");
+    assert!(!calls.borrow().contains(&"synth".to_string()));
+}
+
+#[test]
+fn evaluate_port_reads_target_subgraph_without_running_terminal_synthesis() {
+    let calls = Calls::default();
+    let registry = registry(&calls);
+    let graph = diamond();
+    let mut cache = Cache::new();
+    let mut interventions = PortInterventions::new();
+    interventions.insert(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::merge(
+            "probe-off",
+            std::sync::Arc::new(|inner: &Sample| -> Result<Sample, String> {
+                Ok(Sample(PortType::PitchCurve, inner.1 + 100))
+            }),
+        ),
+    );
+    let (value, ports) = graph
+        .evaluate_port(
+            ("left", "out"),
+            &SCORE,
+            &registry,
+            interventions,
+            &mut cache,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+    assert_eq!(value, Sample(PortType::PitchCurve, 106));
+    assert_eq!(ports.len(), 2);
+    assert_eq!(calls.take(), vec!["source", "left"]);
 }

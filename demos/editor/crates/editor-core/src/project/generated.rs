@@ -421,6 +421,7 @@ mod tests {
             score_pitches: vec![],
             duration_overrides: vec![],
             start_tick: 0,
+            port_deliveries: None,
         };
         let fractional = Source::capture("lead", &job);
         job.notes[0].content.pitch = Pitch::from(61);

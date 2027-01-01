@@ -32,6 +32,7 @@ fn base_job() -> RenderJob {
         score_pitches: Vec::new(),
         duration_overrides: Vec::new(),
         start_tick: 0,
+        port_deliveries: None,
     }
 }
 
@@ -42,7 +43,7 @@ fn graph_replacement_changes_pcm_without_changing_job_controls() {
     let mut job = base_job();
     job.notes.truncate(2);
     let first = run_pipeline(&job, PipelineCache::default(), &cancel).unwrap();
-    assert_eq!(first.invoked.len(), 8);
+    assert_eq!(first.invoked.len(), 6);
     let mut graph = ChimeraAdapter::new().dag_spec().instantiate().unwrap();
     let mut predictor = graph
         .spec()
@@ -58,10 +59,7 @@ fn graph_replacement_changes_pcm_without_changing_job_controls() {
         .unwrap();
     job.graph = Some(graph);
     let modified = run_pipeline(&job, first.cache, &cancel).unwrap();
-    assert_eq!(
-        modified.invoked,
-        ["pitch_stage", "pitch_pins", "vocal_tract_render"]
-    );
+    assert_eq!(modified.invoked, ["pitch_stage", "vocal_tract_render"]);
     assert_ne!(modified.samples, first.samples);
     assert!(run_pipeline(&job, modified.cache.clone(), &AtomicBool::new(true)).is_err());
     let warm = run_pipeline(&job, modified.cache, &cancel).unwrap();
@@ -70,7 +68,7 @@ fn graph_replacement_changes_pcm_without_changing_job_controls() {
     job.duration_overrides
         .push((job.notes[0].id.clone(), 0, 110));
     let timed = run_pipeline(&job, warm.cache, &cancel).unwrap();
-    assert_eq!(timed.invoked[0], "duration_pins");
+    assert_eq!(timed.invoked[0], "timeline");
     assert!(!timed.invoked.iter().any(|id| id == "duration_predict"));
     assert_ne!(timed.samples, modified.samples);
 }
@@ -223,6 +221,7 @@ fn pitch_pin_is_actually_sung_and_matches_curve() {
         score_pitches: Vec::new(),
         duration_overrides: Vec::new(),
         start_tick: 0,
+        port_deliveries: None,
     };
     let base_out = run_pipeline(&plain, PipelineCache::default(), &cancel).unwrap();
 
@@ -383,6 +382,7 @@ fn duration_overrides_change_realized_durations_for_onset_nucleus_and_melisma() 
         score_pitches: Vec::new(),
         duration_overrides: vec![],
         start_tick: 0,
+        port_deliveries: None,
     };
     let a = run_pipeline(&job, PipelineCache::default(), &cancel).unwrap();
     job.duration_overrides = vec![("n_bian".to_owned(), 0, 120)];
@@ -673,6 +673,7 @@ fn variable_tempo_maps_note_seconds_and_duration_pin_ticks_after_change() {
         score_pitches: Vec::new(),
         duration_overrides: Vec::new(),
         start_tick: 0,
+        port_deliveries: None,
     };
     let cancel = AtomicBool::new(false);
     let var_out = run_pipeline(&base, PipelineCache::default(), &cancel).unwrap();
@@ -951,6 +952,7 @@ fn seam_delivery_fixture(
         score_pitches: Vec::new(),
         duration_overrides: Vec::new(),
         start_tick: 0,
+        port_deliveries: None,
     };
     (session, check, job)
 }
@@ -1006,12 +1008,16 @@ fn chimera_seam_template_declares_delivery_and_default_template_stays_unseamed()
     );
     assert_eq!(instance.spec().seam, seam_dag.seam);
 
+    assert_eq!(default_dag.stages.len(), 6);
+    assert_eq!(seam_dag.stages.len(), 6);
+    assert!(!seam_dag.stages.iter().any(|s| s.kind.contains("pins")));
+
     let mut bad_stage = seam_dag.clone();
     bad_stage.seam.as_mut().unwrap().inputs[0]
         .delivery
         .as_mut()
         .unwrap()
-        .stage = "missing_node".into();
+        .node = "missing_node".into();
     assert!(bad_stage.validate().is_err());
     assert!(bad_stage.instantiate().is_err());
     assert!(
@@ -1023,12 +1029,18 @@ fn chimera_seam_template_declares_delivery_and_default_template_stays_unseamed()
     );
 
     let mut wrong_consumer = seam_dag.clone();
-    wrong_consumer.seam.as_mut().unwrap().inputs[0]
-        .delivery
-        .as_mut()
-        .unwrap()
-        .stage = "duration_pins".into();
-    assert!(wrong_consumer.validate().is_err());
+    {
+        let delivery = wrong_consumer.seam.as_mut().unwrap().inputs[0]
+            .delivery
+            .as_mut()
+            .unwrap();
+        delivery.node = "duration_predict".into();
+        delivery.port = "raw".into();
+    }
+    assert!(
+        wrong_consumer.validate().is_err(),
+        "音高偏移 delivery 指向 DurationPlan 端口应拒绝"
+    );
 
     let mut wrong_schema = seam_dag.clone();
     wrong_schema.seam.as_mut().unwrap().inputs[2].value_schema =
@@ -1080,9 +1092,17 @@ fn seam_delivery_controls_pcm_and_distinguishes_effective_from_delivered() {
 
     let cancel = AtomicBool::new(false);
     let base = run_pipeline(&base_job, PipelineCache::default(), &cancel).unwrap();
-    assert_eq!(base.invoked.len(), 8);
+    assert_eq!(base.invoked.len(), 6);
+    assert!(
+        base.port_outputs
+            .contains_key(&("pitch_stage".to_owned(), "base".to_owned()))
+    );
+    assert!(
+        base.port_outputs
+            .contains_key(&("duration_predict".to_owned(), "raw".to_owned()))
+    );
 
-    // 1. 音高交付投影 -> pitch_pins 重算并改变 PCM
+    // 1. 音高交付投影 -> 端口合并作用于 pitch_stage.base 输出并改变 PCM；内部基底预测器命中缓存不重跑
     let mut pitch_only_seam = track_seam.clone();
     pitch_only_seam.channels.truncate(1);
     pitch_only_seam.routes.truncate(1);
@@ -1094,12 +1114,12 @@ fn seam_delivery_controls_pcm_and_distinguishes_effective_from_delivered() {
     assert!(pitch_proj.duration_overrides.is_empty());
     let mut pitch_job = base_job.clone();
     pitch_job.pitch_offsets = pitch_proj.pitch_offsets;
+    pitch_job.port_deliveries = Some(pitch_proj.deliveries);
     let pitch_out = run_pipeline(&pitch_job, base.cache.clone(), &cancel).unwrap();
-    assert!(pitch_out.invoked.iter().any(|id| id == "pitch_pins"));
-    assert!(!pitch_out.invoked.iter().any(|id| id == "duration_pins"));
+    assert_eq!(pitch_out.invoked, vec!["vocal_tract_render".to_owned()]);
     assert_ne!(pitch_out.samples, base.samples);
 
-    // 2. 时长交付投影 -> duration_pins 重算并改变 PCM
+    // 2. 时长交付投影 -> 端口合并作用于 duration_predict.raw 输出并改变 PCM；duration_predict 本身不重跑
     let mut dur_only_seam = track_seam.clone();
     dur_only_seam.channels.remove(0);
     dur_only_seam.routes.remove(0);
@@ -1112,8 +1132,15 @@ fn seam_delivery_controls_pcm_and_distinguishes_effective_from_delivered() {
     assert_eq!(dur_proj.duration_overrides.len(), 1);
     let mut dur_job = base_job.clone();
     dur_job.duration_overrides = dur_proj.duration_overrides;
+    dur_job.port_deliveries = Some(dur_proj.deliveries);
     let dur_out = run_pipeline(&dur_job, pitch_out.cache, &cancel).unwrap();
-    assert!(dur_out.invoked.iter().any(|id| id == "duration_pins"));
+    assert!(
+        !dur_out
+            .invoked
+            .iter()
+            .any(|id| id == "duration_predict" || id.contains("pins"))
+    );
+    assert!(dur_out.invoked.iter().any(|id| id == "vocal_tract_render"));
     assert_ne!(dur_out.samples, base.samples);
 
     // 3. pin 仍 Effective 且 check.lowered_* 非空，但路由到 delivery=None 的兼容槽 -> NoDeliveryTarget，PCM 回基线
@@ -1150,6 +1177,7 @@ fn seam_delivery_controls_pcm_and_distinguishes_effective_from_delivered() {
     let mut undelivered_job = base_job.clone();
     undelivered_job.pitch_offsets = none_proj.pitch_offsets;
     undelivered_job.duration_overrides = none_proj.duration_overrides;
+    undelivered_job.port_deliveries = Some(none_proj.deliveries);
     let undelivered = run_pipeline(&undelivered_job, dur_out.cache, &cancel).unwrap();
     assert_eq!(undelivered.samples, base.samples);
 
@@ -1197,7 +1225,8 @@ fn seam_delivery_controls_pcm_and_distinguishes_effective_from_delivered() {
         source: None,
         delivery: Some(crate::adapter::SeamDeliverySpec {
             kind: crate::adapter::SeamDeliveryKind::PitchOffsets,
-            stage: "pitch_pins".into(),
+            node: "pitch_stage".into(),
+            port: "base".into(),
         }),
     });
     mismatched_channel
@@ -1233,9 +1262,14 @@ fn seam_delivery_pipeline_cache_reexecutes_and_recovers_baseline() {
     let mut delivered_job = base_job.clone();
     delivered_job.pitch_offsets = projection.pitch_offsets.clone();
     delivered_job.duration_overrides = projection.duration_overrides.clone();
+    delivered_job.port_deliveries = Some(projection.deliveries);
     let delivered = run_pipeline(&delivered_job, base.cache, &cancel).unwrap();
-    assert!(delivered.invoked.iter().any(|id| id == "pitch_pins"));
-    assert!(delivered.invoked.iter().any(|id| id == "duration_pins"));
+    assert!(
+        delivered
+            .invoked
+            .iter()
+            .any(|id| id == "vocal_tract_render")
+    );
     assert_ne!(delivered.samples, base.samples);
 
     let cached_hit = run_pipeline(&delivered_job, delivered.cache, &cancel).unwrap();
@@ -1246,7 +1280,66 @@ fn seam_delivery_pipeline_cache_reexecutes_and_recovers_baseline() {
     assert_eq!(cached_hit.samples, delivered.samples);
 
     let restored = run_pipeline(&base_job, cached_hit.cache, &cancel).unwrap();
-    assert!(restored.invoked.iter().any(|id| id == "pitch_pins"));
-    assert!(restored.invoked.iter().any(|id| id == "duration_pins"));
     assert_eq!(restored.samples, base.samples);
+}
+
+#[test]
+fn delivery_targets_renamed_producer_port_by_portref_without_pin_nodes() {
+    use crate::adapter::{SeamChannelDelivery, project_seam_delivery};
+    let track_seam = full_builtin_track_seam();
+    let adapter = crate::adapter::chimera::ChimeraAdapter::new();
+    let mut dag = adapter.seam_dag_spec();
+    for node in &mut dag.stages {
+        if node.id == "pitch_stage" {
+            node.id = "pitch_pred_custom".into();
+        }
+    }
+    for edge in &mut dag.edges {
+        if edge.from_stage == "pitch_stage" {
+            edge.from_stage = "pitch_pred_custom".into();
+        }
+        if edge.to_stage == "pitch_stage" {
+            edge.to_stage = "pitch_pred_custom".into();
+        }
+    }
+    for slot in &mut dag.seam.as_mut().unwrap().inputs {
+        if let Some(delivery) = &mut slot.delivery
+            && delivery.node == "pitch_stage"
+        {
+            delivery.node = "pitch_pred_custom".into();
+            delivery.port = "base".into();
+        }
+    }
+    dag.validate().unwrap();
+    assert!(!dag.stages.iter().any(|s| s.id == "pitch_pins"));
+    let seam = dag.seam.as_ref().unwrap();
+
+    let (_, check, base_job) = seam_delivery_fixture(&track_seam, seam);
+    let cancel = AtomicBool::new(false);
+    let proj = project_seam_delivery(&track_seam, seam, &check);
+    assert_eq!(
+        proj.channels.get("pitch_offset"),
+        Some(&SeamChannelDelivery::Delivered)
+    );
+    assert!(
+        proj.deliveries
+            .iter()
+            .any(|(pr, _)| pr.node == "pitch_pred_custom" && pr.port == "base")
+    );
+    let mut job = base_job;
+    job.graph = Some(dag.instantiate().unwrap());
+    job.pitch_offsets = proj.pitch_offsets;
+    job.duration_overrides = proj.duration_overrides;
+    job.port_deliveries = Some(proj.deliveries);
+    let out = run_pipeline(&job, PipelineCache::default(), &cancel).unwrap();
+    let mut baseline_job = job.clone();
+    baseline_job.pitch_offsets = Vec::new();
+    baseline_job.duration_overrides = Vec::new();
+    baseline_job.port_deliveries = Some(Vec::new());
+    let baseline = run_pipeline(&baseline_job, PipelineCache::default(), &cancel).unwrap();
+    assert_ne!(out.samples, baseline.samples);
+    assert!(
+        out.port_outputs
+            .contains_key(&("pitch_pred_custom".to_owned(), "base".to_owned()))
+    );
 }

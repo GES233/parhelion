@@ -292,6 +292,7 @@ fn score_override_at(tracks: &[ScoreTrackSec], t: f64) -> Option<f32> {
     None
 }
 
+#[derive(Clone)]
 pub struct PitchIntervention {
     offsets: Vec<OffsetTrackSec>,
     scores: Vec<ScoreTrackSec>,

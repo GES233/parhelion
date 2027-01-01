@@ -442,6 +442,7 @@ pub fn job_for_track(
         score_pitches: Vec::new(),
         duration_overrides: Vec::new(),
         start_tick,
+        port_deliveries: None,
     };
     base.with_track_notes(notes.to_vec(), check)
 }
@@ -533,6 +534,7 @@ mod tests {
                 score_pitches: Vec::new(),
                 duration_overrides: vec![("n_chuang".to_owned(), 0, 108)],
                 start_tick: 0,
+                port_deliveries: None,
             };
             let _ = &mut lead_job;
             let mut jobs = vec![("lead".to_owned(), lead_job)];
@@ -551,6 +553,7 @@ mod tests {
                         score_pitches: Vec::new(),
                         duration_overrides: Vec::new(),
                         start_tick: 0,
+                        port_deliveries: None,
                     },
                 ));
             }

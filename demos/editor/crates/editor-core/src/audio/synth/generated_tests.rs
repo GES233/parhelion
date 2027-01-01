@@ -118,6 +118,7 @@ fn generated_facts_keep_submission_sources_across_edits_cache_hits_and_clears() 
         score_pitches: Vec::new(),
         duration_overrides: Vec::new(),
         start_tick: 0,
+        port_deliveries: None,
     };
     let mut player = AudioPlayer::offline_only();
     player

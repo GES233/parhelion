@@ -283,6 +283,15 @@ pub struct RenderJob {
     pub duration_overrides: Vec<(String, u64, i64)>,
     /// 乐谱 tick 起点；试听只唱该位置之后的内容，内部时间相对该起点归零。
     pub start_tick: u64,
+    /// 显式端口交付绑定（来自接缝 `delivery`）：`None` 表示按内置默认目标端口投递手调桶，
+    /// `Some`（含空列表）表示严格按给定 `(目标输出端口 PortRef, 合并类别)` 投递。
+    pub port_deliveries: Option<
+        parhelion::editing::check_engine::Bindings<
+            String,
+            String,
+            crate::adapter::SeamDeliveryKind,
+        >,
+    >,
 }
 
 impl RenderJob {
@@ -331,6 +340,8 @@ pub struct PipelineOutput {
     pub summary: String,
     pub cache: PipelineCache,
     pub duration_sec: f64,
+    /// 本次渲染参与计算的输出端口的生效产物（含已合并的端口干预），供探针直接读取。
+    pub port_outputs: std::collections::BTreeMap<(String, String), Value>,
 }
 
 /// 单调分段线性时间映射（用于把时长覆盖精确作用到规划手势与音素时间轴上，同时锁住音符拍点）。

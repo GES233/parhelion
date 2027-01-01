@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use super::PortType;
+use parhelion::editing::check_engine::{Bindings, PortRef};
 use parhelion::pin_lifecycle::{PinPayload, pin_channel};
 use parhelion::seam::{SeamInputSlot, SeamSchema, TrackSeam};
 use parhelion_app::{CurvePoint, PinCheckReport, resolve_seam_channel_source};
@@ -25,10 +27,10 @@ impl SeamDeliveryKind {
         }
     }
 
-    pub const fn consumer_kind(&self) -> &'static str {
+    pub const fn expected_port_type(&self) -> PortType {
         match self {
-            Self::PitchOffsets | Self::ScorePitches => "chimera.pitch_pins",
-            Self::DurationOverrides => "chimera.duration_pins",
+            Self::PitchOffsets | Self::ScorePitches => PortType::PitchCurve,
+            Self::DurationOverrides => PortType::DurationPlan,
         }
     }
 
@@ -41,11 +43,14 @@ impl SeamDeliveryKind {
     }
 }
 
+/// 接缝槽位的宿主交付声明：指定外部干涉（已准入 pin 的 lowering 结果）合并到图内哪个
+/// **生产者输出端口**（`node.port`），不绑定特定手调消费节点，也不进入内核 `SeamInputSlot`。
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeamDeliverySpec {
     pub kind: SeamDeliveryKind,
-    pub stage: String,
+    pub node: String,
+    pub port: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -206,11 +211,13 @@ pub enum SeamChannelDelivery {
 }
 
 /// 按图接缝槽 `delivery` 过滤后的内置手调投影；只有 `Delivered` 的渠道桶会被填入。
+/// `deliveries` 复用 `check_engine::Bindings` 给出 `(目标输出端口 PortRef, 交付合并类别)`。
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SeamDeliveryProjection {
     pub pitch_offsets: Vec<(String, Vec<CurvePoint>)>,
     pub score_pitches: Vec<(String, Vec<CurvePoint>)>,
     pub duration_overrides: Vec<(String, u64, i64)>,
+    pub deliveries: Bindings<String, String, SeamDeliveryKind>,
     pub channels: BTreeMap<String, SeamChannelDelivery>,
 }
 
@@ -244,6 +251,13 @@ pub fn project_seam_delivery(
                     .insert(decl.id.clone(), SeamChannelDelivery::NoDeliveryTarget);
             }
             Some(delivery) if delivery.kind.expected_channel() == channel => {
+                projection.deliveries.push((
+                    PortRef {
+                        node: delivery.node.clone(),
+                        port: delivery.port.clone(),
+                    },
+                    delivery.kind,
+                ));
                 match delivery.kind {
                     SeamDeliveryKind::PitchOffsets => projection
                         .pitch_offsets
@@ -332,12 +346,14 @@ mod tests {
             source: None,
             delivery: Some(SeamDeliverySpec {
                 kind: SeamDeliveryKind::PitchOffsets,
-                stage: "pitch_pins".into(),
+                node: "pitch_stage".into(),
+                port: "base".into(),
             }),
         };
         let json = serde_json::to_value(&slot).unwrap();
         assert_eq!(json["delivery"]["kind"], "pitch_offsets");
-        assert_eq!(json["delivery"]["stage"], "pitch_pins");
+        assert_eq!(json["delivery"]["node"], "pitch_stage");
+        assert_eq!(json["delivery"]["port"], "base");
         assert!(json.get("source").is_none());
         let decoded: SeamInputSlotSpec = serde_json::from_value(json).unwrap();
         assert_eq!(decoded, slot);
@@ -347,40 +363,47 @@ mod tests {
             None
         );
 
-        for (kind, wire, channel, consumer, payload_schema) in [
+        for (kind, wire, channel, port_type, payload_schema) in [
             (
                 SeamDeliveryKind::PitchOffsets,
                 "pitch_offsets",
                 pin_channel::PITCH_OFFSET,
-                "chimera.pitch_pins",
+                PortType::PitchCurve,
                 PinPayload::PitchOffsetV2(Vec::new()).schema(),
             ),
             (
                 SeamDeliveryKind::ScorePitches,
                 "score_pitches",
                 pin_channel::PITCH,
-                "chimera.pitch_pins",
+                PortType::PitchCurve,
                 PinPayload::ScorePitchV2(Vec::new()).schema(),
             ),
             (
                 SeamDeliveryKind::DurationOverrides,
                 "duration_overrides",
                 pin_channel::DURATION,
-                "chimera.duration_pins",
+                PortType::DurationPlan,
                 PinPayload::PhonemeDurationV2(Vec::new()).schema(),
             ),
         ] {
             assert_eq!(kind.expected_channel(), channel);
-            assert_eq!(kind.consumer_kind(), consumer);
+            assert_eq!(kind.expected_port_type(), port_type);
             assert_eq!(kind.expected_value_schema(), payload_schema);
             assert_eq!(serde_json::to_string(&kind).unwrap(), format!("\"{wire}\""));
         }
 
         assert!(
             serde_json::from_str::<SeamDeliverySpec>(
-                r#"{"kind":"pitch_offsets","stage":"pitch_pins","extra":1}"#
+                r#"{"kind":"pitch_offsets","node":"pitch_stage","port":"base","extra":1}"#
             )
             .is_err()
+        );
+        assert!(
+            serde_json::from_str::<SeamDeliverySpec>(
+                r#"{"kind":"pitch_offsets","stage":"pitch_pins"}"#
+            )
+            .is_err(),
+            "旧 stage 字段不再接受"
         );
     }
 

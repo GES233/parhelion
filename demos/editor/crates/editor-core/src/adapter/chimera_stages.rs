@@ -3,11 +3,13 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 
-use super::execution::{Identity, Registry, Stage};
-use super::{DagSpec, ExtraValue, StageNodeSpec};
+use super::execution::{Identity, PortIntervention, PortInterventions, Registry, Stage};
+use super::{DagSpec, ExtraValue, SeamDeliveryKind, StageNodeSpec};
 use crate::curve::{PitchIntervention, build_offset_tracks, build_score_tracks};
-use crate::pipeline::{Controls, Data, Timeline, Timing, Value, phrase, voice};
+use crate::pipeline::{Controls, Data, PreparedScore, Timeline, Timing, Value, phrase, voice};
 use crate::synth::VoiceBody;
+use parhelion_app::CurvePoint;
+use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct Operator {
@@ -27,11 +29,6 @@ pub fn build_registry(
                 Some(Controls::Body(job.body))
             }
             "chimera.pitch_stage" => Some(Controls::Engine(job.pitch_engine)),
-            "chimera.duration_pins" => Some(Controls::Duration(job.duration_overrides.clone())),
-            "chimera.pitch_pins" => Some(Controls::Pitch(
-                job.pitch_offsets.clone(),
-                job.score_pitches.clone(),
-            )),
             _ => None,
         };
         if schema.kind == "chimera.pitch_stage" {
@@ -89,6 +86,147 @@ fn voice_body_param(node: &StageNodeSpec, fallback: VoiceBody) -> Result<VoiceBo
             )
         }),
     }
+}
+
+fn curve_list_key(items: &[(String, Vec<CurvePoint>)]) -> String {
+    let mut out = String::new();
+    for (id, points) in items {
+        out.push_str(id);
+        out.push('[');
+        for point in points {
+            out.push_str(&format!("{}:{:?},", point.tick, point.value));
+        }
+        out.push(']');
+    }
+    out
+}
+
+/// 把 `RenderJob` 中已准入（`Effective`）的手调桶按接缝 `delivery` 路由折叠为
+/// 目标**输出端口**上的端口干预（`PortIntervention::Merge`）。同一输出端口上的多路 pitch
+/// 桶先合并成一个 `PitchIntervention` 一次应用，保证与基底曲线合成语义一致。
+pub fn build_pin_port_interventions(
+    job: &crate::pipeline::RenderJob,
+    prepared: &PreparedScore,
+    graph: &DagSpec,
+) -> PortInterventions<Value> {
+    use parhelion::editing::check_engine::PortRef;
+    let has_port = |node: &str, port: &str| {
+        graph
+            .stages
+            .iter()
+            .any(|s| s.id == node && s.outputs.iter().any(|p| p.name == port))
+    };
+    let deliveries = match &job.port_deliveries {
+        Some(list) => list.clone(),
+        None => {
+            let mut list = Vec::new();
+            let mut push = |kind: SeamDeliveryKind, node: &str, port: &str, active: bool| {
+                if active && has_port(node, port) {
+                    list.push((
+                        PortRef {
+                            node: node.to_owned(),
+                            port: port.to_owned(),
+                        },
+                        kind,
+                    ));
+                }
+            };
+            push(
+                SeamDeliveryKind::PitchOffsets,
+                "pitch_stage",
+                "base",
+                !job.pitch_offsets.is_empty(),
+            );
+            push(
+                SeamDeliveryKind::ScorePitches,
+                "pitch_stage",
+                "base",
+                !job.score_pitches.is_empty(),
+            );
+            push(
+                SeamDeliveryKind::DurationOverrides,
+                "duration_predict",
+                "raw",
+                !job.duration_overrides.is_empty(),
+            );
+            list
+        }
+    };
+    let mut pitch_ports = Vec::new();
+    let mut duration_ports = Vec::new();
+    for (target, kind) in deliveries {
+        match kind {
+            SeamDeliveryKind::PitchOffsets | SeamDeliveryKind::ScorePitches => {
+                let key = (target.node, target.port);
+                if !pitch_ports.contains(&key) {
+                    pitch_ports.push(key);
+                }
+            }
+            SeamDeliveryKind::DurationOverrides => {
+                let key = (target.node, target.port);
+                if !duration_ports.contains(&key) {
+                    duration_ports.push(key);
+                }
+            }
+        }
+    }
+    let mut out = PortInterventions::new();
+    for (node, port) in pitch_ports {
+        let offsets = job.pitch_offsets.clone();
+        let scores = job.score_pitches.clone();
+        if offsets.is_empty() && scores.is_empty() {
+            continue;
+        }
+        let key = format!(
+            "pitch:{}|{}",
+            curve_list_key(&offsets),
+            curve_list_key(&scores)
+        );
+        let pins = PitchIntervention::new(
+            build_offset_tracks(&prepared.clipped, &offsets, &prepared.clock.tempo),
+            build_score_tracks(&prepared.clipped, &scores, &prepared.clock.tempo),
+        );
+        out.insert(
+            (node, port),
+            PortIntervention::merge(
+                key,
+                Arc::new(move |inner: &Value| -> Result<Value, String> {
+                    let Data::Base(base, strip) = inner.0.as_ref() else {
+                        return Err("音高端口干预目标端口未输出 PitchCurve 基底产物".into());
+                    };
+                    Ok(Value(Arc::new(Data::Pitch(voice::PitchControl::new(
+                        base,
+                        pins.clone(),
+                        *strip,
+                    )))))
+                }),
+            ),
+        );
+    }
+    for (node, port) in duration_ports {
+        let overrides = job.duration_overrides.clone();
+        if overrides.is_empty() {
+            continue;
+        }
+        let key = format!("dur:{overrides:?}");
+        out.insert(
+            (node, port),
+            PortIntervention::merge(
+                key,
+                Arc::new(move |inner: &Value| -> Result<Value, String> {
+                    let Data::Timing(timing) = inner.0.as_ref() else {
+                        return Err("时长端口干预目标端口未输出 DurationPlan 产物".into());
+                    };
+                    let phrases = phrase::intervene(&timing.native, &overrides);
+                    Ok(Value(Arc::new(Data::Timing(Arc::new(Timing::new(
+                        timing.native.clone(),
+                        phrases,
+                    ))))))
+                }),
+            ),
+        );
+    }
+    out
 }
 
 pub fn validate_stage_spec(schema: &StageNodeSpec, node: &StageNodeSpec) -> Result<(), String> {
@@ -192,22 +330,14 @@ impl Stage<Value> for Operator {
                     &score.clock.tempo,
                     body,
                 )?);
+                let timing = Timing::new(raw.clone(), phrase::intervene(&raw, &[]));
                 Ok(BTreeMap::from([
-                    ("raw".into(), Value(Arc::new(Data::Raw(raw.clone())))),
+                    (
+                        "raw".into(),
+                        Value(Arc::new(Data::Timing(Arc::new(timing)))),
+                    ),
                     ("native".into(), Value(Arc::new(Data::Native(raw)))),
                 ]))
-            }
-            ("chimera.duration_pins", Some(Controls::Duration(pins))) => {
-                let Some(Data::Raw(raw)) = get("raw") else {
-                    return Err(mismatch());
-                };
-                single(
-                    "timing",
-                    Data::Timing(Arc::new(Timing::new(
-                        raw.clone(),
-                        phrase::intervene(raw, pins),
-                    ))),
-                )
             }
             ("chimera.timeline", _) => {
                 let (Some(Data::Score(score)), Some(Data::Timing(timing))) =
@@ -252,29 +382,25 @@ impl Stage<Value> for Operator {
                     ),
                 )
             }
-            ("chimera.pitch_pins", Some(Controls::Pitch(offsets, scores))) => {
-                let (Some(Data::Base(base, strip)), Some(Data::Timeline(time))) =
-                    (get("base"), get("timeline"))
-                else {
-                    return Err(mismatch());
-                };
-                let tempo = &time.score.clock.tempo;
-                let pins = PitchIntervention::new(
-                    build_offset_tracks(&time.score.clipped, offsets, tempo),
-                    build_score_tracks(&time.score.clipped, scores, tempo),
-                );
-                single(
-                    "f0_curve",
-                    Data::Pitch(voice::PitchControl::new(base, pins, *strip)),
-                )
-            }
             ("chimera.vocal_tract_render", Some(Controls::Body(default_body))) => {
-                let (Some(Data::Artic(artic)), Some(Data::Pitch(pitch))) =
-                    (get("gestures"), get("f0_curve"))
+                let (Some(Data::Artic(artic)), Some(f0)) = (get("gestures"), get("f0_curve"))
                 else {
                     return Err(mismatch());
                 };
                 let body = voice_body_param(node, *default_body)?;
+                let fallback;
+                let pitch = match f0 {
+                    Data::Pitch(pitch) => pitch,
+                    Data::Base(curve, strip) => {
+                        fallback = voice::PitchControl::new(
+                            curve,
+                            PitchIntervention::new(Vec::new(), Vec::new()),
+                            *strip,
+                        );
+                        &fallback
+                    }
+                    _ => return Err(mismatch()),
+                };
                 single(
                     "pcm",
                     Data::Pcm(voice::synthesize(body, artic, pitch, cancel)?),
@@ -322,6 +448,7 @@ mod tests {
             score_pitches: Vec::new(),
             duration_overrides: Vec::new(),
             start_tick,
+            port_deliveries: None,
         }
     }
 

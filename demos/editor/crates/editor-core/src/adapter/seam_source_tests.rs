@@ -160,6 +160,7 @@ fn dag_g2p_output_matches_source_probe_per_node_lexicon() {
         score_pitches: Vec::new(),
         duration_overrides: Vec::new(),
         start_tick: 0,
+        port_deliveries: None,
     };
     let mut registry: Registry<Value> = Registry::new();
     build_registry(&job, &dag, &mut registry);
@@ -315,6 +316,7 @@ fn phonemize_identity_matches_loaded_overlay_and_commit_syncs_dependency() {
         score_pitches: Vec::new(),
         duration_overrides: Vec::new(),
         start_tick: 0,
+        port_deliveries: None,
     };
     let mut registry: Registry<Value> = Registry::new();
     build_registry(&job, base_graph.spec(), &mut registry);

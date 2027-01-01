@@ -18,7 +18,7 @@ fn graph_ref_text(reference: Option<GenerationGraphRef>) -> String {
 
 fn delivery_style(status: &SeamChannelDelivery) -> (&'static str, Color32) {
     match status {
-        SeamChannelDelivery::Delivered => ("已送入图节点", GOOD_GREEN),
+        SeamChannelDelivery::Delivered => ("已送入图端口", GOOD_GREEN),
         SeamChannelDelivery::NoDeliveryTarget => ("图槽未配置交付 · 手调保留", SAND),
         SeamChannelDelivery::Incompatible => ("接缝失配 · 未送入", CORAL),
     }

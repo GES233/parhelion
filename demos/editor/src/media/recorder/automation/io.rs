@@ -224,6 +224,7 @@ impl CaptureRunner {
             score_pitches: Vec::new(),
             duration_overrides: Vec::new(),
             start_tick,
+            port_deliveries: None,
         };
         let job = base.with_track_notes(notes, &check);
         let cancel = AtomicBool::new(false);

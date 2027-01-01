@@ -1,6 +1,6 @@
 # Studio 双 DAG 计划
 
-状态：G1–G5.7 已完成无头验收（接入 Chimera 八节点图）；G6 部分进行中，G7 未开始。GUI 与声卡人工验证仍待做。生成图内容归编辑器，轨道引用的历史语义由 NeumeCore 定义。接缝宿主机制已部分落地：图槽位 `delivery` 驱动内置手调送入 Chimera 消费节点，`mandarin_overlay` 节点词表参数与 `sources` 来源端口映射支持按图 revision 隔离的来源 probe/digest（详见 `docs/application.md` 接缝小节）。
+状态：G1–G5.7 已完成无头验收（接入 Chimera 六节点图）；G6 部分进行中，G7 未开始。GUI 与声卡人工验证仍待做。生成图内容归编辑器，轨道引用的历史语义由 NeumeCore 定义。接缝宿主机制已部分落地：图槽位 `delivery`（`{ kind, node, port }`）驱动内置手调经输出端口干预 overlay 合并进任意目标生产者输出端口（不占专用手调节点），`mandarin_overlay` 节点词表参数与 `sources` 来源端口映射支持按图 revision 隔离的来源 probe/digest（详见 `docs/application.md` 接缝小节）。
 
 目标：选声库即用默认图；创作者能在工程里改图、重访修改前后的版本，并知道哪些手调需要复核。DiffSinger 是第二个使用者，不是图协议本身。
 
@@ -25,7 +25,7 @@ Lean NeumeCore 仍是编辑语义真值源。Orchid 系列只提供宿主架构�
 | G1 可编辑图 | `crates/editor-core/src/adapter/graph.rs` | 模板实例化为独立 `GraphInstance`，增删/替换/重接线经批量 `commit` 在私有副本校验后原子发布 `ChangeSet`，支持 `replay`；草稿不校验，提交校验端口、必填输入、环路等。 |
 | G2 目标执行 | `crates/editor-core/src/adapter/execution.rs` | `DagSpec::compile` 校验整图并按目标反向裁剪；`Plan::execute` 解析注册表实现执行，共享上游单次计算，失败/取消不发布半成品。 |
 | G3 缓存与两阶段检查 | `crates/editor-core/src/adapter/execution/runtime.rs` | 依赖传播待查状态，`preview` 允许覆盖短路但不裁决；`render_raw`/`check` 绕过覆盖用 `pin_binding::inspect_aligned` 比对原底料；节点缓存键含声明、实现、资源与实际输入。 |
-| G3.5 / G4 Chimera 走图 | `crates/editor-core/src/pipeline/graph.rs`、`crates/editor-core/src/pipeline/phrase.rs` | 试听、WAV 导出与录制统一经 `run_pipeline` 编译轨道图（八节点拆分音素化、规划、时长手调、时间轴、手势投影、基底音高、音高手调与物理合成）；时长改动复用原始规划。 |
+| G3.5 / G4 Chimera 走图 | `crates/editor-core/src/pipeline/graph.rs`、`crates/editor-core/src/pipeline/phrase.rs` | 试听、WAV 导出与录制统一经 `run_pipeline` 编译轨道图（六节点：音素化、原始时长/手势预测、发声时间轴、手势投影、基底音高与物理合成；手调经 `PortIntervention` 端口 overlay 作用于输出端口，时长/音高合并复用缓存的原始规划产物）；时长改动复用原始规划。 |
 | G5.1–G5.3 图引用与历史 | `crates/editor-core/src/adapter/`、`src/app/controller/graphs.rs` | 每声乐轨绑定可选 `(graph_id, revision)`，修改与撤销/分支重访走普通历史边；顶部基底唱法只改当前轨预测节点。 |
 | G5.4 JSON v6 全历史 | `crates/editor-core/src/project/mod.rs`、`crates/editor-core/src/project/history.rs`、`parhelion-app` `archive`/`from_archive` | 保存保留窗口内全部分支、checkpoint、游标、原签名手调及所有历史分支引用的图；无原声库可恢复编辑，不重签手调；只读 v6，未发布旧格式不迁移。 |
 | G5.5 依赖核验与隔离 | `crates/editor-core/src/adapter/dependencies.rs` | 节点 `dependency` 锁定实现与资源摘要，只核验目标依赖且热缓存不能绕过；外部词典按实际文本锁定；「执行依赖」显式换依赖落历史边；上下文变化取消并隔离迟到的渲染结果。 |

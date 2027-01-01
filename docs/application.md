@@ -253,44 +253,55 @@ fn demo() -> Result<(), parhelion_app::AppError> {
   `unimplemented`/`generation_graph` 仍严格必需、未知字段仍 `finish` 拒绝，因此轨道 `extras` 与 `PutTrackExtras` 命令里的 `extras` 均适用此规则。
   顶层 `version != 6` 仍由 `decode_project` 拒绝，顶层未知字段仍由 `ProjectHistory` `deny_unknown_fields` 拒绝；pin 载荷与 `base_digest` 原样恢复、不迁移不重签，解码全程不调用 `PinHost`。
   **向量回放编解码（根 `tests/common` 与 `tests/`）保持严格不变**，NeumeCore 向量中的 `"seam"` 键仍必需。
-- **编辑器图声明与 schema 解析**：`DagSpec.seam` 声明图的 `GraphBoundarySpec`（serde 镜像，`None` 时 JSON 不含该键，Chimera 默认 8 节点
+- **编辑器图声明与 schema 解析**：`DagSpec.seam` 声明图的 `GraphBoundarySpec`（serde 镜像，`None` 时 JSON 不含该键，Chimera 默认 6 节点
   模板 `ChimeraAdapter::dag_spec()` 不声明 seam）；宿主经 `Edit::Seam` 或图模板 revision 持久化到 `GraphArchive`。`GraphBoundarySpec` 的 `delivery`/`sources` 只在宿主图 JSON 中持久化，`to_kernel()` 时忽略（内核 `SeamSchema` 不含这两项），从内核镜像重建时 `delivery: None`、`sources: []`。
   `SessionController::seam_schema_for_ref` 按快照 `generation_graph`（`None` 时同 `graph_for` 解析到轨道档案 revision 0）解析 schema。
 
-#### 图槽位 `delivery` 与内置手调交付（宿主图扩展）
+#### 图槽位 `delivery` 与内置手调交付（宿主图扩展 + 端口干预 overlay）
+
+干涉数据（pin）与执行图分离：pin 只存在内核历史里，`ChimeraAdapter::dag_spec()` 不含专用手调节点，手调经端口干预
+（`PortIntervention`）叠加到目标**生产者输出端口**，下游节点沿普通 `DagEdge` 读到干预后的端口值且不感知 pin。`PortRef`/`Bindings`
+直接复用 `crates/editing/src/editing/check_engine.rs` 的类型（Lean `CheckEngine` 已定义的端口干预绑定形状；`PortRef` 新增纯 `Ord/PartialOrd` 派生）。
+交付只消费 `inspect_pins` 判定为 `Effective` 的 lowering 桶（部分存活、健康 pin 不连坐），不使用 `run_check_with` 的整批一票否决分支。
 
 - **`delivery` JSON 形状与内核边界**：宿主镜像 `SeamInputSlotSpec` 增加可选字段
   `#[serde(default, skip_serializing_if = "Option::is_none")] delivery: Option<SeamDeliverySpec>`；`delivery` 是
-  `{ "kind": "pitch_offsets" | "score_pitches" | "duration_overrides", "stage": "<stage id>" }`（`kind` 为 snake_case，
-  `SeamDeliverySpec` 同样 `deny_unknown_fields`），无 `delivery` 时 JSON 不含该键。它是编辑器图 revision 上的纯数据扩展，
+  `{ "kind": "pitch_offsets" | "score_pitches" | "duration_overrides", "node": "<目标节点 id>", "port": "<目标输出端口名>" }`
+  （`kind` 为 snake_case，`SeamDeliverySpec` `deny_unknown_fields`，不再接受 `"stage"` 字段），无 `delivery` 时 JSON 不含该键。它是编辑器图 revision 上的纯数据扩展，
   `to_kernel()` 忽略它（不进入内核 `SeamInputSlot`），`from_kernel()` 恒填 `delivery: None`（持久化真身是 `GraphBoundarySpec` serde 本身）。
 - **`DagSpec` 校验规则**（`DagSpec::validate` / `topological_order` 执行，`validate`、`instantiate`、`compile`、`GraphInstance::commit`
   与 `edit_graph` 共用该路径）：在内核 `validate_schema` 之外逐槽检查 `slot.delivery`：
-  1. `delivery.stage` 必须存在于 `DagSpec.stages`，且该 stage 的 `kind == delivery.kind.consumer_kind()`；
+  1. `delivery.node` 必须存在于 `DagSpec.stages`，且 `delivery.port` 存在于该节点的 `outputs`，其 `port_type` 等于 `delivery.kind.expected_port_type()`；
+     不限定目标节点的 `id` 或 `kind`（可以是任意节点上的兼容输出端口）；
   2. `slot.value_schema` 必须等于 `delivery.kind.expected_value_schema()`（由 `PinPayload` 空 Vec 构造后 `.schema()` 得出，非手抄字符串）。
 
   三种内置 `delivery.kind` 的固定对应关系：
 
-  | `kind`（JSON） | `expected_channel()` | `consumer_kind()` | `expected_value_schema()` |
+  | `kind`（JSON） | `expected_channel()` | `expected_port_type()` | `expected_value_schema()` |
   | --- | --- | --- | --- |
-  | `pitch_offsets` | `pitch_offset`（`pin_channel::PITCH_OFFSET`） | `chimera.pitch_pins` | `PinPayload::PitchOffsetV2(vec![]).schema()` |
-  | `score_pitches` | `pitch`（`pin_channel::PITCH`） | `chimera.pitch_pins` | `PinPayload::ScorePitchV2(vec![]).schema()` |
-  | `duration_overrides` | `duration`（`pin_channel::DURATION`） | `chimera.duration_pins` | `PinPayload::PhonemeDurationV2(vec![]).schema()` |
+  | `pitch_offsets` | `pitch_offset`（`pin_channel::PITCH_OFFSET`） | `PitchCurve` | `PinPayload::PitchOffsetV2(vec![]).schema()` |
+  | `score_pitches` | `pitch`（`pin_channel::PITCH`） | `PitchCurve` | `PinPayload::ScorePitchV2(vec![]).schema()` |
+  | `duration_overrides` | `duration`（`pin_channel::DURATION`） | `DurationPlan` | `PinPayload::PhonemeDurationV2(vec![]).schema()` |
 
 - **交付投影 `Effective` ≠ 送入图**：`editor-core` 纯函数
   `project_seam_delivery(track_seam, seam_spec, check) -> SeamDeliveryProjection` 对 `track_seam.channels` 每个 channel 先用共享的
   `resolve_seam_channel_source(track_seam, &seam_spec.to_kernel(), channel)` 判路由兼容（不兼容或缺声明/缺接线 -> `Incompatible`），
   兼容则看目标槽 `delivery`：无 `delivery` 为 `NoDeliveryTarget`（pin 内核可能仍 `Effective`、lowering 桶非空，但不注入图）；
   有 `delivery` 且 `delivery.kind.expected_channel() == channel` 为 `Delivered` 并复制对应 `check.lowered_*` 桶；其余错配（如自定义 channel
-  配内置 delivery）为 `Incompatible` 不注入。结果 `SeamDeliveryProjection` 含 `pitch_offsets`、`score_pitches`、
-  `duration_overrides` 与逐渠道状态表 `channels: BTreeMap<String, SeamChannelDelivery>`。自定义曲线 `ValuePoints` 桶不由此投影消费。
-- **`RenderJob` 接法（`EditorApp::build_track_jobs`）**：非 `base_only` 时，普通 `tr.seam == None` 轨道 100% 保持 `job_for_track`
-  原行为（直接带全部 `lowered_*`）；`tr.seam == Some(_)` 且当前 `graph.spec().seam == Some(seam_spec)` 时用 `project_seam_delivery`
-  的三个输出字段**替换** `job_for_track` 塞入的全部手调字段；若轨道绑了 `TrackSeam` 但图 `spec().seam == None`，三个手调字段保持空
-  （绝不 fallback 注入默认手调）。`base_only` 路径手调仍全空，且各路径 `job.graph` 均照常设置。Chimera 算子侧继续经 `Controls`
-  上下文参与 `PipelineCache` 匹配：`pitch_offsets`/`score_pitches` 驱动 `pitch_pins` 节点、`duration_overrides` 驱动 `duration_pins`
-  节点重算并改变 PCM，无需端口覆盖或改 `compile`。启用内置交付可显式使用 `ChimeraAdapter::seam_dag_spec()`（八节点基础克隆 +
-  `chimera.main.seam@1` 三个 `delivery` 槽，槽 `source` 均为 `None` 先用轨道默认 phonology）。
+  配内置 delivery）为 `Incompatible` 不注入。结果 `SeamDeliveryProjection` 含三个桶字段、`deliveries`（`Bindings`：`Vec<(PortRef, SeamDeliveryKind)>`，
+  目标输出端口绑定）与逐渠道状态表 `channels: BTreeMap<String, SeamChannelDelivery>`。自定义曲线 `ValuePoints` 桶不由此投影消费。
+- **执行 overlay（`RenderJob.port_deliveries` → `Plan`）**：`EditorApp::build_track_jobs` 在非 `base_only` 且 `tr.seam == Some(_)` 时用
+  `project_seam_delivery` 的三桶与 `deliveries` 替换 `job` 的手调字段并设 `job.port_deliveries = Some(projection.deliveries)`；轨道绑了
+  `TrackSeam` 但图无 `seam` 时置空桶且 `port_deliveries = Some(vec![])`（绝不 fallback 注入默认手调）；`tr.seam == None` 时保持 `job_for_track`
+  原行为且 `port_deliveries = None`（由 `build_pin_port_interventions` 默认投递到 `(pitch_stage, base)` / `(duration_predict, raw)` 已存在端口）。
+  `run_pipeline` 调 `DagSpec::compile_intervened` 把 `PortIntervention::Merge` 作用到目标输出端口：`Plan` 先按普通图计算/缓存原始
+  `inner_outputs`，再叠加 `Override`（短路、不跑 inner）或 `Merge`（合并闭包把外部手调数据合并进 inner）得到生效 `outputs` 并供下游入边消费。
+  `Cache::Entry` 同时保存 `inner_outputs`、`outputs` 与 `intervention_key`：同 key 全图命中缓存；merge key 变化只重跑 merge 和受影响的下游节点，
+  不重跑内部基底预测器。Chimera 默认图为 6 节点（无 `pitch_pins`/`duration_pins` 节点），`duration_predict.raw` 直接输出 `DurationPlan`（恒等
+  `Timing`），`Controls` 只剩 `Body`/`Engine` 默认上下文（不含手调桶）；`seam_dag_spec` 默认把 `pitch_offset_in`/`score_pitch_in` 的 `delivery`
+  指向 `pitch_stage.base`（同端口多路 pitch 桶先合并为一个 `PitchIntervention` 一次应用）、`duration_in` 指向 `duration_predict.raw`，
+  槽 `source` 均为 `None` 先用轨道默认 phonology。UI 探针与手调解耦：`Execution.port_outputs` 和 `PipelineOutput.port_outputs` 提供本次参与计算的
+  端口生效产物表，或调用 `DagSpec::evaluate_port((node, port), ...)` 只编译求值目标端口子图取产物（均在 `editor-core` 纯数据层、零 egui、不进 History）。
 - **投影缓存与打开工程顺序**：编辑器 `score_cache_key` 为 `(history_pin, track_id, (generation_graph, 当前解析的 Option<GraphBoundarySpec>))`，
   即使历史 pin 与图引用不变但宿主替换了图档案内容导致解析出的 `seam` 声明变化也会重算 `check_cache`；重算时同时清空
   `curve_cache_key` 与 `receipt_key` 使 `curves`/`token_dur_map` 与 `receipt_plan` 同步刷新。`preview_check` 的 key 也纳入预览快照中该轨的

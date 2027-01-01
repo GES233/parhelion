@@ -60,7 +60,8 @@ fn default_track_seam_prefers_delivery_slot_and_fixed_channel_order() {
                 source: None,
                 delivery: Some(crate::adapter::SeamDeliverySpec {
                     kind: SeamDeliveryKind::DurationOverrides,
-                    stage: "duration_pins".into(),
+                    node: "duration_predict".into(),
+                    port: "raw".into(),
                 }),
             },
             crate::adapter::SeamInputSlotSpec {
@@ -70,7 +71,8 @@ fn default_track_seam_prefers_delivery_slot_and_fixed_channel_order() {
                 source: None,
                 delivery: Some(crate::adapter::SeamDeliverySpec {
                     kind: SeamDeliveryKind::PitchOffsets,
-                    stage: "pitch_pins".into(),
+                    node: "pitch_stage".into(),
+                    port: "base".into(),
                 }),
             },
         ],

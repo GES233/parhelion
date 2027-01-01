@@ -8,7 +8,7 @@ pub enum ResolveStage {
     Probe,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct PortRef<Node, Port> {
     pub node: Node,
     pub port: Port,

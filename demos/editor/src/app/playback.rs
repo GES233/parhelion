@@ -75,6 +75,7 @@ impl EditorApp {
                         score_pitches: Vec::new(),
                         duration_overrides: Vec::new(),
                         start_tick,
+                        port_deliveries: None,
                     },
                 ));
             } else {
@@ -103,10 +104,12 @@ impl EditorApp {
                         job.pitch_offsets = projection.pitch_offsets;
                         job.score_pitches = projection.score_pitches;
                         job.duration_overrides = projection.duration_overrides;
+                        job.port_deliveries = Some(projection.deliveries);
                     } else {
                         job.pitch_offsets = Vec::new();
                         job.score_pitches = Vec::new();
                         job.duration_overrides = Vec::new();
+                        job.port_deliveries = Some(Vec::new());
                     }
                 }
                 job.graph = graph;

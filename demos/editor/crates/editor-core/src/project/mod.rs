@@ -286,6 +286,7 @@ mod tests {
             score_pitches: Vec::new(),
             duration_overrides: Vec::new(),
             start_tick: 0,
+            port_deliveries: None,
         };
         let failure = crate::pipeline::run_pipeline(
             &job,
