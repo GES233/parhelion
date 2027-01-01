@@ -30,6 +30,7 @@ fn seam_schema_spec(source: &str) -> SeamSchemaSpec {
             source: Some(source.to_owned()),
             delivery: None,
         }],
+        sources: Vec::new(),
     }
 }
 
@@ -64,8 +65,9 @@ fn track_seam() -> TrackSeam {
     }
 }
 
-type SourcePhBox = Box<dyn Fn(&str) -> Option<Option<String>>>;
-type SourceProbeBox = Box<dyn Fn(&str, &str, &[NoteView]) -> TrackPhonemeProbe>;
+type SourcePhBox = Box<dyn Fn(&str, Option<GenerationGraphRef>, &str) -> Option<Option<String>>>;
+type SourceProbeBox =
+    Box<dyn Fn(&str, Option<GenerationGraphRef>, &str, &[NoteView]) -> TrackPhonemeProbe>;
 
 struct TestPorts {
     mint: Box<dyn Fn(u64, u64) -> String>,
@@ -79,12 +81,12 @@ impl TestPorts {
         let mint = move |seq: u64, idx: u64| minter.mint(seq, idx);
         Self {
             mint: Box::new(mint),
-            source_ph: Box::new(|s| match s {
+            source_ph: Box::new(|_, _, s| match s {
                 "srcA" => Some(Some("ph/editor/srcA".to_owned())),
                 "srcB" => Some(Some("ph/editor/srcB".to_owned())),
                 _ => None,
             }),
-            source_probe: Box::new(|_, source, notes| {
+            source_probe: Box::new(|_, _, source, notes| {
                 let mut out = TrackPhonemeProbe::default();
                 for note in notes {
                     let codes = if source == "srcB" {
@@ -189,10 +191,10 @@ fn editor_pin_host_seam_ports_do_not_fabricate_unknown_sources() {
     assert!(host.source_phonemes.is_some());
     assert_eq!((host.seam_schema_for.unwrap())("lead", None), None);
     assert_eq!(
-        (host.source_phonology.unwrap())("definitely-missing-source"),
+        (host.source_phonology.unwrap())("lead", None, "definitely-missing-source"),
         None
     );
-    let probe = (host.source_phonemes.unwrap())("lead", "definitely-missing-source", &[]);
+    let probe = (host.source_phonemes.unwrap())("lead", None, "definitely-missing-source", &[]);
     assert!(
         !probe.model_errors.is_empty(),
         "未知来源 probe 显式 unsupported"
@@ -375,6 +377,7 @@ fn multi_slot_spec(inputs: Vec<SeamInputSlotSpec>) -> SeamSchemaSpec {
         id: "studio-mix-seam".to_owned(),
         version: 1,
         inputs,
+        sources: Vec::new(),
     }
 }
 

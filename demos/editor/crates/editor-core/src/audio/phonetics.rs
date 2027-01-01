@@ -12,7 +12,7 @@ use chimera::phonetics::Segment;
 use chimera::phonetics::Syllable;
 use chimera::phonetics::english::EnglishG2P;
 use chimera::phonetics::inventory::consonant_symbols;
-use chimera::phonetics::mandarin::{is_han, pinyin_syllable};
+use chimera::phonetics::mandarin::{MandarinLexicon, is_han, pinyin_syllable};
 use chimera::phonetics::syllables::{Lang, lyrics_in};
 use parhelion_app::{NoteContent, NoteView};
 
@@ -348,7 +348,11 @@ fn is_pure_han_lyric(lyric: &str) -> bool {
 /// 逐字 `pinyin_syllable` 保证 1 音符 1 音节（不做儿化合并），显式音素最后覆盖。
 /// 词典未收录的汉字显式记入错误，绝不静默回退唱 `"a"`。
 pub fn g2p_track(notes: &[NoteView]) -> TrackG2p {
-    let zh = load_mandarin_lexicon();
+    g2p_track_with_lexicon(notes, load_mandarin_lexicon())
+}
+
+/// 指定普通话词表的整轨上下文 G2P：节点级词表（含 `mandarin_overlay`）与来源 probe 共用同一实现。
+pub fn g2p_track_with_lexicon(notes: &[NoteView], zh: &MandarinLexicon) -> TrackG2p {
     let mut out = TrackG2p {
         syllables: vec![None; notes.len()],
         model_errors: Vec::new(),

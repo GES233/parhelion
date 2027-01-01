@@ -17,7 +17,7 @@ pub mod seam;
 
 pub use seam::{
     SeamChannelDelivery, SeamDeliveryKind, SeamDeliveryProjection, SeamDeliverySpec,
-    SeamInputSlotSpec, SeamSchemaSpec, project_seam_delivery,
+    SeamInputSlotSpec, SeamSchemaSpec, SeamSourceSpec, project_seam_delivery,
 };
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -176,6 +176,38 @@ impl DagSpec {
             let issues = parhelion::seam::validate_schema(&seam.to_kernel());
             if !issues.is_empty() {
                 return Err(format!("DAG 接缝 schema 声明无效: {issues:?}"));
+            }
+            let mut source_names = HashSet::new();
+            for source in &seam.sources {
+                if source.name.trim().is_empty() {
+                    return Err("接缝 sources 条目 name 不能为空".into());
+                }
+                if !source_names.insert(source.name.as_str()) {
+                    return Err(format!("接缝 sources 条目 name 重复: {}", source.name));
+                }
+                let stage = self
+                    .stages
+                    .iter()
+                    .find(|stage| stage.id == source.node)
+                    .ok_or_else(|| {
+                        format!("接缝来源 {} 的目标节点不存在: {}", source.name, source.node)
+                    })?;
+                let port = stage
+                    .outputs
+                    .iter()
+                    .find(|port| port.name == source.port)
+                    .ok_or_else(|| {
+                        format!(
+                            "接缝来源 {} 的目标节点 {} 缺少输出端口 {}",
+                            source.name, source.node, source.port
+                        )
+                    })?;
+                if port.port_type != PortType::Phonemes {
+                    return Err(format!(
+                        "接缝来源 {} 的目标端口 {}.{} 必须是 Phonemes 类型",
+                        source.name, source.node, source.port
+                    ));
+                }
             }
             for slot in &seam.inputs {
                 if let Some(delivery) = &slot.delivery {
@@ -523,6 +555,9 @@ impl AdapterRegistry {
         self.adapters.keys().copied().collect()
     }
 }
+
+#[cfg(test)]
+mod seam_source_tests;
 
 #[cfg(test)]
 mod tests {

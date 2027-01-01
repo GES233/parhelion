@@ -11,9 +11,10 @@ use parhelion_app::{AppError, SvsSession};
 
 use crate::adapter::AdapterRegistry;
 use crate::adapter::chimera::ChimeraAdapter;
-mod graphs;
+pub(crate) mod graphs;
 
 pub(crate) use graphs::resolve_seam_schema_in;
+pub(crate) use graphs::{source_phonology_in, source_probe_in};
 
 pub(crate) struct SessionController {
     pub(crate) track_graphs: crate::project::TrackGraphs,

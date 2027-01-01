@@ -15,6 +15,66 @@ use crate::synth::{SAMPLE_RATE, VoiceBody};
 pub const EXTRA_VOICE_BODY: &str = "voice_body";
 pub const EXTRA_PITCH_ENGINE: &str = "pitch_engine";
 
+/// 共享的 `TrackG2p` → `TrackPhonemeProbe` 转换：健康音符取音素 code 序列，坏音符保留失败原因。
+pub fn track_probe_from_g2p(
+    notes: &[parhelion_app::NoteView],
+    g2p: &crate::phonetics::TrackG2p,
+) -> parhelion_app::TrackPhonemeProbe {
+    let mut probe = parhelion_app::TrackPhonemeProbe {
+        failed_notes: g2p.failed_notes.clone(),
+        model_errors: g2p.model_errors.clone(),
+        ..Default::default()
+    };
+    for (note, syl) in notes.iter().zip(g2p.syllables.iter()) {
+        if let Some(syl) = syl {
+            let codes: Vec<String> =
+                crate::phonetics::tokens_for_syllable(syl, note.content.melisma_flag)
+                    .into_iter()
+                    .map(|t| t.code)
+                    .collect();
+            if codes.is_empty() {
+                let reason = format!("音符 {} 的音素序列为空", note.id);
+                probe.failed_notes.insert(note.id.clone(), reason.clone());
+                probe.model_errors.push(reason);
+            } else {
+                probe.by_note.insert(note.id.clone(), codes);
+            }
+        }
+    }
+    probe
+}
+
+/// 按指定 `chimera.phonemize` 节点的词表参数对全量 `notes` 做来源 probe（部分成功不丢弃健康项）。
+pub fn probe_notes_for_phonemize_node(
+    node: &super::StageNodeSpec,
+    notes: &[parhelion_app::NoteView],
+) -> parhelion_app::TrackPhonemeProbe {
+    use parhelion_app::TrackPhonemeProbe;
+    if node.kind != "chimera.phonemize" {
+        return TrackPhonemeProbe::unsupported(format!(
+            "节点 {}（{}）不是 chimera.phonemize 来源节点",
+            node.id, node.kind
+        ));
+    }
+    let installed = match super::dependencies::installed("chimera.phonemize") {
+        Ok(identity) => identity,
+        Err(error) => {
+            return TrackPhonemeProbe::unsupported(format!("G2P 实现不可用：{error}"));
+        }
+    };
+    if node.dependency.as_ref() != Some(&installed) {
+        return TrackPhonemeProbe::unsupported(
+            "来源 G2P 节点依赖与已安装实现不一致，请先在「执行依赖」确认更新",
+        );
+    }
+    let lexicon = match crate::synth::mandarin_lexicon_for_node(node) {
+        Ok(lexicon) => lexicon,
+        Err(error) => return TrackPhonemeProbe::unsupported(error),
+    };
+    let g2p = crate::phonetics::g2p_track_with_lexicon(notes, &lexicon);
+    track_probe_from_g2p(notes, &g2p)
+}
+
 pub struct ChimeraAdapter {
     cache: Mutex<PipelineCache>,
 }
@@ -90,6 +150,7 @@ impl ChimeraAdapter {
                     "duration_pins",
                 ),
             ],
+            sources: Vec::new(),
         });
         spec
     }
@@ -314,28 +375,7 @@ impl AcousticAdapter for ChimeraAdapter {
         }
 
         let g2p = crate::phonetics::g2p_track(notes);
-        let mut probe = parhelion_app::TrackPhonemeProbe {
-            failed_notes: g2p.failed_notes,
-            model_errors: g2p.model_errors,
-            ..Default::default()
-        };
-        for (note, syl) in notes.iter().zip(g2p.syllables.iter()) {
-            if let Some(syl) = syl {
-                let codes: Vec<String> =
-                    crate::phonetics::tokens_for_syllable(syl, note.content.melisma_flag)
-                        .into_iter()
-                        .map(|t| t.code)
-                        .collect();
-                if codes.is_empty() {
-                    let reason = format!("音符 {} 的音素序列为空", note.id);
-                    probe.failed_notes.insert(note.id.clone(), reason.clone());
-                    probe.model_errors.push(reason);
-                } else {
-                    probe.by_note.insert(note.id.clone(), codes);
-                }
-            }
-        }
-        probe
+        track_probe_from_g2p(notes, &g2p)
     }
 
     fn voicebank_digest(&self) -> Option<String> {

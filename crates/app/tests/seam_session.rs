@@ -77,9 +77,10 @@ fn pin_note(view: &NoteView) -> PinNote {
     }
 }
 
-type SourceProbeBox = Box<dyn Fn(&str, &str, &[NoteView]) -> TrackPhonemeProbe>;
+type SourceProbeBox =
+    Box<dyn Fn(&str, Option<GenerationGraphRef>, &str, &[NoteView]) -> TrackPhonemeProbe>;
 type SchemaLookupBox = Box<dyn Fn(&str, Option<GenerationGraphRef>) -> Option<SeamSchema>>;
-type SourcePhBox = Box<dyn Fn(&str) -> Option<Option<String>>>;
+type SourcePhBox = Box<dyn Fn(&str, Option<GenerationGraphRef>, &str) -> Option<Option<String>>>;
 
 struct HostKit {
     default_probe: TrackPhonemeProbeFn<'static>,
@@ -101,11 +102,11 @@ impl HostKit {
                 }
                 out
             }),
-            source_probe: Box::new(|_, source, notes| source_probe(source, notes)),
+            source_probe: Box::new(|_, _, source, notes| source_probe(source, notes)),
             schema_lookup: Box::new(move |_, graph_ref| {
                 graph_ref.and_then(|r| schemas.get(&r).cloned())
             }),
-            source_ph: Box::new(|s| match s {
+            source_ph: Box::new(|_, _, s| match s {
                 "srcA" => Some(Some("ph/srcA".to_owned())),
                 "srcB" => Some(Some("ph/srcB".to_owned())),
                 _ => None,
@@ -487,16 +488,17 @@ fn a3_source_isolation_unknown_source_and_unrouted_channel_fail_explicitly() {
         )
         .unwrap();
 
-    let failing_probe = |_: &str, source: &str, notes: &[NoteView]| {
-        let mut out = source_probe(source, notes);
-        if source == "srcA" {
-            out.by_note.remove("n1");
-            out.failed_notes
-                .insert("n1".to_owned(), "srcA G2P 失败".to_owned());
-            out.model_errors.push("srcA 模型探针失败".to_owned());
-        }
-        out
-    };
+    let failing_probe =
+        |_: &str, _: Option<GenerationGraphRef>, source: &str, notes: &[NoteView]| {
+            let mut out = source_probe(source, notes);
+            if source == "srcA" {
+                out.by_note.remove("n1");
+                out.failed_notes
+                    .insert("n1".to_owned(), "srcA G2P 失败".to_owned());
+                out.model_errors.push("srcA 模型探针失败".to_owned());
+            }
+            out
+        };
     let healthy_host = kit.host();
     let host = PinHost {
         source_phonemes: Some(&failing_probe),
@@ -539,7 +541,7 @@ fn a3_source_isolation_unknown_source_and_unrouted_channel_fail_explicitly() {
     }));
 
     // 显式来源缺 source_phonology 键：不得回退默认 phonology_digest
-    let missing_key_ph = |s: &str| {
+    let missing_key_ph = |_: &str, _: Option<GenerationGraphRef>, s: &str| {
         if s == "srcB" {
             Some(Some("ph/srcB".to_owned()))
         } else {
@@ -904,10 +906,15 @@ fn exploration_graph_switch_keeps_track_seam_and_reports_schema_mismatch_nonfata
             std::sync::Arc::new(|_, _| panic!("默认 host.phonemes 不得被失配 pin 调用"));
         let poison_digest =
             |_: &PinBase| -> String { panic!("host.digest 不得被失配 pin 调用") };
-        let poison_source_ph = |_: &str| -> Option<Option<String>> {
-            panic!("失配渠道不得查询 source_phonology")
-        };
-        let poison_source_probe = |_: &str, _: &str, _: &[NoteView]| -> TrackPhonemeProbe {
+        let poison_source_ph =
+            |_: &str, _: Option<GenerationGraphRef>, _: &str| -> Option<Option<String>> {
+                panic!("失配渠道不得查询 source_phonology")
+            };
+        let poison_source_probe = |_: &str,
+                                   _: Option<GenerationGraphRef>,
+                                   _: &str,
+                                   _: &[NoteView]|
+         -> TrackPhonemeProbe {
             panic!("失配渠道不得调用 source_phonemes")
         };
         let poison_host = PinHost {
@@ -1104,15 +1111,20 @@ fn partial_route_mismatch_keeps_healthy_channel_and_upsert_and_routes_repair() {
     let probed_sources: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let ph_log = queried_ph_sources.clone();
     let probe_log = probed_sources.clone();
-    let logging_ph = move |s: &str| -> Option<Option<String>> {
-        ph_log.borrow_mut().push(s.to_owned());
-        match s {
-            "srcA" => Some(Some("ph/srcA".to_owned())),
-            "srcB" => Some(Some("ph/srcB".to_owned())),
-            _ => None,
-        }
-    };
-    let logging_probe = move |_: &str, s: &str, notes: &[NoteView]| -> TrackPhonemeProbe {
+    let logging_ph =
+        move |_: &str, _: Option<GenerationGraphRef>, s: &str| -> Option<Option<String>> {
+            ph_log.borrow_mut().push(s.to_owned());
+            match s {
+                "srcA" => Some(Some("ph/srcA".to_owned())),
+                "srcB" => Some(Some("ph/srcB".to_owned())),
+                _ => None,
+            }
+        };
+    let logging_probe = move |_: &str,
+                              _: Option<GenerationGraphRef>,
+                              s: &str,
+                              notes: &[NoteView]|
+          -> TrackPhonemeProbe {
         probe_log.borrow_mut().push(s.to_owned());
         source_probe(s, notes)
     };
@@ -1440,7 +1452,6 @@ fn repatch_rejects_incompatible_target_and_allows_healthy_target_without_wrong_s
         "version 失配下绝不重签 pin"
     );
 }
-
 
 #[test]
 fn public_resolve_seam_channel_source_matches_single_channel_rules() {

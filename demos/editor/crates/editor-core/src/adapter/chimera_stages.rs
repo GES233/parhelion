@@ -100,6 +100,7 @@ pub fn validate_stage_spec(schema: &StageNodeSpec, node: &StageNodeSpec) -> Resu
             ("chimera.duration_predict" | "chimera.vocal_tract_render", "voice_body") => {
                 parse_voice_body(value).is_some()
             }
+            ("chimera.phonemize", "mandarin_overlay") => matches!(value, ExtraValue::Text(_)),
             _ => false,
         };
         if !valid {
@@ -146,7 +147,8 @@ impl Stage<Value> for Operator {
                 let Some(Data::Score(score)) = get("score") else {
                     return Err(mismatch());
                 };
-                let g2p = crate::phonetics::g2p_track(&score.all_notes);
+                let lexicon = crate::synth::mandarin_lexicon_for_node(node)?;
+                let g2p = crate::phonetics::g2p_track_with_lexicon(&score.all_notes, &lexicon);
                 if !g2p.model_errors.is_empty() {
                     return Err(g2p.model_errors.join("；"));
                 }

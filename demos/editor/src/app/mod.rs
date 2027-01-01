@@ -21,3 +21,5 @@ mod project_switch_tests;
 mod seam_binding_tests;
 #[cfg(test)]
 mod seam_delivery_tests;
+#[cfg(test)]
+mod seam_source_tests;

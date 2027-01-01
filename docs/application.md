@@ -82,11 +82,13 @@ fn demo() -> Result<(), parhelion_app::AppError> {
 - 接缝相关三个可选端口（仅在 `track.extras.seam == Some(_)` 时使用；未绑定接缝的轨道行为与未提供这三个字段时完全一致）：
   - `seam_schema_for: Option<&dyn Fn(&str, Option<GenerationGraphRef>) -> Option<SeamSchema>>`：参数为
     `(track_id, 该快照轨道记录的 generation_graph 引用)`，返回该图声明的 `SeamSchema`。
-  - `source_phonology: Option<&dyn Fn(&str) -> Option<Option<String>>>`：参数为逻辑来源槽名 `s`，模拟关联表
-    `lookup`：外层 `None` 表示来源表无 `s` 键（对应内核 `SeamError::UnknownSource`）；`Some(inner)` 表示键存在，
-    `inner` 是该来源的 `Option<String>` digest（`Some(None)` 表示显式无 digest，**不**触发默认 digest）。
-  - `source_phonemes: Option<&dyn Fn(&str, &str, &[NoteView]) -> TrackPhonemeProbe>`：参数为
-    `(track_id, source_slot, notes)` 的来源专属音素 probe。
+  - `source_phonology: Option<&dyn Fn(&str, Option<GenerationGraphRef>, &str) -> Option<Option<String>>>`：
+    参数为 `(track_id, graph_ref, source_slot)`，`graph_ref` 是该快照轨道当前的 `extras.generation_graph`
+    （历史检查时为历史工作区记录的引用），模拟关联表 `lookup`：外层 `None` 表示来源表无 `s` 键
+    （对应内核 `SeamError::UnknownSource`）；`Some(inner)` 表示键存在，`inner` 是该来源的 `Option<String>`
+    digest（`Some(None)` 表示显式无 digest，**不**触发默认 digest）。
+  - `source_phonemes: Option<&dyn Fn(&str, Option<GenerationGraphRef>, &str, &[NoteView]) -> TrackPhonemeProbe>`：
+    参数为 `(track_id, graph_ref, source_slot, notes)` 的来源专属音素 probe，`graph_ref` 与上面同源传入。
 
 窄用例覆盖：
 
@@ -210,10 +212,12 @@ fn demo() -> Result<(), parhelion_app::AppError> {
 - **来源分组与 `source` 规则**（对判定兼容的 pin）：`resolve_probe_source` 给出 `Option<String>` 命名空间；`source = None` 用
   `host.phonology_digest` 与原 `host.phonemes`，`source = Some(s)` 用内核 `resolve_phonology_digest` 结合 `source_phonology` 表（外层
   `None` 缺键/缺回调报未知来源 `PinIssueReason::UnknownSeamSource(s)`、绝不回退默认 digest；`Some(None)` 是显式无 digest，按内核规则处理）
-  和 `source_phonemes(track_id, s, notes)`（缺回调/不支持时为 `unsupported`，不调默认 `phonemes`）。probe 只用于可表达性与模型错误归因，
+  和 `source_phonemes(track_id, track.extras.generation_graph, s, notes)`（缺回调/不支持时为 `unsupported`，不调默认 `phonemes`；
+  `source_phonology` 同样按 `(track_id, track.extras.generation_graph, s)` 调用）。probe 只用于可表达性与模型错误归因，
   **pin 底料只含解析后的 `phonology_digest`**。兼容 pin 之间同样按来源隔离 probe/模型失败，同一 channel 只属于一个来源组，`lowered_curve` 等访问器照常工作。
 - **历史快照**：`inspect_pins_at(pin, ...)` 用历史 `workspace` 中当时的 `track.extras.seam` 与 `track.extras.generation_graph` 解析 schema，
-  因此历史失配节点也返回 `Ok` 结构化报告、不 panic、不移动或污染当前快照。
+  并把该历史 `generation_graph` 作为 `graph_ref` 传给来源 digest 与 probe 回调，因此历史节点的来源节点映射、词表 probe 与 digest
+  都对应历史图 revision（不串当前图 revision），历史失配节点也返回 `Ok` 结构化报告、不 panic、不移动或污染当前快照。
 
 #### 写入与重适配在失配下的行为
 
@@ -274,6 +278,47 @@ fn demo() -> Result<(), parhelion_app::AppError> {
   `curve_cache_key` 与 `receipt_key` 使 `curves`/`token_dur_map` 与 `receipt_plan` 同步刷新。`preview_check` 的 key 也纳入预览快照中该轨的
   `(generation_graph, seam_spec)`，`view_check_report` 同样校验该 key。`load_project_now` 经 `install_project_with_graphs` 在
   `refresh_caches()` 之前装入 `loaded.graphs` 与 `loaded.generated`，避免先按空图档案算缓存后补图；不产生额外历史边。
+
+#### 来源绑定表 `sources`、`mandarin_overlay` 词表参数与 `graph_ref` 解析
+
+- **`SeamSourceSpec` 与 `SeamSchemaSpec.sources`**（宿主图声明扩展，不进内核）：
+  `sources: Vec<SeamSourceSpec>` 条目为 `{ "name": "<逻辑来源名>", "node": "<stage id>", "port": "<输出端口>" }`
+  （`#[serde(default, skip_serializing_if = "Vec::is_empty")]`，空列表时 JSON 不含 `"sources"` 键，`deny_unknown_fields`）。
+  `to_kernel()` 忽略 `sources`（内核 `SeamSchema` 仍只看 `slot.source` 字符串）；`from_kernel()` 设 `sources: Vec::new()`。
+  - **`DagSpec` 结构校验**（与 seam 其他校验同在 `topological_order` 路径，`validate`/`instantiate`/`commit`/`compile` 一致拒绝）：
+    每条 `name` 非空且不重复；`node` 是图中存在的 stage id；`port` 是该节点 `outputs` 中存在的输出端口且
+    `port_type == PortType::Phonemes`。不要求 `slot.source = Some(s)` 必须在 `sources` 中有条目（允许纯契约/探索 fixture）。
+  - **来源解析优先级**（编辑器宿主 `controller::graphs` 纯函数 `resolve_seam_source_node_in` / `source_phonology_in` / `source_probe_in`，
+    均接收 `graphs: &TrackGraphs` 与 `(track_id, reference, logical_source)`）：
+    1. 按与 `resolve_seam_spec_in` 相同的规则解析 `GraphInstance`（按传入 `reference`，`None` 解析到轨道档案 revision 0），
+       要求 `spec.seam` 为 `Some`；若 `seam_spec.sources` 有 `name == logical_source` 的条目，严格按该条目找 `entry.node` 并确认
+       `outputs` 含 `entry.port`（`Phonemes` 类型）；`sources` 无该条目时，回退找 `node.id == logical_source` 且
+       `kind == "chimera.phonemize"` 的节点及其 `"phones"` 输出端口。
+    2. 最终节点必须 `kind == "chimera.phonemize"`，否则视为未支持来源返回 `None`（不回退其他节点类型）。
+    3. 解析成功时 `source_phonology_in` 返回 `Some(Some(phonology_digest_for_node(node)?))`；解析失败/非 phonemize 节点返回外层
+       `None`（内核检查报 `UnknownSeamSource`）。`source_probe_in` 对成功节点调 `probe_notes_for_phonemize_node`（输入全量 `notes`，
+       保留健康音符部分成功结果），解析失败返回 `TrackPhonemeProbe::unsupported`（`model_errors` 非空、不调默认 `phonemes`）。
+- **`mandarin_overlay` 节点参数与节点级词表**：
+  - `chimera.phonemize` 的 `params` 白名单仅新增可选 `"mandarin_overlay"`，值必须是 `ExtraValue::Text`（允许空串），其余参数仍拒绝，
+    `edit_graph` / `Edit::Parameter` 经 `validate_node_params` 同样放行 `Text`。
+  - 有效词表（`mandarin_lexicon_for_node`）：有 `mandarin_overlay` 参数时 = `mandarin_full.tsv` + `mandarin_builtin.tsv` + 该参数 TSV
+    （**不再叠环境 `CHIMERA_MANDARIN_DICT` 词典**），经 `mandarin_lexicon_for_overlay` 按 overlay 内容哈希
+    `tagged_sha256("parhelion.mandarin-overlay.v1", ...)` 缓存在进程级容量上限 32 的 `BTreeMap` 中（同文本同 `Arc`）；无参数节点直接
+    复用 `load_mandarin_lexicon()`（full + builtin + 环境 `dictionary()`，进程 `OnceLock` 零重建）。
+  - **DAG G2P Stage 与来源 probe 共用词表**：`chimera_stages` 的 `Operator::run` `phonemize` 分支与 `probe_notes_for_phonemize_node`
+    都通过 `g2p_track_with_lexicon(notes, &lexicon)` 解析音节（`g2p_track` 保留签名委托给它），probe 用共享
+    `track_probe_from_g2p` 转换 `by_note`/`failed_notes`/`model_errors`（probe 不裁剪 `clipped` 且保留部分成功；Stage 遇 `model_errors`
+    仍整步 `Err`）。`probe_notes_for_phonemize_node` 先核对 `node.dependency == installed("chimera.phonemize")`，不一致返回 `unsupported`。
+  - **窄化音系摘要 `phonology_digest_for_node`**：对 `chimera.phonemize` 节点按有效 overlay 文本算
+    `mandarin_phonology_digest_for_overlay` = `phonology_digest_of(full_hash, builtin_hash, tagged_sha256("parhelion.mandarin-overlay.v1", overlay), CHIMERA_G2P_VERSION)`，
+    由 `Result<String, String>` 显式报错（非 `chimera.phonemize` 或 `dictionary()` 读取失败/非法参数返回 `Err`）。不含
+    `builtin-executable` 哈希、不含节点 id——同一份词表内容无论哪个节点跑都得到同一 digest；无参数默认节点的 digest 等于
+    `dependencies::phonology_digest()`。
+- **历史 `graph_ref` 传递链**：`PinHost` 的来源回调收到 `(track_id, graph_ref, source_slot[, notes])` 中的 `graph_ref` 来自被检查工作区
+  的 `track.extras.generation_graph`（`SeamSourceEnv` 在 `inspect_seam_pins` / `upsert_pins` / `prepare_repatch_plan` 均填该值）。
+  编辑器 `Editor::pin_host` 的 `SeamHostPorts` 只缓存最新 `track_graphs` 快照（每次 `pin_host()` 刷新），`source_ph` / `source_probe`
+  闭包按**传入的 `graph_ref`** 在对应图 revision 中解析来源节点——因此同一逻辑来源在不同图 revision 映射不同节点或不同 `mandarin_overlay`
+  词表时，当前快照 `inspect_pins` 与历史 `inspect_pins_at` 各自使用对应 revision 的来源节点词表 probe 和 digest，互不串源。
 
 ## 历史视图与游标语义
 

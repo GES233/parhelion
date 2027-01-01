@@ -19,27 +19,58 @@ pub fn dictionary() -> Result<&'static str, String> {
         .map_err(Clone::clone)
 }
 
+fn mandarin_base_hashes() -> (&'static str, &'static str) {
+    static HASHES: OnceLock<(String, String)> = OnceLock::new();
+    let (full, builtin) = HASHES.get_or_init(|| {
+        let full = parhelion_host::tagged_sha256(
+            "parhelion.mandarin-full.v1",
+            include_str!("../audio/mandarin_full.tsv").as_bytes(),
+        );
+        let builtin = parhelion_host::tagged_sha256(
+            "parhelion.mandarin-builtin.v1",
+            include_str!("../audio/mandarin_builtin.tsv").as_bytes(),
+        );
+        (full, builtin)
+    });
+    (full.as_str(), builtin.as_str())
+}
+
 fn mandarin_resource_hashes() -> Result<(&'static str, &'static str, &'static str), String> {
-    static HASHES: OnceLock<Result<(String, String, String), String>> = OnceLock::new();
-    HASHES
+    static OVERLAY: OnceLock<Result<String, String>> = OnceLock::new();
+    let overlay = OVERLAY
         .get_or_init(|| {
-            let full = parhelion_host::tagged_sha256(
-                "parhelion.mandarin-full.v1",
-                include_str!("../audio/mandarin_full.tsv").as_bytes(),
-            );
-            let builtin = parhelion_host::tagged_sha256(
-                "parhelion.mandarin-builtin.v1",
-                include_str!("../audio/mandarin_builtin.tsv").as_bytes(),
-            );
-            let overlay = parhelion_host::tagged_sha256(
+            Ok(parhelion_host::tagged_sha256(
                 "parhelion.mandarin-overlay.v1",
                 dictionary()?.as_bytes(),
-            );
-            Ok((full, builtin, overlay))
+            ))
         })
         .as_ref()
-        .map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str()))
-        .map_err(Clone::clone)
+        .map(String::as_str)
+        .map_err(Clone::clone)?;
+    let (full, builtin) = mandarin_base_hashes();
+    Ok((full, builtin, overlay))
+}
+
+/// 窄化音系契约摘要：full/builtin 静态词表哈希 + 指定 overlay 内容哈希 + G2P 版本戳。
+/// 不含 `builtin-executable`、不含节点 id，同一词表内容在不同节点得到同一 digest。
+pub fn mandarin_phonology_digest_for_overlay(overlay_text: &str) -> String {
+    let (full, builtin) = mandarin_base_hashes();
+    let overlay_hash =
+        parhelion_host::tagged_sha256("parhelion.mandarin-overlay.v1", overlay_text.as_bytes());
+    phonology_digest_of(full, builtin, &overlay_hash, CHIMERA_G2P_VERSION)
+}
+
+/// 节点的窄化音系契约摘要：仅支持 `chimera.phonemize` 节点；显式 `mandarin_overlay` 自包含、
+/// 无参数节点使用进程 `dictionary()` 文本（与 `phonology_digest()` 相等）。
+pub fn phonology_digest_for_node(node: &super::StageNodeSpec) -> Result<String, String> {
+    if node.kind != "chimera.phonemize" {
+        return Err(format!(
+            "节点 {}（{}）不是 chimera.phonemize，不能作为词表来源",
+            node.id, node.kind
+        ));
+    }
+    let overlay = crate::synth::mandarin_overlay_for_node(node)?;
+    Ok(mandarin_phonology_digest_for_overlay(&overlay))
 }
 
 pub fn phonology_digest_of(

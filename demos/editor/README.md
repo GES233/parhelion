@@ -94,7 +94,14 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   `match` 写死）。Chimera G2P 内嵌 mozillazg `pinyin-data` / `phrase-pinyin-data` 全量词表（26,712 个单字 +
   8,941 个多音词组，MIT 许可，见 `crates/editor-core/src/audio/MANDARIN-PINYIN-LICENSE.txt`），后叠加
   `mandarin_builtin.tsv`（保留示例曲默认音），再叠加 `CHIMERA_MANDARIN_DICT` 外部词典（进程内固定，
-  修改后需重启）。连续汉字按词组最长匹配做跨音符多音字消歧，严格 1 音符 1 音节，显式音素优先级最高；
+  修改后需重启）。图节点 `chimera.phonemize` 也可在 `params` 携带纯数据 `"mandarin_overlay"`（`ExtraValue::Text` TSV）参数：
+  有参数时词表 = full + builtin + 本参数 TSV（**不叠环境词典**，允许空串只留底表），随图 revision 进工程 JSON 持久化、
+  跨机器复现，不同节点可挂不同覆盖词表；该节点的 DAG G2P 算子与来源 probe 共用同一词表（probe 对全量音符保留部分成功结果）。
+  接缝逻辑来源槽可经 `DagSpec.seam.sources`（`{ name, node, port }`，宿主图扩展不进内核 `SeamSchema`）映射到具体
+  `chimera.phonemize` 节点的 `Phonemes` 输出端口（`sources` 优先，未列出时回退同名 `chimera.phonemize` 节点 id 的 `"phones"`，
+  都没有则报未知来源不 fallback）。来源 `phonology_digest` 由 full/builtin/有效 overlay 内容哈希与 G2P 版本戳窄化组成
+  （不含 exe 哈希或节点 id）；来源回调携带轨道 `generation_graph`（`graph_ref`），历史 `inspect_pins_at` 按当时 revision 的词表与 digest 裁决。
+  连续汉字按词组最长匹配做跨音符多音字消歧，严格 1 音符 1 音节，显式音素优先级最高；
   上下文取自未按播放起点裁剪的完整轨音符，从句中点试听与从头播同一字读音一致。时长 pin 的音素 probe
   与 G2P Step 共用同一实现并跟随当前轨图实例。**词典未收录的汉字显式报错**（pin 检查出 `ModelProbe`
   且不生效，试听 G2P 阶段报错不产 PCM），不再静默唱 `a`；多音字仅改变读音不改 pin 底料 schema，
@@ -149,7 +156,6 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   `RenderRequest.extra_inputs`（参考 `ChimeraAdapter` 消费 `EXTRA_VOICE_BODY` 的方式）。当前激活的 Chimera 默认不消费任何自定义
   标量通道，因此自定义泳道右上角与 Inspector 自定义卡会显示中性提示「当前引擎不消费 · 手调保留」，而 `PinStatus` 与
   `lowered_curve` 照常工作（`Effective` 只代表内核 lowering 准入，不代表模型已消费），不为演示伪造影响 PCM 的假控制。
-
 - **图接缝槽位 `delivery` 与内置手调交付**：`DagSpec.seam` 的槽位可额外声明宿主扩展
   `"delivery": { "kind": "pitch_offsets" | "score_pitches" | "duration_overrides", "stage": "..." }`（不进内核 `SeamInputSlot`）。
   校验要求 `stage` 存在且 kind 匹配（`pitch_offsets`/`score_pitches` → `chimera.pitch_pins`，`duration_overrides` → `chimera.duration_pins`），

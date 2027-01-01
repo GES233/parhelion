@@ -341,6 +341,84 @@ pub(crate) fn resolve_seam_schema_in(
     resolve_seam_spec_in(graphs, track_id, reference).map(|seam| seam.to_kernel())
 }
 
+/// 与 `resolve_seam_spec_in` 同一图解析规则：按传入 `reference` 解析，`None` 解析到轨道档案 revision 0。
+pub(crate) fn resolve_graph_instance_in(
+    graphs: &crate::project::TrackGraphs,
+    track_id: &str,
+    reference: Option<parhelion_app::GenerationGraphRef>,
+) -> Option<GraphInstance> {
+    let archive = graphs.get(track_id)?;
+    let reference = reference.unwrap_or(parhelion_app::GenerationGraphRef {
+        graph_id: archive.reference().graph_id,
+        revision: 0,
+    });
+    archive.resolve(reference).ok().cloned()
+}
+
+/// 逻辑来源槽名 → 目标图 revision 中的具体来源节点：显式 `sources` 优先，未列出时回退同名
+/// `chimera.phonemize` 节点 id 的 `"phones"` 端口；最终只接受 `chimera.phonemize` 节点。
+pub(crate) fn resolve_seam_source_node_in(
+    graphs: &crate::project::TrackGraphs,
+    track_id: &str,
+    reference: Option<parhelion_app::GenerationGraphRef>,
+    logical_source: &str,
+) -> Option<crate::adapter::StageNodeSpec> {
+    let instance = resolve_graph_instance_in(graphs, track_id, reference)?;
+    let spec = instance.spec();
+    let seam_spec = spec.seam.as_ref()?;
+    if let Some(entry) = seam_spec
+        .sources
+        .iter()
+        .find(|entry| entry.name == logical_source)
+    {
+        let node = spec.stages.iter().find(|node| node.id == entry.node)?;
+        let port_ok = node.outputs.iter().any(|port| {
+            port.name == entry.port && port.port_type == crate::adapter::PortType::Phonemes
+        });
+        if port_ok && node.kind == "chimera.phonemize" {
+            Some(node.clone())
+        } else {
+            None
+        }
+    } else {
+        let node = spec
+            .stages
+            .iter()
+            .find(|node| node.id == logical_source && node.kind == "chimera.phonemize")?;
+        let port_ok = node.outputs.iter().any(|port| {
+            port.name == "phones" && port.port_type == crate::adapter::PortType::Phonemes
+        });
+        if port_ok { Some(node.clone()) } else { None }
+    }
+}
+
+pub(crate) fn source_phonology_in(
+    graphs: &crate::project::TrackGraphs,
+    track_id: &str,
+    reference: Option<parhelion_app::GenerationGraphRef>,
+    logical_source: &str,
+) -> Option<Option<String>> {
+    let node = resolve_seam_source_node_in(graphs, track_id, reference, logical_source)?;
+    crate::adapter::dependencies::phonology_digest_for_node(&node)
+        .ok()
+        .map(Some)
+}
+
+pub(crate) fn source_probe_in(
+    graphs: &crate::project::TrackGraphs,
+    track_id: &str,
+    reference: Option<parhelion_app::GenerationGraphRef>,
+    logical_source: &str,
+    notes: &[parhelion_app::NoteView],
+) -> parhelion_app::TrackPhonemeProbe {
+    match resolve_seam_source_node_in(graphs, track_id, reference, logical_source) {
+        Some(node) => crate::adapter::chimera::probe_notes_for_phonemize_node(&node, notes),
+        None => parhelion_app::TrackPhonemeProbe::unsupported(format!(
+            "接缝来源槽 {logical_source} 未绑定到可用的 phonemize 来源端口"
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

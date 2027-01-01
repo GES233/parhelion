@@ -213,8 +213,12 @@ impl TrackPhonemeProbe {
 pub type TrackPhonemeProbeFn<'a> =
     Arc<dyn Fn(&str, &[crate::NoteView]) -> TrackPhonemeProbe + Send + Sync + 'a>;
 pub type SeamSchemaForFn<'a> = &'a dyn Fn(&str, Option<GenerationGraphRef>) -> Option<SeamSchema>;
-pub type SourcePhonologyFn<'a> = &'a dyn Fn(&str) -> Option<Option<String>>;
-pub type SourcePhonemeProbeFn<'a> = &'a dyn Fn(&str, &str, &[crate::NoteView]) -> TrackPhonemeProbe;
+/// `(track_id, 该快照轨道的 generation_graph 引用, 逻辑来源槽名)` → 来源 phonology digest 表项。
+pub type SourcePhonologyFn<'a> =
+    &'a dyn Fn(&str, Option<GenerationGraphRef>, &str) -> Option<Option<String>>;
+/// `(track_id, 该快照轨道的 generation_graph 引用, 逻辑来源槽名, notes)` → 来源专属音素 probe。
+pub type SourcePhonemeProbeFn<'a> =
+    &'a dyn Fn(&str, Option<GenerationGraphRef>, &str, &[crate::NoteView]) -> TrackPhonemeProbe;
 
 pub struct PinHost<'a> {
     pub digest: &'a dyn Fn(&PinBase) -> String,
@@ -225,10 +229,10 @@ pub struct PinHost<'a> {
     /// 按 `(track_id, 该快照轨道记录的 generation_graph 引用)` 解析当时图声明的 `SeamSchema`；
     /// 仅在轨道 `SvsExtras.seam` 非空时调用。
     pub seam_schema_for: Option<SeamSchemaForFn<'a>>,
-    /// 逻辑来源槽名 `s` 的 `phonology_digest` 来源表：外层 `None` 表示来源表无此键（unknownSource），
-    /// `Some(inner)` 表示键存在、值为该来源的 `Option<String>` digest。
+    /// 逻辑来源槽名 `s` 的 `phonology_digest` 来源表：参数 `(track_id, graph_ref, source_slot)`，
+    /// 外层 `None` 表示来源表无此键（unknownSource），`Some(inner)` 表示键存在、值为该来源的 `Option<String>` digest。
     pub source_phonology: Option<SourcePhonologyFn<'a>>,
-    /// 来源槽专属音素 probe：参数为 `(track_id, source_slot, notes)`；只在显式 `source = Some(s)`
+    /// 来源槽专属音素 probe：参数为 `(track_id, graph_ref, source_slot, notes)`；只在显式 `source = Some(s)`
     /// 的接缝路由上使用，绝不替代 `source = None` 时的默认 `phonemes`。
     pub source_phonemes: Option<SourcePhonemeProbeFn<'a>>,
     /// HC-02 风格的确定性 patch ID 铸造端口，参数为 `(next_patch_seq, index)`。
@@ -1065,6 +1069,7 @@ struct SeamSourceEnv<'a> {
     schema: &'a SeamSchema,
     notes: &'a [parhelion::pin::PinNote],
     track_id: &'a str,
+    graph_ref: Option<GenerationGraphRef>,
 }
 
 fn seam_group_for<'g>(
@@ -1081,7 +1086,9 @@ fn seam_group_for<'g>(
                 probe: run_track_probe(env.track_id, env.notes, host),
             },
             Some(slot_source) => {
-                let entry = host.source_phonology.and_then(|lookup| lookup(slot_source));
+                let entry = host
+                    .source_phonology
+                    .and_then(|lookup| lookup(env.track_id, env.graph_ref, slot_source));
                 let table: Vec<(String, Option<String>)> = match entry {
                     Some(digest) => vec![(slot_source.clone(), digest)],
                     None => Vec::new(),
@@ -1102,7 +1109,7 @@ fn seam_group_for<'g>(
                         Some(probe_fn) => {
                             let views: Vec<crate::NoteView> =
                                 env.notes.iter().map(note_view).collect();
-                            probe_fn(env.track_id, slot_source, &views)
+                            probe_fn(env.track_id, env.graph_ref, slot_source, &views)
                         }
                         None => TrackPhonemeProbe::unsupported(format!(
                             "来源槽 {slot_source} 未配置音素 probe"
@@ -1166,6 +1173,7 @@ fn inspect_seam_pins(
         schema: &schema,
         notes: &notes,
         track_id,
+        graph_ref: track.extras.generation_graph,
     };
     let mut groups: BTreeMap<Option<String>, SeamGroupContext> = BTreeMap::new();
     let mut group_all: BTreeMap<Option<String>, Vec<SvsPatch>> = BTreeMap::new();
@@ -1646,6 +1654,7 @@ impl SvsSession {
                     schema,
                     notes: &notes,
                     track_id: &item.track_id,
+                    graph_ref: track.extras.generation_graph,
                 };
                 let group = seam_group_for(cache, &env, &source, &channel, host);
                 seam_ph = Some(group.phonology.clone().map_err(|unknown| {
@@ -1882,6 +1891,7 @@ impl SvsSession {
                     schema: &schema,
                     notes: &notes,
                     track_id,
+                    graph_ref: track.extras.generation_graph,
                 };
                 let group = seam_group_for(&mut groups, &env, &source, &patch.channel, host);
                 let ph_digest = group.phonology.clone().map_err(|unknown| {

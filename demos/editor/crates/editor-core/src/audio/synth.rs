@@ -484,10 +484,8 @@ impl AudioPlayer {
     }
 }
 
-/// 进程级缓存的普通话词典：全量字表与词组（mozillazg MIT 数据）打底，内置歌词默认音叠加，
-/// 再叠加 `CHIMERA_MANDARIN_DICT` 外部词典。返回只读引用，不在每个音符重建 HashMap。
-pub fn load_mandarin_lexicon() -> &'static MandarinLexicon {
-    static LEXICON: std::sync::OnceLock<MandarinLexicon> = std::sync::OnceLock::new();
+fn default_lexicon_holder() -> &'static Arc<MandarinLexicon> {
+    static LEXICON: std::sync::OnceLock<Arc<MandarinLexicon>> = std::sync::OnceLock::new();
     LEXICON.get_or_init(|| {
         let mut lex = MandarinLexicon::new();
         lex.load(include_str!("mandarin_full.tsv"));
@@ -495,8 +493,74 @@ pub fn load_mandarin_lexicon() -> &'static MandarinLexicon {
         if let Ok(text) = crate::adapter::dependencies::dictionary() {
             lex.load(text);
         }
-        lex
+        Arc::new(lex)
     })
+}
+
+/// 进程级缓存的普通话词典：全量字表与词组（mozillazg MIT 数据）打底，内置歌词默认音叠加，
+/// 再叠加 `CHIMERA_MANDARIN_DICT` 外部词典。返回只读引用，不在每个音符重建 HashMap。
+pub fn load_mandarin_lexicon() -> &'static MandarinLexicon {
+    default_lexicon_holder().as_ref()
+}
+
+/// 节点有效 overlay 文本：显式 `mandarin_overlay` 参数完全自包含（不叠环境词典）；
+/// 无参数时回退进程默认 `CHIMERA_MANDARIN_DICT` 文本。
+pub fn mandarin_overlay_for_node(node: &crate::adapter::StageNodeSpec) -> Result<String, String> {
+    use crate::adapter::ExtraValue;
+    match node.params.get("mandarin_overlay") {
+        Some(ExtraValue::Text(text)) => Ok(text.clone()),
+        None => crate::adapter::dependencies::dictionary().map(str::to_owned),
+        Some(_) => Err(format!(
+            "节点 {} 的 mandarin_overlay 必须是 ExtraValue::Text",
+            node.id
+        )),
+    }
+}
+
+/// 按 overlay 内容哈希缓存的普通话词表（full + builtin + overlay_text），容量上限 32 项。
+pub fn mandarin_lexicon_for_overlay(overlay_text: &str) -> Arc<MandarinLexicon> {
+    use std::collections::BTreeMap;
+    use std::sync::{Mutex, OnceLock};
+
+    static CACHE: OnceLock<Mutex<BTreeMap<String, Arc<MandarinLexicon>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+    let key =
+        parhelion_host::tagged_sha256("parhelion.mandarin-overlay.v1", overlay_text.as_bytes());
+    if let Some(lex) = cache.lock().ok().and_then(|guard| guard.get(&key).cloned()) {
+        return lex;
+    }
+
+    let mut lex = MandarinLexicon::new();
+    lex.load(include_str!("mandarin_full.tsv"));
+    lex.load(include_str!("mandarin_builtin.tsv"));
+    lex.load(overlay_text);
+    let built = Arc::new(lex);
+    if let Ok(mut guard) = cache.lock() {
+        if let Some(existing) = guard.get(&key) {
+            return existing.clone();
+        }
+        if guard.len() >= 32 {
+            guard.clear();
+        }
+        guard.insert(key, built.clone());
+    }
+    built
+}
+
+/// 节点 G2P 词表：无 `mandarin_overlay` 参数直接复用进程默认静态词表（零重建开销）；
+/// 有参数时用参数自带 TSV 构建/复用内容哈希缓存词表。
+pub fn mandarin_lexicon_for_node(
+    node: &crate::adapter::StageNodeSpec,
+) -> Result<Arc<MandarinLexicon>, String> {
+    use crate::adapter::ExtraValue;
+    match node.params.get("mandarin_overlay") {
+        None => Ok(Arc::clone(default_lexicon_holder())),
+        Some(ExtraValue::Text(text)) => Ok(mandarin_lexicon_for_overlay(text)),
+        Some(_) => Err(format!(
+            "节点 {} 的 mandarin_overlay 必须是 ExtraValue::Text",
+            node.id
+        )),
+    }
 }
 
 pub fn write_wav_pcm16_channels(

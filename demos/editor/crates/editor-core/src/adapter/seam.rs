@@ -83,12 +83,24 @@ impl SeamInputSlotSpec {
     }
 }
 
+/// 逻辑来源槽名到图中具体 G2P 节点输出端口的宿主映射（不进内核 `SeamSchema`）。
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeamSourceSpec {
+    pub name: String,
+    pub node: String,
+    pub port: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeamSchemaSpec {
     pub id: String,
     pub version: u64,
     pub inputs: Vec<SeamInputSlotSpec>,
+    /// 逻辑来源名到图来源端口的绑定表；空列表时 JSON 省略该键。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<SeamSourceSpec>,
 }
 
 impl SeamSchemaSpec {
@@ -113,6 +125,7 @@ impl SeamSchemaSpec {
                 .iter()
                 .map(SeamInputSlotSpec::from_kernel)
                 .collect(),
+            sources: Vec::new(),
         }
     }
 }
@@ -242,6 +255,7 @@ mod tests {
         let json = serde_json::to_string(&spec).unwrap();
         assert!(!json.contains("\"source\":null"));
         assert!(!json.contains("\"delivery\""));
+        assert!(!json.contains("\"sources\""));
         assert_eq!(serde_json::from_str::<SeamSchemaSpec>(&json).unwrap(), spec);
         assert!(
             serde_json::from_str::<SeamSchemaSpec>(
@@ -307,6 +321,44 @@ mod tests {
         assert!(
             serde_json::from_str::<SeamDeliverySpec>(
                 r#"{"kind":"pitch_offsets","stage":"pitch_pins","extra":1}"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn seam_sources_spec_serde_optional_and_ignored_by_kernel() {
+        let spec = SeamSchemaSpec {
+            id: "mix".into(),
+            version: 1,
+            inputs: vec![],
+            sources: vec![SeamSourceSpec {
+                name: "g2p_main".into(),
+                node: "phon_b".into(),
+                port: "phones".into(),
+            }],
+        };
+        let value = serde_json::to_value(&spec).unwrap();
+        assert_eq!(value["sources"][0]["name"], "g2p_main");
+        assert_eq!(value["sources"][0]["node"], "phon_b");
+        assert_eq!(value["sources"][0]["port"], "phones");
+        let decoded: SeamSchemaSpec = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded, spec);
+        assert_eq!(
+            spec.to_kernel(),
+            SeamSchema {
+                id: "mix".into(),
+                version: 1,
+                inputs: vec![]
+            }
+        );
+        assert_eq!(
+            SeamSchemaSpec::from_kernel(&spec.to_kernel()).sources,
+            Vec::new()
+        );
+        assert!(
+            serde_json::from_str::<SeamSourceSpec>(
+                r#"{"name":"a","node":"n","port":"p","extra":1}"#
             )
             .is_err()
         );
