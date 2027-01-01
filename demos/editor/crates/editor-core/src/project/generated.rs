@@ -351,6 +351,9 @@ mod tests {
             phonemes: std::sync::Arc::new(|_: &str, _: &[parhelion_app::NoteView]| {
                 panic!("archive must not phonemize")
             }),
+            seam_schema_for: None,
+            source_phonology: None,
+            source_phonemes: None,
             mint_id: &|_, _| panic!("archive must not mint"),
         };
         let mut archive = GeneratedArchive::default();

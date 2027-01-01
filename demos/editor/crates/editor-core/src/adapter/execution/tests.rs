@@ -124,6 +124,7 @@ fn diamond() -> DagSpec {
         ],
         terminal_stage: "synth".into(),
         terminal_port: "out".into(),
+        seam: None,
     }
 }
 

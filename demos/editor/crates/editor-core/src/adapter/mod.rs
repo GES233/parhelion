@@ -13,6 +13,9 @@ pub mod chimera_stages;
 pub mod dependencies;
 pub mod execution;
 pub mod graph;
+pub mod seam;
+
+pub use seam::{SeamInputSlotSpec, SeamSchemaSpec};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -151,6 +154,8 @@ pub struct DagSpec {
     pub edges: Vec<DagEdge>,
     pub terminal_stage: String,
     pub terminal_port: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seam: Option<SeamSchemaSpec>,
 }
 
 impl DagSpec {
@@ -164,6 +169,12 @@ impl DagSpec {
     }
 
     fn topological_order(&self) -> Result<Vec<&StageNodeSpec>, String> {
+        if let Some(seam) = &self.seam {
+            let issues = parhelion::seam::validate_schema(&seam.to_kernel());
+            if !issues.is_empty() {
+                return Err(format!("DAG 接缝 schema 声明无效: {issues:?}"));
+            }
+        }
         if self.stages.is_empty() {
             return Err("DAG 至少需要一个 stage 节点".into());
         }
@@ -530,6 +541,7 @@ mod tests {
                 }],
                 terminal_stage: "wavtool".into(),
                 terminal_port: "pcm".into(),
+                seam: None,
             }
         }
 
@@ -610,6 +622,7 @@ mod tests {
             ],
             terminal_stage: "b".into(),
             terminal_port: "pcm".into(),
+            seam: None,
         };
         assert!(cyclic.validate().is_err());
 
@@ -644,6 +657,7 @@ mod tests {
             }],
             terminal_stage: "b".into(),
             terminal_port: "pcm".into(),
+            seam: None,
         };
         assert!(mismatch.validate().is_err());
     }

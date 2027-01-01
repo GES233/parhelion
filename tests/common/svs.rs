@@ -15,6 +15,10 @@ use parhelion::{
     pin_binding::Evidence,
     pin_lifecycle::*,
     pitch::{Pitch, PitchProjection},
+    seam::{
+        BaseError as SeamBaseError, ChannelDecl, ResolvedRoute, SeamError, SeamInputSlot,
+        SeamIssue, SeamSchema, TrackSeam,
+    },
     temporal::{
         anchor::{Anchor, Metric, Ordinal, Relative},
         coord::Coord,
@@ -23,7 +27,7 @@ use parhelion::{
         warp::{AssemblyError, Coverage, Interval},
     },
 };
-use serde_json::{Number, Value, json};
+use serde_json::{Map, Number, Value, json};
 
 use super::{
     arguments, array, big_int, coord_json, coord_value, id_list, object, op_json, op_value,
@@ -1289,16 +1293,352 @@ pub fn graph_ref(value: &Value) -> Result<Option<GenerationGraphRef>, String> {
     }))
 }
 
+fn check_exact_fields(fields: &Map<String, Value>, expected: &[&str]) -> Result<(), String> {
+    for key in fields.keys() {
+        if !expected.contains(&key.as_str()) {
+            return Err(format!("unexpected field `{key}` in object"));
+        }
+    }
+    for key in expected {
+        if !fields.contains_key(*key) {
+            return Err(format!("object is missing `{key}`"));
+        }
+    }
+    Ok(())
+}
+
+pub fn channel_decl(value: &Value) -> Result<ChannelDecl, String> {
+    let fields = object(value)?;
+    check_exact_fields(fields, &["id", "valueSchema"])?;
+    Ok(ChannelDecl {
+        id: string(required(fields, "id")?)?,
+        value_schema: string(required(fields, "valueSchema")?)?,
+    })
+}
+
+pub fn channel_decl_json(value: &ChannelDecl) -> Value {
+    json!({"id": value.id, "valueSchema": value.value_schema})
+}
+
+pub fn seam_input_slot(value: &Value) -> Result<SeamInputSlot, String> {
+    let fields = object(value)?;
+    check_exact_fields(fields, &["name", "valueSchema", "required", "source"])?;
+    Ok(SeamInputSlot {
+        name: string(required(fields, "name")?)?,
+        value_schema: string(required(fields, "valueSchema")?)?,
+        required: bool_value(required(fields, "required")?)?,
+        source: optional_string(required(fields, "source")?)?,
+    })
+}
+
+pub fn seam_input_slot_json(value: &SeamInputSlot) -> Value {
+    json!({
+        "name": value.name,
+        "valueSchema": value.value_schema,
+        "required": bool_json(value.required),
+        "source": value.source,
+    })
+}
+
+pub fn seam_schema(value: &Value) -> Result<SeamSchema, String> {
+    let fields = object(value)?;
+    check_exact_fields(fields, &["id", "version", "inputs"])?;
+    Ok(SeamSchema {
+        id: string(required(fields, "id")?)?,
+        version: version(required(fields, "version")?)?,
+        inputs: array(required(fields, "inputs")?)?
+            .iter()
+            .map(seam_input_slot)
+            .collect::<Result<Vec<_>, _>>()?,
+    })
+}
+
+pub fn seam_schema_json(value: &SeamSchema) -> Value {
+    json!({
+        "id": value.id,
+        "version": value.version,
+        "inputs": value.inputs.iter().map(seam_input_slot_json).collect::<Vec<_>>(),
+    })
+}
+
+pub fn track_seam(value: &Value) -> Result<TrackSeam, String> {
+    let fields = object(value)?;
+    check_exact_fields(fields, &["schemaId", "schemaVersion", "channels", "routes"])?;
+    Ok(TrackSeam {
+        schema_id: string(required(fields, "schemaId")?)?,
+        schema_version: version(required(fields, "schemaVersion")?)?,
+        channels: array(required(fields, "channels")?)?
+            .iter()
+            .map(channel_decl)
+            .collect::<Result<Vec<_>, _>>()?,
+        routes: array(required(fields, "routes")?)?
+            .iter()
+            .map(|entry| -> Result<(String, String), String> {
+                let [channel, target] = arguments(entry)?;
+                Ok((string(channel)?, string(target)?))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    })
+}
+
+pub fn optional_track_seam(value: &Value) -> Result<Option<TrackSeam>, String> {
+    if value.is_null() {
+        Ok(None)
+    } else {
+        track_seam(value).map(Some)
+    }
+}
+
+pub fn track_seam_json(value: &TrackSeam) -> Value {
+    json!({
+        "schemaId": value.schema_id,
+        "schemaVersion": value.schema_version,
+        "channels": value.channels.iter().map(channel_decl_json).collect::<Vec<_>>(),
+        "routes": value.routes.iter().map(|(channel, target)| json!([channel, target])).collect::<Vec<_>>(),
+    })
+}
+
+pub fn optional_track_seam_json(value: &Option<TrackSeam>) -> Value {
+    value.as_ref().map_or(Value::Null, track_seam_json)
+}
+
+pub fn resolved_route_json(value: &ResolvedRoute) -> Value {
+    json!({"channel": value.channel, "slot": value.slot, "source": value.source})
+}
+
+pub fn seam_issue(value: &Value) -> Result<SeamIssue, String> {
+    let (name, _) = tagged(value)?;
+    match name {
+        "NeumeCore.SeamIssue.emptyTrackSchemaId" => {
+            let [] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::EmptyTrackSchemaId)
+        }
+        "NeumeCore.SeamIssue.emptySchemaId" => {
+            let [] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::EmptySchemaId)
+        }
+        "NeumeCore.SeamIssue.schemaIdMismatch" => {
+            let [expected, actual] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::SchemaIdMismatch {
+                expected: string(expected)?,
+                actual: string(actual)?,
+            })
+        }
+        "NeumeCore.SeamIssue.schemaVersionMismatch" => {
+            let [expected, actual] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::SchemaVersionMismatch {
+                expected: version(expected)?,
+                actual: version(actual)?,
+            })
+        }
+        "NeumeCore.SeamIssue.emptySlotName" => {
+            let [] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::EmptySlotName)
+        }
+        "NeumeCore.SeamIssue.duplicateSlot" => {
+            let [name] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::DuplicateSlot(string(name)?))
+        }
+        "NeumeCore.SeamIssue.slotValueSchemaEmpty" => {
+            let [slot] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::SlotValueSchemaEmpty(string(slot)?))
+        }
+        "NeumeCore.SeamIssue.emptyChannelId" => {
+            let [] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::EmptyChannelId)
+        }
+        "NeumeCore.SeamIssue.duplicateChannel" => {
+            let [channel] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::DuplicateChannel(string(channel)?))
+        }
+        "NeumeCore.SeamIssue.channelValueSchemaEmpty" => {
+            let [channel] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::ChannelValueSchemaEmpty(string(channel)?))
+        }
+        "NeumeCore.SeamIssue.unknownRouteChannel" => {
+            let [channel] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::UnknownRouteChannel(string(channel)?))
+        }
+        "NeumeCore.SeamIssue.duplicateRouteChannel" => {
+            let [channel] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::DuplicateRouteChannel(string(channel)?))
+        }
+        "NeumeCore.SeamIssue.duplicateRouteTarget" => {
+            let [slot] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::DuplicateRouteTarget(string(slot)?))
+        }
+        "NeumeCore.SeamIssue.unknownTargetSlot" => {
+            let [slot] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::UnknownTargetSlot(string(slot)?))
+        }
+        "NeumeCore.SeamIssue.valueSchemaMismatch" => {
+            let [channel, slot, expected, actual] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::ValueSchemaMismatch {
+                channel: string(channel)?,
+                slot: string(slot)?,
+                expected: string(expected)?,
+                actual: string(actual)?,
+            })
+        }
+        "NeumeCore.SeamIssue.missingRequiredSlot" => {
+            let [slot] = tagged_arguments(value, name)?;
+            Ok(SeamIssue::MissingRequiredSlot(string(slot)?))
+        }
+        _ => Err(format!("unknown SeamIssue constructor: `{name}`")),
+    }
+}
+
+pub fn seam_issue_json(value: &SeamIssue) -> Value {
+    let prefix = "NeumeCore.SeamIssue";
+    match value {
+        SeamIssue::EmptyTrackSchemaId => tag(&format!("{prefix}.emptyTrackSchemaId"), vec![]),
+        SeamIssue::EmptySchemaId => tag(&format!("{prefix}.emptySchemaId"), vec![]),
+        SeamIssue::SchemaIdMismatch { expected, actual } => tag(
+            &format!("{prefix}.schemaIdMismatch"),
+            vec![json!(expected), json!(actual)],
+        ),
+        SeamIssue::SchemaVersionMismatch { expected, actual } => tag(
+            &format!("{prefix}.schemaVersionMismatch"),
+            vec![json!(expected), json!(actual)],
+        ),
+        SeamIssue::EmptySlotName => tag(&format!("{prefix}.emptySlotName"), vec![]),
+        SeamIssue::DuplicateSlot(name) => {
+            tag(&format!("{prefix}.duplicateSlot"), vec![json!(name)])
+        }
+        SeamIssue::SlotValueSchemaEmpty(slot) => {
+            tag(&format!("{prefix}.slotValueSchemaEmpty"), vec![json!(slot)])
+        }
+        SeamIssue::EmptyChannelId => tag(&format!("{prefix}.emptyChannelId"), vec![]),
+        SeamIssue::DuplicateChannel(channel) => {
+            tag(&format!("{prefix}.duplicateChannel"), vec![json!(channel)])
+        }
+        SeamIssue::ChannelValueSchemaEmpty(channel) => tag(
+            &format!("{prefix}.channelValueSchemaEmpty"),
+            vec![json!(channel)],
+        ),
+        SeamIssue::UnknownRouteChannel(channel) => tag(
+            &format!("{prefix}.unknownRouteChannel"),
+            vec![json!(channel)],
+        ),
+        SeamIssue::DuplicateRouteChannel(channel) => tag(
+            &format!("{prefix}.duplicateRouteChannel"),
+            vec![json!(channel)],
+        ),
+        SeamIssue::DuplicateRouteTarget(slot) => {
+            tag(&format!("{prefix}.duplicateRouteTarget"), vec![json!(slot)])
+        }
+        SeamIssue::UnknownTargetSlot(slot) => {
+            tag(&format!("{prefix}.unknownTargetSlot"), vec![json!(slot)])
+        }
+        SeamIssue::ValueSchemaMismatch {
+            channel,
+            slot,
+            expected,
+            actual,
+        } => tag(
+            &format!("{prefix}.valueSchemaMismatch"),
+            vec![json!(channel), json!(slot), json!(expected), json!(actual)],
+        ),
+        SeamIssue::MissingRequiredSlot(slot) => {
+            tag(&format!("{prefix}.missingRequiredSlot"), vec![json!(slot)])
+        }
+    }
+}
+
+pub fn seam_issues(value: &Value) -> Result<Vec<SeamIssue>, String> {
+    array(value)?.iter().map(seam_issue).collect()
+}
+
+pub fn seam_issues_json(values: &[SeamIssue]) -> Value {
+    Value::Array(values.iter().map(seam_issue_json).collect())
+}
+
+pub fn seam_error(value: &Value) -> Result<SeamError, String> {
+    let (name, _) = tagged(value)?;
+    match name {
+        "NeumeCore.SeamError.unknownChannel" => {
+            let [channel] = tagged_arguments(value, name)?;
+            Ok(SeamError::UnknownChannel(string(channel)?))
+        }
+        "NeumeCore.SeamError.unroutedChannel" => {
+            let [channel] = tagged_arguments(value, name)?;
+            Ok(SeamError::UnroutedChannel(string(channel)?))
+        }
+        "NeumeCore.SeamError.unknownSlot" => {
+            let [slot] = tagged_arguments(value, name)?;
+            Ok(SeamError::UnknownSlot(string(slot)?))
+        }
+        "NeumeCore.SeamError.unknownSource" => {
+            let [source] = tagged_arguments(value, name)?;
+            Ok(SeamError::UnknownSource(string(source)?))
+        }
+        _ => Err(format!("unknown SeamError constructor: `{name}`")),
+    }
+}
+
+pub fn seam_error_json(value: &SeamError) -> Value {
+    let prefix = "NeumeCore.SeamError";
+    match value {
+        SeamError::UnknownChannel(channel) => {
+            tag(&format!("{prefix}.unknownChannel"), vec![json!(channel)])
+        }
+        SeamError::UnroutedChannel(channel) => {
+            tag(&format!("{prefix}.unroutedChannel"), vec![json!(channel)])
+        }
+        SeamError::UnknownSlot(slot) => tag(&format!("{prefix}.unknownSlot"), vec![json!(slot)]),
+        SeamError::UnknownSource(source) => {
+            tag(&format!("{prefix}.unknownSource"), vec![json!(source)])
+        }
+    }
+}
+
+pub fn seam_history_error_json(error: &parhelion::seam::Error) -> Value {
+    let prefix = "NeumeCore.Seam.Error";
+    match error {
+        parhelion::seam::Error::History(reason) => tag(
+            &format!("{prefix}.history"),
+            vec![history_error_json(reason)],
+        ),
+        parhelion::seam::Error::NotVocal(track_id) => {
+            tag(&format!("{prefix}.notVocal"), vec![json!(track_id)])
+        }
+        parhelion::seam::Error::InvalidSeam(issues) => tag(
+            &format!("{prefix}.invalidSeam"),
+            vec![seam_issues_json(issues)],
+        ),
+    }
+}
+
+pub fn seam_base_error_json(error: &SeamBaseError) -> Value {
+    let prefix = "NeumeCore.Seam.BaseError";
+    match error {
+        SeamBaseError::Resolution(reason) => tag(
+            &format!("{prefix}.resolution"),
+            vec![seam_error_json(reason)],
+        ),
+        SeamBaseError::Lifecycle(reason) => tag(
+            &format!("{prefix}.lifecycle"),
+            vec![lifecycle_error_json(reason)],
+        ),
+    }
+}
+
 pub fn extras(value: &Value) -> Result<SvsExtras, String> {
     let fields = object(value)?;
+    check_exact_fields(fields, &["unimplemented", "generationGraph", "seam"])?;
     Ok(SvsExtras {
         unimplemented: id_list(required(fields, "unimplemented")?)?,
         generation_graph: graph_ref(required(fields, "generationGraph")?)?,
+        seam: optional_track_seam(required(fields, "seam")?)?,
     })
 }
 
 pub fn extras_json(extras: &SvsExtras) -> Value {
-    json!({"unimplemented": extras.unimplemented, "generationGraph": extras.generation_graph.map(|graph| json!({"graphId":graph.graph_id,"revision":graph.revision}))})
+    json!({
+        "unimplemented": extras.unimplemented,
+        "generationGraph": extras.generation_graph.map(|graph| json!({"graphId":graph.graph_id,"revision":graph.revision})),
+        "seam": optional_track_seam_json(&extras.seam),
+    })
 }
 
 fn track_kind(value: &Value) -> Result<TrackKind, String> {

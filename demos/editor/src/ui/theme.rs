@@ -579,6 +579,8 @@ pub fn history_label_zh(raw: Option<&str>) -> &'static str {
         Some("remove_vocal_track") => "删除声乐轨",
         Some("update_notes") => "编辑歌词 / 音高",
         Some("SetGenerationGraph") => "图绑定修改",
+        Some("SetTrackSeam") => "接缝声明修改",
+        Some("BindTrackSeam") => "接缝与图绑定",
         _ => "工程编辑",
     }
 }

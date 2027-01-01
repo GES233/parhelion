@@ -131,6 +131,7 @@ fn graph() -> DagSpec {
         }],
         terminal_stage: "voice".into(),
         terminal_port: "out".into(),
+        seam: None,
     }
 }
 

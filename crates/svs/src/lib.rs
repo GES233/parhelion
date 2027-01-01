@@ -15,6 +15,7 @@ pub mod pin_transfer;
 pub mod pitch;
 pub mod runtime_spec;
 pub mod score;
+pub mod seam;
 pub mod windowing;
 
 pub use parhelion_editing::editing;

@@ -159,7 +159,7 @@ impl<Value: Artifact> Runtime<Value> {
                 Edit::Connect(edge) | Edit::Disconnect(edge) => {
                     roots.insert(edge.to_stage.clone());
                 }
-                Edit::Terminal { .. } => (),
+                Edit::Terminal { .. } | Edit::Seam(_) => (),
             }
         }
         for edge in &change.base.edges {

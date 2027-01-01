@@ -2,7 +2,7 @@ pub mod archive;
 
 use std::sync::Arc;
 
-use super::{DagEdge, DagSpec, ExtraValue, StageNodeSpec};
+use super::{DagEdge, DagSpec, ExtraValue, SeamSchemaSpec, StageNodeSpec};
 
 #[derive(Clone, Debug)]
 pub struct GraphInstance {
@@ -26,6 +26,7 @@ pub enum Edit {
         stage: String,
         port: String,
     },
+    Seam(Option<SeamSchemaSpec>),
 }
 
 #[derive(Clone, Debug)]
@@ -86,6 +87,7 @@ fn same_graph(left: &DagSpec, right: &DagSpec) -> bool {
     }
     left.terminal_stage == right.terminal_stage
         && left.terminal_port == right.terminal_port
+        && left.seam == right.seam
         && ordered(left) == ordered(right)
 }
 
@@ -138,6 +140,7 @@ impl Edit {
                 draft.terminal_stage = stage.clone();
                 draft.terminal_port = port.clone();
             }
+            Self::Seam(seam) => draft.seam = seam.clone(),
         }
         Ok(())
     }

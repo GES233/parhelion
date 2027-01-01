@@ -11,6 +11,6 @@ pub use parhelion_generic::{generic, pin_binding};
 pub use parhelion_history as history;
 pub use parhelion_svs::{
     edit, generation_graph, gestures, instances, intervention, output, phonology, pin,
-    pin_lifecycle, pin_transfer, pitch, runtime_spec, score, windowing,
+    pin_lifecycle, pin_transfer, pitch, runtime_spec, score, seam, windowing,
 };
 pub use parhelion_temporal::temporal;

@@ -19,13 +19,15 @@ mod timeline;
 pub use archive::SessionArchive;
 pub use parhelion::editing::workspace::{TimeSig, TimeSigEvent};
 pub use parhelion::pin_lifecycle::GenerationGraphRef;
+pub use parhelion::seam::TrackSeam;
 pub use timeline::{MeterMap, MeterPosition, TempoMap, TimelineEventChange};
 
 pub use pins::{
     CurvePoint, DurationSegmentView, LocalPoint, LoweredValuePointBuckets, PinCheckReport,
     PinDraft, PinHost, PinIssueReason, PinIssueView, PinKind, PinStatus, PinUpsert, PinView,
-    RepatchAction, RepatchItemView, RepatchOutcome, RepatchPreview, TrackPhonemeProbe,
-    TrackPhonemeProbeFn, note_member_index,
+    RepatchAction, RepatchItemView, RepatchOutcome, RepatchPreview, SeamSchemaForFn,
+    SourcePhonemeProbeFn, SourcePhonologyFn, TrackPhonemeProbe, TrackPhonemeProbeFn,
+    note_member_index,
 };
 pub use score_edit::{
     GesturePreview, GestureRequest, HistoryNodeView, InitialTrack, NoteAddress, NoteRetime,
@@ -139,6 +141,7 @@ impl NoteView {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TrackView {
     pub generation_graph: Option<GenerationGraphRef>,
+    pub seam: Option<TrackSeam>,
     pub id: String,
     pub name: Option<String>,
     pub notes: Vec<NoteView>,
@@ -626,6 +629,47 @@ impl SvsSession {
         })
     }
 
+    /// 设置或清除人声轨的接缝声明，只更新 `SvsExtras.seam`，一次变更落一条历史边。
+    pub fn set_track_seam(
+        &mut self,
+        expected: HistoryPin,
+        track_id: &str,
+        target: Option<TrackSeam>,
+    ) -> Result<EditOutcome, AppError> {
+        let next = parhelion::seam::set(&self.history, expected.value(), track_id, target)
+            .map_err(map_seam_error)?;
+        let changed = next.cursor != self.history.cursor;
+        self.history = next;
+        Ok(EditOutcome {
+            history_pin: self.history_pin(),
+            changed,
+        })
+    }
+
+    /// 同一条历史边原子写入轨道接缝声明与生成图引用；undo/redo 两者一起回退/恢复。
+    pub fn bind_track_seam(
+        &mut self,
+        expected: HistoryPin,
+        track_id: &str,
+        target_seam: Option<TrackSeam>,
+        target_graph: Option<GenerationGraphRef>,
+    ) -> Result<EditOutcome, AppError> {
+        let next = parhelion::seam::bind(
+            &self.history,
+            expected.value(),
+            track_id,
+            target_seam,
+            target_graph,
+        )
+        .map_err(map_seam_error)?;
+        let changed = next.cursor != self.history.cursor;
+        self.history = next;
+        Ok(EditOutcome {
+            history_pin: self.history_pin(),
+            changed,
+        })
+    }
+
     fn ensure_current(&self, expected: HistoryPin) -> Result<(), AppError> {
         let current = self.history_pin();
         if expected == current {
@@ -674,6 +718,7 @@ fn project_snapshot(
         .iter()
         .map(|(id, track)| TrackView {
             generation_graph: track.extras.generation_graph,
+            seam: track.extras.seam.clone(),
             id: id.clone(),
             name: track.name.clone(),
             notes: track
@@ -732,6 +777,18 @@ fn note_view(note: &PinNote) -> NoteView {
 
 fn map_workspace_error(error: WorkspaceError) -> AppError {
     AppError::Rejected(format!("{error:?}"))
+}
+
+fn map_seam_error(error: parhelion::seam::Error) -> AppError {
+    match error {
+        parhelion::seam::Error::History(error) => map_history_error(error),
+        parhelion::seam::Error::NotVocal(track_id) => {
+            AppError::Rejected(format!("接缝操作只支持人声轨道: {track_id}"))
+        }
+        parhelion::seam::Error::InvalidSeam(issues) => {
+            AppError::Rejected(format!("非法接缝声明: {issues:?}"))
+        }
+    }
 }
 
 fn map_history_error(error: HistoryError<WorkspaceError>) -> AppError {

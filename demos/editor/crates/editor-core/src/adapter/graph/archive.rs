@@ -168,7 +168,7 @@ impl GraphArchive {
         if change.edits.iter().any(|edit| match edit {
             Edit::Add(node) | Edit::Replace(node) => node.params.values().any(invalid),
             Edit::Parameter { value, .. } => value.as_ref().is_some_and(invalid),
-            _ => false,
+            _ => false, // Seam 已由 commit 中的 draft.validate() 校验
         }) {
             return Err("生成图变更含非有限参数".into());
         }

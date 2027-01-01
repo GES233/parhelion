@@ -182,6 +182,7 @@ pub struct GenerationGraphRef {
 pub struct SvsExtras {
     pub unimplemented: Vec<String>,
     pub generation_graph: Option<GenerationGraphRef>,
+    pub seam: Option<crate::seam::TrackSeam>,
 }
 
 pub type SvsWorkspace = Workspace<PinNote, (), SvsExtras, PinPayload>;

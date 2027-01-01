@@ -6,22 +6,24 @@
 //! 检查的手调子集才交给内核 `checked_probe` 做 lowering 并进入 `lowered_*` 生效投影。
 //! `track_passed` 另报告整轨批量 `checked_probe_track` 是否全部通过，供横幅与诊断展示。
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use num_bigint::BigInt;
 use num_traits::{Signed, ToPrimitive};
 use parhelion::{
     phonology::phonology_ref::segment_of,
     pin_lifecycle::{
-        BaseDigest, CheckOutcome, LifecycleError, LoweredPayload, PinBase, PinChannel, PinPayload,
-        PitchValue, ProbeInput, RepatchItemStatus, RepatchPlan, SvsCommand, SvsCurveSpec, SvsPatch,
-        SvsPatchExt, SvsTrack, SvsWorkspace, adjudicate_one_with_channels,
-        checked_probe_track_with_channels, checked_probe_with_channels, derive_base,
-        describe_payload_with_channels, expressible_on_channel, find_alive_patch, find_membership,
-        find_note, memberships_of, mk_svs_patch, pin_channel, prepare_repatch_by_channel,
-        run_repatch_by_channel, track_notes,
+        BaseDigest, CheckOutcome, GenerationGraphRef, LifecycleError, LoweredPayload, LoweredPins,
+        PinBase, PinChannel, PinPayload, PitchValue, ProbeInput, RepatchItemResult,
+        RepatchItemStatus, RepatchPlan, SvsCommand, SvsCurveSpec, SvsPatch, SvsPatchExt, SvsTrack,
+        SvsWorkspace, adjudicate_one_with_channels, checked_probe_track_with_channels,
+        checked_probe_with_channels, derive_base, describe_payload_with_channels,
+        expressible_on_channel, find_alive_patch, find_membership, find_note, memberships_of,
+        mk_svs_patch, pin_channel, plan_repatch_one_by_channel, prepare_repatch_by_channel,
+        track_notes,
     },
     pitch::Pitch,
+    seam::{self, SeamError, SeamSchema, TrackSeam},
     temporal::coord::Coord,
 };
 
@@ -210,6 +212,9 @@ impl TrackPhonemeProbe {
 
 pub type TrackPhonemeProbeFn<'a> =
     Arc<dyn Fn(&str, &[crate::NoteView]) -> TrackPhonemeProbe + Send + Sync + 'a>;
+pub type SeamSchemaForFn<'a> = &'a dyn Fn(&str, Option<GenerationGraphRef>) -> Option<SeamSchema>;
+pub type SourcePhonologyFn<'a> = &'a dyn Fn(&str) -> Option<Option<String>>;
+pub type SourcePhonemeProbeFn<'a> = &'a dyn Fn(&str, &str, &[crate::NoteView]) -> TrackPhonemeProbe;
 
 pub struct PinHost<'a> {
     pub digest: &'a dyn Fn(&PinBase) -> String,
@@ -217,6 +222,15 @@ pub struct PinHost<'a> {
     pub phonology_digest: Option<&'a str>,
     /// 轨道级音素 probe 端口：参数为 `(track_id, 该轨音符列表)`，由宿主按当前引擎与图注入。
     pub phonemes: TrackPhonemeProbeFn<'a>,
+    /// 按 `(track_id, 该快照轨道记录的 generation_graph 引用)` 解析当时图声明的 `SeamSchema`；
+    /// 仅在轨道 `SvsExtras.seam` 非空时调用。
+    pub seam_schema_for: Option<SeamSchemaForFn<'a>>,
+    /// 逻辑来源槽名 `s` 的 `phonology_digest` 来源表：外层 `None` 表示来源表无此键（unknownSource），
+    /// `Some(inner)` 表示键存在、值为该来源的 `Option<String>` digest。
+    pub source_phonology: Option<SourcePhonologyFn<'a>>,
+    /// 来源槽专属音素 probe：参数为 `(track_id, source_slot, notes)`；只在显式 `source = Some(s)`
+    /// 的接缝路由上使用，绝不替代 `source = None` 时的默认 `phonemes`。
+    pub source_phonemes: Option<SourcePhonemeProbeFn<'a>>,
     /// HC-02 风格的确定性 patch ID 铸造端口，参数为 `(next_patch_seq, index)`。
     pub mint_id: &'a dyn Fn(u64, u64) -> String,
 }
@@ -233,6 +247,9 @@ pub enum PinIssueReason {
     StaticAnchor,
     ModelProbe(String),
     Unsupported,
+    SeamSchemaUnavailable(String),
+    SeamChannelUnrouted(String),
+    UnknownSeamSource(String),
 }
 
 impl PinIssueReason {
@@ -796,6 +813,243 @@ struct StagedPin {
     digest_short: String,
     base_digest: String,
     local_ok: bool,
+    lowered_ok: bool,
+}
+
+fn make_staged(patch: &SvsPatch, reasons: Vec<PinIssueReason>, lowered_ok: bool) -> StagedPin {
+    let view = pin_kind_and_payload(patch);
+    let local_ok = reasons.is_empty();
+    let digest_hex = patch
+        .base_digest
+        .strip_prefix("sha256:")
+        .unwrap_or(&patch.base_digest);
+    let short_end = digest_hex.len().min(10);
+    StagedPin {
+        id: patch.pid(),
+        note_id: patch.note_id(),
+        channel: patch.channel.clone(),
+        kind: view.kind,
+        points: view.points,
+        scalar_points: view.scalar_points,
+        durations: view.durations,
+        reasons,
+        digest_short: digest_hex[..short_end].to_owned(),
+        base_digest: patch.base_digest.clone(),
+        local_ok,
+        lowered_ok,
+    }
+}
+
+fn model_error_issues(probe: &TrackPhonemeProbe) -> Vec<PinIssueView> {
+    probe
+        .model_errors
+        .iter()
+        .map(|message| PinIssueView {
+            patch_id: None,
+            note_id: None,
+            channel: pin_channel::DURATION.to_owned(),
+            kind: Some(PinKind::Duration),
+            reason: PinIssueReason::ModelProbe(message.clone()),
+        })
+        .collect()
+}
+
+fn assemble_pin_report(
+    track_id: &str,
+    staged: Vec<StagedPin>,
+    mut issues: Vec<PinIssueView>,
+    track_passed: bool,
+    kernel_probe_issues: usize,
+) -> PinCheckReport {
+    let mut pins = Vec::with_capacity(staged.len());
+    for item in staged {
+        let status = if item.local_ok {
+            if item.lowered_ok {
+                PinStatus::Effective
+            } else {
+                PinStatus::Paused
+            }
+        } else if item.reasons.iter().any(PinIssueReason::is_out_of_range) {
+            PinStatus::Inapplicable
+        } else {
+            PinStatus::NeedsReview
+        };
+
+        for reason in &item.reasons {
+            issues.push(PinIssueView {
+                patch_id: Some(item.id.clone()),
+                note_id: Some(item.note_id.clone()),
+                channel: item.channel.clone(),
+                kind: Some(item.kind),
+                reason: reason.clone(),
+            });
+        }
+        pins.push(PinView {
+            id: item.id,
+            note_id: item.note_id,
+            channel: item.channel,
+            kind: item.kind,
+            status,
+            points: item.points,
+            scalar_points: item.scalar_points,
+            durations: item.durations,
+            reasons: item.reasons,
+            base_digest: item.base_digest,
+            digest_short: item.digest_short,
+        });
+    }
+    PinCheckReport {
+        track_id: track_id.to_owned(),
+        track_passed,
+        kernel_probe_issues,
+        pins,
+        issues,
+        lowered_pitch_offsets: Vec::new(),
+        lowered_score_pitch: Vec::new(),
+        lowered_durations: Vec::new(),
+        lowered_value_points: Vec::new(),
+    }
+}
+
+fn append_lowered(report: &mut PinCheckReport, lowered: &LoweredPins) {
+    for (note_id, payload) in lowered.pitch_offset() {
+        if let LoweredPayload::PitchOffsets(values) = payload {
+            report
+                .lowered_pitch_offsets
+                .push((note_id, offset_curve_points_view(&values)));
+        }
+    }
+    for (note_id, payload) in lowered.pitch() {
+        match payload {
+            LoweredPayload::PitchPoints(values) => report
+                .lowered_score_pitch
+                .push((note_id, curve_points_view(&values))),
+            LoweredPayload::PitchCurve(points) => {
+                let values = points
+                    .into_iter()
+                    .map(|point| (point.tick, point.value))
+                    .collect::<Vec<_>>();
+                report
+                    .lowered_score_pitch
+                    .push((note_id, curve_points_view(&values)));
+            }
+            _ => {}
+        }
+    }
+    for (note_id, payload) in lowered.duration() {
+        if let LoweredPayload::PhonemeDuration(values) = payload {
+            report.lowered_durations.push((
+                note_id,
+                values
+                    .into_iter()
+                    .map(|(index, duration)| {
+                        (big_to_i64(&index).max(0) as u64, big_to_i64(&duration))
+                    })
+                    .collect(),
+            ));
+        }
+    }
+    for (channel, entries) in &lowered.buckets {
+        let values: Vec<(String, Vec<(i64, Coord)>)> = entries
+            .iter()
+            .filter_map(|(note_id, payload)| match payload {
+                LoweredPayload::ValuePoints(_, points) => Some((
+                    note_id.clone(),
+                    points
+                        .iter()
+                        .map(|(tick, value)| (big_to_i64(tick), value.clone()))
+                        .collect(),
+                )),
+                _ => None,
+            })
+            .collect();
+        if !values.is_empty() {
+            report.lowered_value_points.push((channel.clone(), values));
+        }
+    }
+}
+
+fn seam_schema_and_routes(
+    track: &SvsTrack,
+    track_seam: &TrackSeam,
+    host: &PinHost<'_>,
+) -> Result<SeamSchema, String> {
+    let schema = host
+        .seam_schema_for
+        .and_then(|resolve| resolve(&track.id, track.extras.generation_graph))
+        .ok_or_else(|| {
+            format!(
+                "轨道 {} 绑定接缝 {}@{}，但宿主无法按该快照的生成图引用解析到 SeamSchema",
+                track.id, track_seam.schema_id, track_seam.schema_version
+            )
+        })?;
+    seam::resolve_routes(track_seam, &schema)
+        .map_err(|issues| format!("轨道接缝路由与图 schema 不兼容: {issues:?}"))?;
+    Ok(schema)
+}
+
+struct SeamGroupContext {
+    /// `Ok(None)` 表示来源键存在且值为显式无 digest；`Err` 携带未知的来源槽名。
+    phonology: Result<Option<String>, String>,
+    probe: TrackPhonemeProbe,
+}
+
+struct SeamSourceEnv<'a> {
+    track_seam: &'a TrackSeam,
+    schema: &'a SeamSchema,
+    notes: &'a [parhelion::pin::PinNote],
+    track_id: &'a str,
+}
+
+fn seam_group_for<'g>(
+    groups: &'g mut BTreeMap<Option<String>, SeamGroupContext>,
+    env: &SeamSourceEnv<'_>,
+    source: &Option<String>,
+    channel: &str,
+    host: &PinHost<'_>,
+) -> &'g SeamGroupContext {
+    if !groups.contains_key(source) {
+        let context = match source {
+            None => SeamGroupContext {
+                phonology: Ok(host.phonology_digest.map(str::to_owned)),
+                probe: run_track_probe(env.track_id, env.notes, host),
+            },
+            Some(slot_source) => {
+                let entry = host.source_phonology.and_then(|lookup| lookup(slot_source));
+                let table: Vec<(String, Option<String>)> = match entry {
+                    Some(digest) => vec![(slot_source.clone(), digest)],
+                    None => Vec::new(),
+                };
+                let phonology = seam::resolve_phonology_digest(
+                    env.track_seam,
+                    env.schema,
+                    channel,
+                    host.phonology_digest,
+                    &table,
+                )
+                .map_err(|error| match error {
+                    SeamError::UnknownSource(name) => name,
+                    other => format!("{other:?}"),
+                });
+                let probe = match phonology {
+                    Ok(_) => match host.source_phonemes {
+                        Some(probe_fn) => {
+                            let views: Vec<crate::NoteView> =
+                                env.notes.iter().map(note_view).collect();
+                            probe_fn(env.track_id, slot_source, &views)
+                        }
+                        None => TrackPhonemeProbe::unsupported(format!(
+                            "来源槽 {slot_source} 未配置音素 probe"
+                        )),
+                    },
+                    Err(_) => TrackPhonemeProbe::default(),
+                };
+                SeamGroupContext { phonology, probe }
+            }
+        };
+        groups.insert(source.clone(), context);
+    }
+    groups.get(source).expect("group inserted")
 }
 
 pub(crate) fn inspect_workspace_pins(
@@ -812,6 +1066,211 @@ pub(crate) fn inspect_workspace_pins(
     if track.kind != parhelion::editing::track::TrackKind::Vocal {
         return Err(AppError::Rejected("只能检查声乐轨的手调".to_owned()));
     }
+    if let Some(track_seam) = &track.extras.seam {
+        return Ok(inspect_seam_pins(track, track_seam, host, channels));
+    }
+    Ok(inspect_default_pins(track, host, channels))
+}
+
+fn inspect_seam_pins(
+    track: &SvsTrack,
+    track_seam: &TrackSeam,
+    host: &PinHost<'_>,
+    channels: &[SvsCurveSpec],
+) -> PinCheckReport {
+    let track_id = &track.id;
+    let digest: &BaseDigest<'_> = host.digest;
+    let schema = match seam_schema_and_routes(track, track_seam, host) {
+        Ok(schema) => schema,
+        Err(message) => {
+            let reason = PinIssueReason::SeamSchemaUnavailable(message);
+            let staged: Vec<StagedPin> = track
+                .patches
+                .iter()
+                .map(|patch| make_staged(patch, vec![reason.clone()], false))
+                .collect();
+            return assemble_pin_report(track_id, staged, Vec::new(), false, 0);
+        }
+    };
+
+    let notes = track_notes(track);
+    let env = SeamSourceEnv {
+        track_seam,
+        schema: &schema,
+        notes: &notes,
+        track_id,
+    };
+    let mut groups: BTreeMap<Option<String>, SeamGroupContext> = BTreeMap::new();
+    let mut group_all: BTreeMap<Option<String>, Vec<SvsPatch>> = BTreeMap::new();
+    let mut group_admitted: BTreeMap<Option<String>, Vec<SvsPatch>> = BTreeMap::new();
+    let mut staged = Vec::with_capacity(track.patches.len());
+
+    for patch in &track.patches {
+        let mut reasons = Vec::new();
+        let mut source_for_group: Option<Option<String>> = None;
+        if !patch.aligned_in(&track.space) {
+            reasons.push(PinIssueReason::StaticAnchor);
+        } else if !patch.semantics_implemented(&track.extras) {
+            reasons.push(PinIssueReason::Unsupported);
+        } else {
+            match seam::resolve_probe_source(track_seam, &schema, &patch.channel) {
+                Err(_) => {
+                    reasons.push(PinIssueReason::SeamChannelUnrouted(patch.channel.clone()));
+                }
+                Ok(source) => {
+                    let group = seam_group_for(&mut groups, &env, &source, &patch.channel, host);
+                    match &group.phonology {
+                        Err(unknown_source) => {
+                            reasons.push(PinIssueReason::UnknownSeamSource(unknown_source.clone()));
+                        }
+                        Ok(ph_digest) => {
+                            source_for_group = Some(source.clone());
+                            group_all
+                                .entry(source.clone())
+                                .or_default()
+                                .push(patch.clone());
+                            if let Some(issue) = adjudicate_one_with_channels(
+                                digest,
+                                track_id,
+                                &notes,
+                                host.voicebank_digest,
+                                ph_digest.as_deref(),
+                                patch,
+                                &track.extras,
+                                channels,
+                            ) {
+                                reasons.push(reason_from_lifecycle(&issue.reason));
+                            } else {
+                                let ph = |note_id: &str| group.probe.by_note.get(note_id).cloned();
+                                if let Err(error) = expressible_on_channel(
+                                    &notes,
+                                    &ph,
+                                    &patch.channel,
+                                    &patch.note_id(),
+                                    &patch.payload,
+                                    channels,
+                                ) {
+                                    if let Some(reason) =
+                                        group.probe.failed_notes.get(&patch.note_id())
+                                    {
+                                        reasons.push(PinIssueReason::ModelProbe(reason.clone()));
+                                    } else {
+                                        reasons.push(reason_from_lifecycle(&error));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let local_ok = reasons.is_empty();
+        if local_ok && let Some(source) = &source_for_group {
+            group_admitted
+                .entry(source.clone())
+                .or_default()
+                .push(patch.clone());
+        }
+        staged.push(make_staged(patch, reasons, true));
+    }
+
+    let mut strict_passed = true;
+    let mut kernel_probe_issues = 0;
+    let mut prefix_issues = Vec::new();
+    for (source, group) in &groups {
+        let Ok(ph_digest) = &group.phonology else {
+            strict_passed = false;
+            continue;
+        };
+        let group_patches = group_all.get(source).cloned().unwrap_or_default();
+        let strict = checked_probe_with_channels(
+            digest,
+            track_id,
+            &notes,
+            host.voicebank_digest,
+            ph_digest.as_deref(),
+            &group_patches,
+            &ProbeInput {
+                model_errors: group.probe.model_errors.clone(),
+            },
+            &track.space,
+            &track.extras,
+            channels,
+        );
+        match strict {
+            CheckOutcome::Passed(_) => {}
+            CheckOutcome::Failed(items) => {
+                strict_passed = false;
+                kernel_probe_issues += items.len();
+            }
+        }
+        prefix_issues.extend(model_error_issues(&group.probe));
+    }
+
+    let mut lowered_by_group: BTreeMap<Option<String>, Option<LoweredPins>> = BTreeMap::new();
+    for (source, admitted) in &group_admitted {
+        let ph_digest = groups
+            .get(source)
+            .and_then(|group| group.phonology.as_ref().ok().cloned())
+            .unwrap_or(None);
+        let outcome = checked_probe_with_channels(
+            digest,
+            track_id,
+            &notes,
+            host.voicebank_digest,
+            ph_digest.as_deref(),
+            admitted,
+            &ProbeInput::default(),
+            &track.space,
+            &track.extras,
+            channels,
+        );
+        lowered_by_group.insert(
+            source.clone(),
+            match outcome {
+                CheckOutcome::Passed(lowered) => Some(lowered),
+                CheckOutcome::Failed(_) => None,
+            },
+        );
+    }
+
+    let mut admitted_ok_by_id: HashMap<String, bool> = HashMap::new();
+    for (source, admitted) in &group_admitted {
+        let ok = lowered_by_group
+            .get(source)
+            .and_then(Option::as_ref)
+            .is_some();
+        for patch in admitted {
+            admitted_ok_by_id.insert(patch.pid(), ok);
+        }
+    }
+    for item in &mut staged {
+        if item.local_ok {
+            item.lowered_ok = admitted_ok_by_id.get(&item.id).copied().unwrap_or(false);
+        }
+    }
+
+    let track_passed = strict_passed && staged.iter().all(|item| item.local_ok);
+    let mut report = assemble_pin_report(
+        track_id,
+        staged,
+        prefix_issues,
+        track_passed,
+        kernel_probe_issues,
+    );
+    for lowered in lowered_by_group.values().flatten() {
+        append_lowered(&mut report, lowered);
+    }
+    report
+}
+
+fn inspect_default_pins(
+    track: &SvsTrack,
+    host: &PinHost<'_>,
+    channels: &[SvsCurveSpec],
+) -> PinCheckReport {
+    let track_id = &track.id;
     let notes = track_notes(track);
     let probe = run_track_probe(track_id, &notes, host);
     let ph = |note_id: &str| probe.by_note.get(note_id).cloned();
@@ -839,7 +1298,6 @@ pub(crate) fn inspect_workspace_pins(
     let mut staged = Vec::with_capacity(track.patches.len());
     let mut admitted_patches = Vec::new();
     for patch in &track.patches {
-        let view = pin_kind_and_payload(patch);
         let mut reasons = Vec::new();
         if !patch.aligned_in(&track.space) {
             reasons.push(PinIssueReason::StaticAnchor);
@@ -875,24 +1333,7 @@ pub(crate) fn inspect_workspace_pins(
         if local_ok {
             admitted_patches.push(patch.clone());
         }
-        let digest_hex = patch
-            .base_digest
-            .strip_prefix("sha256:")
-            .unwrap_or(&patch.base_digest);
-        let short_end = digest_hex.len().min(10);
-        staged.push(StagedPin {
-            id: patch.pid(),
-            note_id: patch.note_id(),
-            channel: patch.channel.clone(),
-            kind: view.kind,
-            points: view.points,
-            scalar_points: view.scalar_points,
-            durations: view.durations,
-            reasons,
-            digest_short: digest_hex[..short_end].to_owned(),
-            base_digest: patch.base_digest.clone(),
-            local_ok,
-        });
+        staged.push(make_staged(patch, reasons, true));
     }
 
     let admitted_lowered = if admitted_patches.is_empty() {
@@ -915,126 +1356,23 @@ pub(crate) fn inspect_workspace_pins(
         }
     };
 
+    let lowered_ok = admitted_lowered.is_some();
+    for item in &mut staged {
+        item.lowered_ok = lowered_ok;
+    }
     let track_passed = strict_passed && staged.iter().all(|item| item.local_ok);
-    let mut pins = Vec::with_capacity(staged.len());
-    let mut issues: Vec<PinIssueView> = Vec::new();
-    for message in &probe.model_errors {
-        issues.push(PinIssueView {
-            patch_id: None,
-            note_id: None,
-            channel: pin_channel::DURATION.to_owned(),
-            kind: Some(PinKind::Duration),
-            reason: PinIssueReason::ModelProbe(message.clone()),
-        });
-    }
-    for item in staged {
-        let status = if item.local_ok {
-            if admitted_lowered.is_some() {
-                PinStatus::Effective
-            } else {
-                PinStatus::Paused
-            }
-        } else if item.reasons.iter().any(PinIssueReason::is_out_of_range) {
-            PinStatus::Inapplicable
-        } else {
-            PinStatus::NeedsReview
-        };
-
-        for reason in &item.reasons {
-            issues.push(PinIssueView {
-                patch_id: Some(item.id.clone()),
-                note_id: Some(item.note_id.clone()),
-                channel: item.channel.clone(),
-                kind: Some(item.kind),
-                reason: reason.clone(),
-            });
-        }
-        pins.push(PinView {
-            id: item.id,
-            note_id: item.note_id,
-            channel: item.channel,
-            kind: item.kind,
-            status,
-            points: item.points,
-            scalar_points: item.scalar_points,
-            durations: item.durations,
-            reasons: item.reasons,
-            base_digest: item.base_digest,
-            digest_short: item.digest_short,
-        });
-    }
-
-    let mut report = PinCheckReport {
-        track_id: track_id.to_owned(),
+    let prefix_issues = model_error_issues(&probe);
+    let mut report = assemble_pin_report(
+        track_id,
+        staged,
+        prefix_issues,
         track_passed,
         kernel_probe_issues,
-        pins,
-        issues,
-        lowered_pitch_offsets: Vec::new(),
-        lowered_score_pitch: Vec::new(),
-        lowered_durations: Vec::new(),
-        lowered_value_points: Vec::new(),
-    };
-
-    if let Some(lowered) = admitted_lowered {
-        for (note_id, payload) in lowered.pitch_offset() {
-            if let LoweredPayload::PitchOffsets(values) = payload {
-                report
-                    .lowered_pitch_offsets
-                    .push((note_id, offset_curve_points_view(&values)));
-            }
-        }
-        for (note_id, payload) in lowered.pitch() {
-            match payload {
-                LoweredPayload::PitchPoints(values) => report
-                    .lowered_score_pitch
-                    .push((note_id, curve_points_view(&values))),
-                LoweredPayload::PitchCurve(points) => {
-                    let values = points
-                        .into_iter()
-                        .map(|point| (point.tick, point.value))
-                        .collect::<Vec<_>>();
-                    report
-                        .lowered_score_pitch
-                        .push((note_id, curve_points_view(&values)));
-                }
-                _ => {}
-            }
-        }
-        for (note_id, payload) in lowered.duration() {
-            if let LoweredPayload::PhonemeDuration(values) = payload {
-                report.lowered_durations.push((
-                    note_id,
-                    values
-                        .into_iter()
-                        .map(|(index, duration)| {
-                            (big_to_i64(&index).max(0) as u64, big_to_i64(&duration))
-                        })
-                        .collect(),
-                ));
-            }
-        }
-        for (channel, entries) in &lowered.buckets {
-            let values: Vec<(String, Vec<(i64, Coord)>)> = entries
-                .iter()
-                .filter_map(|(note_id, payload)| match payload {
-                    LoweredPayload::ValuePoints(_, points) => Some((
-                        note_id.clone(),
-                        points
-                            .iter()
-                            .map(|(tick, value)| (big_to_i64(tick), value.clone()))
-                            .collect(),
-                    )),
-                    _ => None,
-                })
-                .collect();
-            if !values.is_empty() {
-                report.lowered_value_points.push((channel.clone(), values));
-            }
-        }
+    );
+    if let Some(lowered) = &admitted_lowered {
+        append_lowered(&mut report, lowered);
     }
-
-    Ok(report)
+    report
 }
 
 fn project_repatch_plan(
@@ -1190,6 +1528,9 @@ impl SvsSession {
         let mut slots = HashSet::new();
         let mut discards = Vec::new();
         let mut attaches = Vec::new();
+        let mut seam_schemas: HashMap<String, SeamSchema> = HashMap::new();
+        let mut seam_caches: HashMap<String, BTreeMap<Option<String>, SeamGroupContext>> =
+            HashMap::new();
 
         for item in &upserts {
             if item.base_digest.is_some() {
@@ -1212,7 +1553,46 @@ impl SvsSession {
                     "同一音符同一手调通道在一批中只能出现一次".to_owned(),
                 ));
             }
-            let probe = run_track_probe(&item.track_id, &notes, host);
+            let mut seam_ph: Option<Option<String>> = None;
+            let mut default_probe: Option<TrackPhonemeProbe> = None;
+            let group_probe: Option<&TrackPhonemeProbe> = if let Some(track_seam) =
+                &track.extras.seam
+            {
+                let schema = if let Some(schema) = seam_schemas.get(&item.track_id) {
+                    schema
+                } else {
+                    let schema = seam_schema_and_routes(track, track_seam, host)
+                        .map_err(AppError::Rejected)?;
+                    seam_schemas.entry(item.track_id.clone()).or_insert(schema)
+                };
+                let source =
+                    seam::resolve_probe_source(track_seam, schema, &channel).map_err(|error| {
+                        AppError::Rejected(format!(
+                            "通道 {channel} 未在轨道接缝声明或接线: {error:?}"
+                        ))
+                    })?;
+                let cache = seam_caches.entry(item.track_id.clone()).or_default();
+                let env = SeamSourceEnv {
+                    track_seam,
+                    schema,
+                    notes: &notes,
+                    track_id: &item.track_id,
+                };
+                let group = seam_group_for(cache, &env, &source, &channel, host);
+                seam_ph = Some(group.phonology.clone().map_err(|unknown| {
+                    AppError::Rejected(format!(
+                        "接缝来源槽 {unknown} 不在宿主 phonology 来源表中，拒绝挂载"
+                    ))
+                })?);
+                Some(&group.probe)
+            } else {
+                default_probe = Some(run_track_probe(&item.track_id, &notes, host));
+                None
+            };
+            let probe = group_probe
+                .or(default_probe.as_ref())
+                .expect("probe resolved for every path");
+            let effective_ph = seam_ph.unwrap_or_else(|| host.phonology_digest.map(str::to_owned));
             let ph = |note_id: &str| probe.by_note.get(note_id).cloned();
             if let Err(error) = expressible_on_channel(
                 &notes,
@@ -1234,7 +1614,7 @@ impl SvsSession {
                 &item.track_id,
                 &notes,
                 host.voicebank_digest,
-                host.phonology_digest,
+                effective_ph.as_deref(),
                 &item.note_id,
                 &descriptor,
             )
@@ -1251,7 +1631,7 @@ impl SvsSession {
                     &item.track_id,
                     &notes,
                     host.voicebank_digest,
-                    host.phonology_digest,
+                    effective_ph.as_deref(),
                     old,
                     &track.extras,
                     &self.curve_channels,
@@ -1353,21 +1733,7 @@ impl SvsSession {
         self.ensure_current(expected)?;
         let track = self.vocal_track(track_id)?;
         let targets = repatch_targets(track, &self.history.present, selected_old_ids, host)?;
-        let notes = track_notes(track);
-        let probe = run_track_probe(track_id, &notes, host);
-        let ph = |note_id: &str| probe.by_note.get(note_id).cloned();
-        let plan = prepare_repatch_by_channel(
-            host.digest,
-            &self.history,
-            track_id,
-            host.voicebank_digest,
-            host.phonology_digest,
-            &ph,
-            &targets,
-            expected.value(),
-            &self.curve_channels,
-        )
-        .map_err(map_lifecycle_error)?;
+        let plan = self.prepare_repatch_plan(track, track_id, &targets, host)?;
         Ok(project_repatch_plan(track, &plan, &targets))
     }
 
@@ -1397,32 +1763,109 @@ impl SvsSession {
                 },
             });
         }
-        let preview = self.preview_repatch(expected, track_id, selected_old_ids, host)?;
+        let plan = self.prepare_repatch_plan(track, track_id, &targets, host)?;
+        let preview = project_repatch_plan(track, &plan, &targets);
+        if plan.discards.is_empty() && plan.attaches.is_empty() {
+            return Ok(RepatchOutcome {
+                edit: EditOutcome {
+                    history_pin: expected,
+                    changed: false,
+                },
+                preview,
+            });
+        }
+        let command = SvsCommand::RepatchPatches {
+            discards: plan
+                .discards
+                .iter()
+                .map(|patch_id| (track_id.to_owned(), patch_id.clone(), "repatch".to_owned()))
+                .collect(),
+            patches: plan.attaches.clone(),
+            label: "Repatch".to_owned(),
+        };
+        let edit = self.submit(expected, command, "repatch")?;
+        Ok(RepatchOutcome { edit, preview })
+    }
+
+    fn prepare_repatch_plan(
+        &self,
+        track: &SvsTrack,
+        track_id: &str,
+        targets: &[(String, String)],
+        host: &PinHost<'_>,
+    ) -> Result<RepatchPlan, AppError> {
+        if let Some(track_seam) = &track.extras.seam {
+            let schema =
+                seam_schema_and_routes(track, track_seam, host).map_err(AppError::Rejected)?;
+            let notes = track_notes(track);
+            let mut groups: BTreeMap<Option<String>, SeamGroupContext> = BTreeMap::new();
+            let mut plan = RepatchPlan::default();
+            for (old_id, new_id) in targets {
+                let patch = find_alive_patch(&track.patches, old_id)
+                    .ok_or_else(|| AppError::Pin(LifecycleError::PatchNotAlive(old_id.clone())))?;
+                let source = seam::resolve_probe_source(track_seam, &schema, &patch.channel)
+                    .map_err(|error| {
+                        AppError::Rejected(format!(
+                            "通道 {} 接缝来源解析失败，拒绝重适配: {error:?}",
+                            patch.channel
+                        ))
+                    })?;
+                let env = SeamSourceEnv {
+                    track_seam,
+                    schema: &schema,
+                    notes: &notes,
+                    track_id,
+                };
+                let group = seam_group_for(&mut groups, &env, &source, &patch.channel, host);
+                let ph_digest = group.phonology.clone().map_err(|unknown| {
+                    AppError::Rejected(format!(
+                        "重适配来源槽 {unknown} 不在宿主 phonology 来源表中，拒绝重签"
+                    ))
+                })?;
+                let ph = |note_id: &str| group.probe.by_note.get(note_id).cloned();
+                match plan_repatch_one_by_channel(
+                    host.digest,
+                    track_id,
+                    &notes,
+                    host.voicebank_digest,
+                    ph_digest.as_deref(),
+                    &ph,
+                    patch,
+                    new_id,
+                    &track.extras,
+                    &self.curve_channels,
+                ) {
+                    Ok((replacement, redirected)) => {
+                        plan.discards.push(patch.pid());
+                        plan.attaches.push(replacement);
+                        plan.results.push(RepatchItemResult {
+                            patch_id: patch.pid(),
+                            status: RepatchItemStatus::Repatched(redirected),
+                        });
+                    }
+                    Err(reason) => plan.results.push(RepatchItemResult {
+                        patch_id: patch.pid(),
+                        status: RepatchItemStatus::Degraded(reason),
+                    }),
+                }
+            }
+            return Ok(plan);
+        }
         let notes = track_notes(track);
         let probe = run_track_probe(track_id, &notes, host);
         let ph = |note_id: &str| probe.by_note.get(note_id).cloned();
-        let (next, _plan) = run_repatch_by_channel(
+        prepare_repatch_by_channel(
             host.digest,
             &self.history,
             track_id,
             host.voicebank_digest,
             host.phonology_digest,
             &ph,
-            &targets,
-            expected.value(),
+            targets,
+            self.history.cursor,
             &self.curve_channels,
         )
-        .map_err(map_lifecycle_error)?;
-        let cursor_before = self.history.cursor;
-        let changed = next.cursor != cursor_before;
-        self.history = next;
-        Ok(RepatchOutcome {
-            edit: EditOutcome {
-                history_pin: self.history_pin(),
-                changed,
-            },
-            preview,
-        })
+        .map_err(map_lifecycle_error)
     }
 
     /// 以旧 payload 调整越界点为新字长内方案并重签（显式新编辑，可撤销）。
@@ -1617,6 +2060,9 @@ mod tests {
             voicebank_digest: None,
             phonology_digest: None,
             phonemes: wrapped,
+            seam_schema_for: None,
+            source_phonology: None,
+            source_phonemes: None,
             mint_id: mint,
         }
     }

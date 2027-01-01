@@ -5,10 +5,11 @@
 
 当前基线：
 
-- NeumeCore 源提交：`809a3e7`；工具链：Lean 4.36.0；
+- NeumeCore 来源：提交 `f3a6aa44b1c803cc11147d16d69669be70792119`（分支 `feat/seam-schema`）；工具链：Lean 4.36.0；
 - 格式：`neumecore-conformance/1`；
-- 总计 721 条：`op` 276、`trace` 445、`assert` 0（22 个 suite）；
-- Parhelion 当前通过：**721/721**，含 `Pitch` 14 条 op、`GenerationGraph` 6 条 trace 与 `CurveChannel` 26 条 op。
+- 总计 737 条：`op` 286、`trace` 451、`assert` 0（23 个 suite）；
+- Parhelion 当前通过：**737/737**，含 `Seam` 16 条（10 条 op、6 条 trace）、`GenerationGraph` 6 条 trace
+  与 `CurveChannel` 26 条 op。
 
 在 NeumeCore checkout 中重新生成（输出路径按本机调整）：
 

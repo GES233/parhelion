@@ -337,6 +337,9 @@ mod tests {
             voicebank_digest: Some("vb-test"),
             phonology_digest: Some("ph-test"),
             phonemes: crate::phonetics::probe_from_per_note(ph),
+            seam_schema_for: None,
+            source_phonology: None,
+            source_phonemes: None,
             mint_id: mint,
         }
     }
@@ -354,6 +357,9 @@ mod tests {
             phonemes: std::sync::Arc::new(|_: &str, _: &[parhelion_app::NoteView]| {
                 panic!("restore must not resolve phonology")
             }),
+            seam_schema_for: None,
+            source_phonology: None,
+            source_phonemes: None,
             mint_id: &|_, _| panic!("restore must not mint identities"),
         };
         let mut session = SvsSession::new("archive-test", "lead", 480).unwrap();

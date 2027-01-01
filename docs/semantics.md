@@ -18,6 +18,9 @@
 4. 冲突必须显式呈现；不得静默丢弃、静默重签或把降级伪装成成功。
 5. repatch 必须区分保留重签、机械重定向与降级结果。
 6. preflight 令牌绑定编辑地址和 `history_pin`；提交前必须拒绝 stale write。
+7. 轨道绑定接缝（`SvsExtras.seam`）时，pin 所属 channel 经接缝路由与输入槽 `source` 决定其 `phonology_digest` 与 probe
+   命名空间；`source` 显式指向的来源不可用时必须显式失败，不得回退轨道默认音系摘要或 probe。pin 身份底料使用解析后的
+   `phonology_digest`，不含物化 probe 结果，probe 只用于可表达性检查与模型错误归因。
 
 ## 纯度与数值
 

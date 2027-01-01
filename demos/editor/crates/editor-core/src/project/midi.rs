@@ -360,6 +360,9 @@ mod tests {
             voicebank_digest: Some("vb"),
             phonology_digest: Some("ph"),
             phonemes: crate::phonetics::probe_from_per_note(&crate::phonetics::kernel_phonemes),
+            seam_schema_for: None,
+            source_phonology: None,
+            source_phonemes: None,
             mint_id: &mint,
         };
         let mut n0 = NewNote::new("n0", 0, 480, 64);

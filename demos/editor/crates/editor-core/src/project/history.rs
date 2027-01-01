@@ -7,6 +7,7 @@ use parhelion::{
     pin::PinNote,
     pin_lifecycle::*,
     pitch::Pitch,
+    seam::{ChannelDecl, TrackSeam},
     temporal::{
         anchor::*,
         coord::{self, Coord},
@@ -211,7 +212,9 @@ record!(Workspace<PinNote, (), SvsExtras, PinPayload>; id, edit_version, tracks,
 record!(Track<PinNote, (), SvsExtras, PinPayload>; id, kind, name, metadata, extras, space, spans_by_version, version_clock, elements_by_id, patches, dead_patches, seen_patch_ids);
 record!(Space<String>; ids, version, log, base_version, seen);
 record!(PinNote; id, start_tick, end_tick, pitch, lyric, explicit_phonemes, melisma_flag);
-record!(SvsExtras; unimplemented, generation_graph);
+record!(SvsExtras; unimplemented, generation_graph, seam);
+record!(TrackSeam; schema_id, schema_version, channels, routes);
+record!(ChannelDecl; id, value_schema);
 record!(GenerationGraphRef; graph_id, revision);
 record!(EditPatch<PinPayload>; id, track_id, anchor, channel, base_digest, anchor_version, payload);
 record!(Ordinal<String>; refs, adjacent, at_version);
@@ -263,6 +266,57 @@ mod tests {
             .is_err()
         );
         assert!(GenerationGraphRef::decode(serde_json::json!({"graph_id": 1})).is_err());
+    }
+
+    #[test]
+    fn codec_roundtrips_track_seam_and_rejects_missing_or_extra_fields() {
+        let seam = TrackSeam {
+            schema_id: "mix-seam".into(),
+            schema_version: 2,
+            channels: vec![ChannelDecl {
+                id: "duration".into(),
+                value_schema: "phoneme_duration_v2".into(),
+            }],
+            routes: vec![("duration".into(), "dur_in".into())],
+        };
+        let encoded = seam.encode();
+        assert_eq!(TrackSeam::decode(encoded).unwrap(), seam);
+
+        let extras = SvsExtras {
+            unimplemented: vec!["pin-x".into()],
+            generation_graph: Some(GenerationGraphRef {
+                graph_id: 3,
+                revision: 4,
+            }),
+            seam: Some(seam.clone()),
+        };
+        let encoded_extras = extras.encode();
+        assert_eq!(SvsExtras::decode(encoded_extras).unwrap(), extras);
+        let none_extras = SvsExtras {
+            seam: None,
+            ..extras
+        };
+        assert_eq!(
+            SvsExtras::decode(none_extras.encode()).unwrap(),
+            none_extras
+        );
+
+        assert!(
+            SvsExtras::decode(serde_json::json!({"unimplemented": [], "generation_graph": null}))
+                .is_err()
+        );
+        assert_eq!(TrackSeam::decode(TrackSeam::encode(&seam)).unwrap(), seam);
+        let mut obj = TrackSeam::encode(&seam);
+        obj.as_object_mut()
+            .unwrap()
+            .insert("extra".into(), Value::Bool(true));
+        assert!(TrackSeam::decode(obj).is_err());
+        let mut missing = TrackSeam::encode(&seam);
+        missing.as_object_mut().unwrap().remove("routes");
+        assert!(TrackSeam::decode(missing).is_err());
+        let mut route_tamper = TrackSeam::encode(&seam);
+        route_tamper["routes"][0] = serde_json::json!(["a", "b", "c"]);
+        assert!(TrackSeam::decode(route_tamper).is_err());
     }
 
     #[test]

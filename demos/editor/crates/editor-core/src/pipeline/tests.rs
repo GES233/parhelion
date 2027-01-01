@@ -802,6 +802,7 @@ fn non_chimera_g2p_stage_executes_via_adapter_registry_without_central_match() {
                 }],
                 terminal_stage: "pcm".into(),
                 terminal_port: "pcm".into(),
+                seam: None,
             }
         }
         fn extra_inputs(&self) -> Vec<ExtraInputSpec> {

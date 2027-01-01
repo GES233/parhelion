@@ -165,6 +165,7 @@ impl AcousticAdapter for ChimeraAdapter {
             ],
             terminal_stage: "vocal_tract_render".into(),
             terminal_port: "pcm".into(),
+            seam: None,
         }
     }
 

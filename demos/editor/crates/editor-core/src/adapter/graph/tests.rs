@@ -36,6 +36,7 @@ fn template() -> DagSpec {
         }],
         terminal_stage: "voice".into(),
         terminal_port: "pcm".into(),
+        seam: None,
     }
 }
 

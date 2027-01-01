@@ -13,6 +13,8 @@ use crate::adapter::AdapterRegistry;
 use crate::adapter::chimera::ChimeraAdapter;
 mod graphs;
 
+pub(crate) use graphs::resolve_seam_schema_in;
+
 pub(crate) struct SessionController {
     pub(crate) track_graphs: crate::project::TrackGraphs,
     pub(crate) adapters: AdapterRegistry,
@@ -82,6 +84,7 @@ mod tests {
                 edges: vec![],
                 terminal_stage: "render".into(),
                 terminal_port: "pcm".into(),
+                seam: None,
             }
         }
 
@@ -187,6 +190,9 @@ mod tests {
             voicebank_digest: vb_digest.as_deref(),
             phonology_digest: ph_digest.as_deref(),
             phonemes: crate::phonetics::probe_from_per_note(&crate::phonetics::kernel_phonemes),
+            seam_schema_for: None,
+            source_phonology: None,
+            source_phonemes: None,
             mint_id: &mint,
         };
         let track = snap.track("lead").expect("lead track");

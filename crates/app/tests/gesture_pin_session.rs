@@ -45,6 +45,9 @@ fn host<'a>(
         voicebank_digest: Some("test-voicebank-v1"),
         phonology_digest: Some("test-phonology-v1"),
         phonemes: wrapped,
+        seam_schema_for: None,
+        source_phonology: None,
+        source_phonemes: None,
         mint_id: mint,
     }
 }
@@ -952,6 +955,9 @@ fn g2p_failed_note_reports_model_probe_without_killing_healthy_pins() {
         voicebank_digest: Some("test-voicebank-v1"),
         phonology_digest: Some("test-phonology-v1"),
         phonemes: failing_probe,
+        seam_schema_for: None,
+        source_phonology: None,
+        source_phonemes: None,
         mint_id: &mint,
     };
 

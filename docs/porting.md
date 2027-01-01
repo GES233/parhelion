@@ -23,8 +23,9 @@ NeumeCore 是定义、定理与检查的唯一真值源；移植定义，不翻�
 | G5.1 | GenerationGraph | 681 |
 | G5.2 | Pitch（精确抽象音高） | 695 |
 | 曲线注册表基线 | CurveChannel（通道与阶段标签改为字符串注册表，来源提交 `809a3e7`） | 721 |
+| 接缝基线 | Seam（来源提交 `f3a6aa44b1c803cc11147d16d69669be70792119`） | 737 |
 
-当前总计 **721/721**（22 个 suite），各 suite 条数由对应测试断言与 `conformance/vectors/neumecore.json` 给出。宿主适配已落地 HC-03（带版本信封与长度前缀的 SHA-256 规范 digest）与 HC-02（由 workspace ID、`seq`、`idx` 确定性铸造的 `WorkspaceScopedMinter`）。跨层纵向验收 `tests/vertical_slice.rs` 2/2 通过（场景说明见 [semantics.md](semantics.md)）。
+当前总计 **737/737**（23 个 suite），各 suite 条数由对应测试断言与 `conformance/vectors/neumecore.json` 给出。宿主适配已落地 HC-03（带版本信封与长度前缀的 SHA-256 规范 digest）与 HC-02（由 workspace ID、`seq`、`idx` 确定性铸造的 `WorkspaceScopedMinter`）。跨层纵向验收 `tests/vertical_slice.rs` 2/2 通过（场景说明见 [semantics.md](semantics.md)）。
 
 ## 后续工作与验证
 

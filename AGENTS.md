@@ -23,8 +23,9 @@ rustup run 1.91.0 cargo clippy --workspace --all-targets --all-features --offlin
 若 `cargo` 是 rustup proxy，可省略 `rustup run 1.91.0`（本机 Scoop cargo shim 不是）。
 `--offline` 要求依赖已获取，首次构建仍需可用的 crates.io registry。
 
-当前 NeumeCore 向量基线 **721/721**（22 个 suite，来源提交 `809a3e7`），另含 Rust 单元测试、
-21 项应用层集成测试与 `tests/vertical_slice.rs` 的 2 条跨层场景。向量元数据见
+当前 NeumeCore 向量基线 **737/737**（23 个 suite，含 `Seam` 16 条；来源提交
+`f3a6aa44b1c803cc11147d16d69669be70792119`），另含 Rust 单元测试、应用层集成测试与
+`tests/vertical_slice.rs` 的 2 条跨层场景。向量元数据见
 `conformance/vectors/README.md`，分项条数以各回放测试断言为准（文档不重复抄录易漂移的计数）。
 
 ## 2. 目录与依赖边界
@@ -36,7 +37,7 @@ crates/generic/     parhelion-generic：Generic 协议（Anchor、Curve/CurveCha
                     DependencyGraph、Intervention、Repatch、StageGraph 等）与 pin_binding
 crates/editing/     parhelion-editing：WarpProvider、OperationArchive、Track、Workspace、Command、Resolve
 crates/svs/         parhelion-svs：pitch、pin、pin_lifecycle、pin_transfer、output、runtime_spec、
-                    gestures、windowing、phonology、instances 等
+                    gestures、windowing、phonology、instances、seam 等
 crates/app/         parhelion-app：工程级 SvsSession 窄用例、手调/重适配、历史投影与 archive
 crates/host/        parhelion-host：纯参考适配（SHA-256 digest 与 workspace patch ID 铸造）
 src/lib.rs          parhelion 门面：按模块路径重导出上述 crate
@@ -44,7 +45,7 @@ src/lib.rs          parhelion 门面：按模块路径重导出上述 crate
 tests/common/       JSON 解码/编码与通用回放器
 tests/<suite>.rs    各 NeumeCore suite 的回放 dispatcher 与验收（如 curve_channel.rs 对应 CurveChannel）
 tests/vertical_slice.rs  跨层产品场景：编辑、手势、undo/redo、pin 冲突与 repatch
-conformance/vectors/neumecore.json  签入的完整 721 条参考向量
+conformance/vectors/neumecore.json  签入的完整 737 条参考向量
 ```
 
 依赖方向由 workspace 强制：temporal、history、generic 无内核依赖；editing 依赖
@@ -77,8 +78,8 @@ temporal + history；svs 依赖前四者；app、host 只依赖内核门面且�
 - 返回录制的 `expect` / `result` 代替真实内核调用；
 - 让常规测试读取相邻 checkout、调用 Lean/Python/Elixir 或访问网络。
 
-向量快照来自 NeumeCore 提交 `809a3e7`（Lean 4.36.0）。只有有意升级语义基线时才在
-NeumeCore checkout 重新导出（先保证参考侧 721/721 通过，不局部裁剪）：
+向量快照来自 NeumeCore 提交 `f3a6aa44b1c803cc11147d16d69669be70792119`（分支 `feat/seam-schema`，
+Lean 4.36.0）。只有有意升级语义基线时才在 NeumeCore checkout 重新导出（先保证参考侧 737/737 通过，不局部裁剪）：
 
 ```powershell
 lake build
@@ -94,7 +95,11 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 `SvsSession` 支持自定义标量曲线注册表与按 channel 解析的检查/lowering/repatch（`PinDraft::Curve`、
 `scalar_points`、`lowered_curve`，契约见 `docs/application.md` 自定义曲线小节）；编辑器提供
 `ScalarCurveMeta` 驱动的底部自定义泳道、Inspector/对账/重排按 channel 隔离与栅格化采样
-（`demos/editor/src/ui/curve_channels.rs`、`audio/curve.rs`），自定义 spec 由宿主在恢复存档后重装。
+（`demos/editor/src/ui/curve_channels.rs`、`demos/editor/crates/editor-core/src/audio/curve.rs`），自定义 spec 由宿主在恢复存档后重装。
+接缝绑定与来源槽 pin 底料已在应用层与编辑器宿主落地：`SvsSession` 提供 `set_track_seam` / `bind_track_seam` 原子历史窄用例，
+`PinHost` 新增 `seam_schema_for` / `source_phonology` / `source_phonemes` 可选端口（显式来源不 fallback、按来源隔离 probe 与 digest、
+`inspect_pins_at` 按历史 `generation_graph` 解析 schema、多来源 repatch 一次原子提交）；编辑器 `DagSpec` 可选声明 `seam`
+（`editor-core/src/adapter/seam.rs` 可 serde 镜像），工程 JSON v6 的 `SvsExtras` 编解码含 `seam`，`SessionController` 提供 schema 解析与兼容预检绑定封装。
 
 未完成工作：
 

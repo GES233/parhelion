@@ -18,7 +18,7 @@ Lean NeumeCore 是唯一语义真值源；Equinox 仅作为产品背景，不参
 
 ## 当前状态
 
-已实现精确 Coord/Warp/Space/Anchor/Transport、History、Editing、SVS（Pin、PinBinding、PinLifecycle、PinTransfer、Output、Windowing、RuntimeSpec、Gestures、Pitch 等）、Generic 协议（含 Curve、CurveChannel 注册表与 CascadeChain）、GridAnchor、GenerationGraph 与 JSON 回放器。NeumeCore 向量当前通过 **721/721**（22 个 suite，来源提交 `809a3e7`），另有 Rust 单元测试、应用层集成测试及 `tests/vertical_slice.rs` 的 2 条跨层场景（checkpoint 重放、pin 保留重签/机械重定向、全降级零历史边与 stale 写入失败隔离）通过。逐层向量与测试基线见 [conformance/vectors/README.md](conformance/vectors/README.md)。
+已实现精确 Coord/Warp/Space/Anchor/Transport、History、Editing、SVS（Pin、PinBinding、PinLifecycle、PinTransfer、Output、Windowing、RuntimeSpec、Gestures、Pitch、Seam 等）、Generic 协议（含 Curve、CurveChannel 注册表与 CascadeChain）、GridAnchor、GenerationGraph 与 JSON 回放器。NeumeCore 向量当前通过 **737/737**（23 个 suite；来源为 NeumeCore 提交 `f3a6aa44b1c803cc11147d16d69669be70792119`），另有 Rust 单元测试、应用层集成测试及 `tests/vertical_slice.rs` 的 2 条跨层场景（checkpoint 重放、pin 保留重签/机械重定向、全降级零历史边与 stale 写入失败隔离）通过。逐层向量与测试基线见 [conformance/vectors/README.md](conformance/vectors/README.md)。
 
 `parhelion-app` 提供工程级 `SvsSession`，对 UI 暴露窄用例（轨道与音符编辑、手调与重适配、显式宿主端口、历史快照与持久化档案），不暴露底层命令或 History 重放；详细契约见 [应用层契约](docs/application.md)。
 

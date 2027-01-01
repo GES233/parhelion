@@ -37,6 +37,12 @@ fn demo() -> Result<(), parhelion_app::AppError> {
 
 - `add_vocal_track` / `rename_vocal_track` / `remove_vocal_track` 管理声乐轨（改名只改显示名，删除可撤销重做；demo UI 另行限制至少保留一条轨）；
 - `set_generation_graph(expected, track_id, target)` 设置或清除指定人声轨绑定的 `(graph_id, revision)`，走普通历史边；图内容与资源由宿主管理；
+- `set_track_seam(expected, track_id, target)` 设置或清除人声轨的 `Option<TrackSeam>` 接缝声明（只改
+  `SvsExtras.seam`）；`bind_track_seam(expected, track_id, target_seam, target_graph)` 用同一条
+  `PutTrackExtras`（label `"BindTrackSeam"`）原子更新 `seam` 与 `generation_graph`（label `"SetTrackSeam"` 对应单独设置），
+  一次 `undo` 两者一起回退。stale `expected` 即使是 no-op 也抛 `AppError::StaleHistory`；非法 `TrackSeam`、
+  非人声轨道抛 `AppError::Rejected`；内容与图引用均未变化返回 `changed: false` 不落边。`TrackView.seam`
+  投影轨道当前的 `extras.seam`。
 - `insert_note` / `update_note` / `update_notes` 编辑音符内容；`retime_notes` 一次原子
   调整横移、时值或音高，跨轨合并成一批提交；`delete_notes` 批量删除音符。
 - `split_note`、`merge_notes`、`drag_note_across` 执行结构手势；`preview_gesture`
@@ -70,6 +76,14 @@ fn demo() -> Result<(), parhelion_app::AppError> {
   非生效且原因映射为 `ModelProbe`（不误报音符不存在），其他健康手调照常准入 lowering。
   probe 由宿主按该轨绑定的引擎/图注入，底料推导本身不运行 G2P；
 - `PinHost.mint_id`：workspace 作用域 patch ID 铸造函数（如 host 的 `WorkspaceScopedMinter`）。
+- 接缝相关三个可选端口（仅在 `track.extras.seam == Some(_)` 时使用；未绑定接缝的轨道行为与未提供这三个字段时完全一致）：
+  - `seam_schema_for: Option<&dyn Fn(&str, Option<GenerationGraphRef>) -> Option<SeamSchema>>`：参数为
+    `(track_id, 该快照轨道记录的 generation_graph 引用)`，返回该图声明的 `SeamSchema`。
+  - `source_phonology: Option<&dyn Fn(&str) -> Option<Option<String>>>`：参数为逻辑来源槽名 `s`，模拟关联表
+    `lookup`：外层 `None` 表示来源表无 `s` 键（对应内核 `SeamError::UnknownSource`）；`Some(inner)` 表示键存在，
+    `inner` 是该来源的 `Option<String>` digest（`Some(None)` 表示显式无 digest，**不**触发默认 digest）。
+  - `source_phonemes: Option<&dyn Fn(&str, &str, &[NoteView]) -> TrackPhonemeProbe>`：参数为
+    `(track_id, source_slot, notes)` 的来源专属音素 probe。
 
 窄用例覆盖：
 
@@ -144,6 +158,42 @@ fn demo() -> Result<(), parhelion_app::AppError> {
   `preview_repatch`/`apply_repatch` 按 `RepatchPlan` 自然给出 `Keep`/`Redirect`/`Degrade`（自定义 spec
   的 `redirect` 为 `None` 时不会伪造机械改挂目标），或 `discard_pins` 显式卸载；全 `Degrade` 仍零历史边。
 
+### 接缝来源解析与来源隔离契约
+
+当轨道 `extras.seam` 为 `Some(track_seam)` 时，pin 的 `phonology_digest` 与 probe 由该接缝的路由决定，而不是轨道默认端口：
+
+- **schema 解析**：宿主 `seam_schema_for(track_id, track.extras.generation_graph)` 给出候选 `SeamSchema`，必须满足
+  内核 `resolve_routes(track_seam, &schema)`（含 `check_compatibility`）。缺 `seam_schema_for`、返回 `None` 或兼容性
+  校验失败时绝不回退轨道默认 `phonology_digest`/`phonemes`：`upsert_pins` / `preview_repatch` / `apply_repatch`
+  返回 `Err(AppError::Rejected(_))` 且不落历史边；只读 `inspect_pins` 返回 `Ok(report)`，把 pin 标为非生效
+  （`NeedsReview`，原因 `PinIssueReason::SeamSchemaUnavailable(msg)`），`track_passed == false`。
+- **逐 channel 来源**：`seam::resolve_probe_source` 给出通道解析后的 `Option<String>`（`None` 为槽位 `source` 为 `None`
+  的默认来源命名空间）。`source = None` 组用 `host.phonology_digest` 与原 `host.phonemes` probe；`source = Some(s)`
+  组的有效 digest 由内核 `resolve_phonology_digest` 结合 `source_phonology` 表求得——缺键、缺回调或显式键值为
+  `Some(None)` 时严格区分：前两者报未知来源、绝不 fallback 到默认 digest（`None` digest 在声库摘要非空时会按内核规则触发
+  `MissingPhonologyDigest`）。显式来源 probe 调 `source_phonemes`；缺回调或 probe 内部不支持时得到 `TrackPhonemeProbe::unsupported`，
+  不调用默认 `host.phonemes`。probe 只用于可表达性检查与模型错误归因，**pin 底料只含解析后的 `phonology_digest`，不含物化 probe 结果**。
+- **来源隔离**：`inspect_pins` 把存活 pin 按来源命名空间 `Option<String>` 分组（`channel -> source` 是确定映射），每个来源
+  只跑一次该来源 probe，并分别按本组 digest 调 `adjudicate_one_with_channels` / `expressible_on_channel` 与组内准入子集的
+  `checked_probe_with_channels` lowering。因此来源 A 的坏音符或 `model_errors` 不会把来源 B 健康 pin 打成非生效（来源 B pin 仍
+  `Effective` 且有 lowering），但 `track_passed` 如实为 `false`，`issues` 汇总各组模型错误。最终 `pins` 保持轨道 patch 顺序，
+  lowering 桶合并（同一 channel 只属于一个来源组，`lowered_curve` 等访问器照常工作）。
+- **未声明/未接线通道与未知来源**：pin 的 channel 不在 `track_seam.channels` 或未在 `routes` 中接线时，不悄悄按默认来源生效：
+  `inspect_pins` 标为非生效并给 `PinIssueReason::SeamChannelUnrouted(channel)`；`upsert_pins`/`repatch` 返回 `AppError::Rejected`。
+  `source = Some(s)` 来源键未知或 `source_phonology` 回调缺失时，`inspect_pins` 给 `PinIssueReason::UnknownSeamSource(s)`，
+  写入入口一律 `AppError::Rejected` 且在 `submit` 前失败（保证挂载签名与随后 `inspect_pins` 观察到的 digest 一致）。
+- **历史快照**：`inspect_pins_at(pin, track_id, host)` 用 `pin` 对应历史 `workspace` 中该轨当时的 `track.extras.seam` 与
+  `track.extras.generation_graph` 调用 `seam_schema_for`，因此切到新图后检查旧节点仍按旧图 revision 的 `SeamSchema` 裁决。
+- **重适配**：`preview_repatch` / `apply_repatch` 支持多来源轨道——按各 pin 解析出的来源分组（probe 在单次调用内按来源复用），
+  用 `plan_repatch_one_by_channel` 以本来源 `phonology_digest` 规划，再把各组 `RepatchPlan` 合并成一次原子 `RepatchPatches` 提交
+  （label `"repatch"`，全降级仍零边、一次 `undo` 整体回退）。任何目标 pin 的来源无法解析或来源未知时在提交前返回 `Err`，绝不拿默认 digest 错签。
+- **持久恢复**：`TrackSeam` 存于 `SvsExtras.seam`，随 `archive()` / `SessionArchive`（以及宿主工程 JSON 的 `SvsExtras` 编解码）持久化；
+  `SvsSession::from_archive` 不需要 `PinHost`，不重签、不调用声库或 probe，恢复后传入含接缝端口的 `PinHost` 即得到一致检查。
+- **编辑器宿主**：`DagSpec.seam` 声明图的 `SeamSchemaSpec`（serde 镜像，`None` 时 JSON 不含该键，Chimera 默认 8 节点模板不声明 seam）；
+  宿主经 `Edit::Seam` 或图模板 revision 持久化到 `GraphArchive`。`SessionController::seam_schema_for_ref` 按快照 `generation_graph`
+  （`None` 时同 `graph_for` 解析到轨道档案 revision 0）解析 schema；`SessionController::bind_track_seam` 在目标图声明了 `DagSpec.seam`
+  时先用 `check_compatibility` 预检（失败 `AppError::Rejected` 不落边，图档案 revision 只追加不篡改），再调 `session.bind_track_seam`。
+
 ## 历史视图与游标语义
 
 - `undo`/`redo` 复用内核 `History` 的 `cursor` 扫掠规则（数值 `cursor ± 1`），语义以
@@ -161,8 +211,9 @@ fn demo() -> Result<(), parhelion_app::AppError> {
 
 ## 尚未在纯应用层提供的能力
 
-- 工程文件格式读写与版本迁移属于宿主适配（demo 的 JSON v6 在 `demos/editor/src/project/mod.rs`，
-  完整历史编解码在 `src/project/history.rs`，可选生成归档在 `src/project/generated.rs`；
+- 工程文件格式读写与版本迁移属于宿主适配（demo 的 JSON v6 在
+  `demos/editor/crates/editor-core/src/project/mod.rs`，完整历史编解码在
+  `demos/editor/crates/editor-core/src/project/history.rs`，可选生成归档在同目录 `generated.rs`；
   v6 还锁定默认图及节点依赖，未发布旧格式不做迁移）；`parhelion-app` 不读写文件系统，也不依赖 JSON。
 - 音频合成、声卡播放、Chimera 模型调用与 UI 均不属于 `parhelion-app`；demo 通过显式端口与
   独立宿主 crate 组合这些能力。

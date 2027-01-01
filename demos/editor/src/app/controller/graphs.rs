@@ -55,7 +55,42 @@ impl SessionController {
             stage: template.terminal_stage.clone(),
             port: template.terminal_port.clone(),
         });
+        edits.push(Edit::Seam(template.seam.clone()));
         self.edit_graph(expected, id, edits)
+    }
+
+    /// 按快照轨道记录的 `(track_id, generation_graph)` 解析当时图声明的 `SeamSchema`。
+    /// `None` 引用与 `graph_for` 一致解析到轨道图档案的 revision 0；找不到图或图未声明 seam 返回 `None`。
+    #[allow(dead_code)]
+    pub(crate) fn seam_schema_for_ref(
+        &self,
+        track_id: &str,
+        reference: Option<parhelion_app::GenerationGraphRef>,
+    ) -> Option<parhelion::seam::SeamSchema> {
+        resolve_seam_schema_in(&self.track_graphs, track_id, reference)
+    }
+
+    /// 绑定/解绑轨道接缝与生成图引用：兼容时一次落一条历史边，预检失败不修改会话或图档案。
+    #[allow(dead_code)]
+    pub(crate) fn bind_track_seam(
+        &mut self,
+        expected: HistoryPin,
+        track_id: &str,
+        target_seam: Option<parhelion::seam::TrackSeam>,
+        target_graph: Option<parhelion_app::GenerationGraphRef>,
+    ) -> Result<EditOutcome, AppError> {
+        if let Some(seam) = &target_seam
+            && let Some(schema) = self.seam_schema_for_ref(track_id, target_graph)
+        {
+            let issues = parhelion::seam::check_compatibility(seam, &schema);
+            if !issues.is_empty() {
+                return Err(AppError::Rejected(format!(
+                    "接缝声明与目标图 seam schema 不兼容: {issues:?}"
+                )));
+            }
+        }
+        self.session
+            .bind_track_seam(expected, track_id, target_seam, target_graph)
     }
 
     pub(crate) fn graph_for(&self, track: &TrackView) -> Result<Option<GraphInstance>, String> {
@@ -241,6 +276,20 @@ impl SessionController {
     }
 }
 
+pub(crate) fn resolve_seam_schema_in(
+    graphs: &crate::project::TrackGraphs,
+    track_id: &str,
+    reference: Option<parhelion_app::GenerationGraphRef>,
+) -> Option<parhelion::seam::SeamSchema> {
+    let archive = graphs.get(track_id)?;
+    let reference = reference.unwrap_or(parhelion_app::GenerationGraphRef {
+        graph_id: archive.reference().graph_id,
+        revision: 0,
+    });
+    let instance = archive.resolve(reference).ok()?;
+    instance.spec().seam.as_ref().map(|seam| seam.to_kernel())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,6 +371,9 @@ mod tests {
             voicebank_digest: Some("vb-test"),
             phonology_digest: Some("ph-test"),
             phonemes: crate::phonetics::probe_from_per_note(&crate::phonetics::kernel_phonemes),
+            seam_schema_for: None,
+            source_phonology: None,
+            source_phonemes: None,
             mint_id: &mint,
         };
         ctrl.session

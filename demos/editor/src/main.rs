@@ -454,6 +454,7 @@ pub struct EditorApp {
     pub frame_time: f64,
 
     pub host_mint: &'static (dyn Fn(u64, u64) -> String + 'static),
+    seam_ports: &'static SeamHostPorts,
 
     // 纯界面瞬态（位于 ui/state.rs），后续拆双 crate 时可直接外提到 GUI 壳层。
     guide: GuideState,
@@ -473,6 +474,128 @@ fn static_mint_port() -> &'static (dyn Fn(u64, u64) -> String + 'static) {
         WorkspaceScopedMinter::new("parhelion-studio-demo").expect("non-empty workspace id");
     // 每个进程一次进程级只读宿主端口；场景切换复用同一引用，不重复分配。
     Box::leak(Box::new(move |seq: u64, idx: u64| minter.mint(seq, idx)))
+}
+
+struct SeamPortSnapshot {
+    graphs: project::TrackGraphs,
+    source_digests: std::collections::BTreeMap<String, String>,
+    default_phonemes: parhelion_app::TrackPhonemeProbeFn<'static>,
+}
+
+type SeamSchemaBoxFn = Box<
+    dyn Fn(&str, Option<parhelion_app::GenerationGraphRef>) -> Option<parhelion::seam::SeamSchema>
+        + Send
+        + Sync,
+>;
+type SourcePhBoxFn = Box<dyn Fn(&str) -> Option<Option<String>> + Send + Sync>;
+type SourceProbeBoxFn = Box<
+    dyn Fn(&str, &str, &[parhelion_app::NoteView]) -> parhelion_app::TrackPhonemeProbe
+        + Send
+        + Sync,
+>;
+
+struct SeamHostPorts {
+    snapshot: std::sync::Arc<std::sync::Mutex<SeamPortSnapshot>>,
+    schema_for: SeamSchemaBoxFn,
+    source_ph: SourcePhBoxFn,
+    source_probe: SourceProbeBoxFn,
+}
+
+fn seam_source_digests(
+    graphs: &project::TrackGraphs,
+) -> std::collections::BTreeMap<String, String> {
+    let mut digests = std::collections::BTreeMap::new();
+    for archive in graphs.values() {
+        let graph_id = archive.reference().graph_id;
+        let mut revision = 0_u64;
+        loop {
+            let Ok(instance) =
+                archive.resolve(parhelion_app::GenerationGraphRef { graph_id, revision })
+            else {
+                break;
+            };
+            for node in &instance.spec().stages {
+                if node.kind != "chimera.phonemize" {
+                    continue;
+                }
+                if let Some(dependency) = &node.dependency {
+                    // 只用来源节点声明的词表/算法资源哈希与来源槽名做窄化，不含 exe 哈希。
+                    let mut payload = format!("{}\0{}", dependency.version, node.id);
+                    for (key, value) in &dependency.resources {
+                        if key != "builtin-executable" {
+                            payload.push_str(&format!("\0{key}={value}"));
+                        }
+                    }
+                    digests.insert(
+                        node.id.clone(),
+                        parhelion_host::tagged_sha256(
+                            "parhelion.seam-source-phonology.v1",
+                            payload.as_bytes(),
+                        ),
+                    );
+                }
+            }
+            revision += 1;
+        }
+    }
+    digests
+}
+
+impl SeamHostPorts {
+    fn new() -> &'static Self {
+        let snapshot = std::sync::Arc::new(std::sync::Mutex::new(SeamPortSnapshot {
+            graphs: project::TrackGraphs::new(),
+            source_digests: std::collections::BTreeMap::new(),
+            default_phonemes: std::sync::Arc::new(|_, _| {
+                parhelion_app::TrackPhonemeProbe::unsupported("接缝来源 probe 尚未初始化")
+            }),
+        }));
+        let schema_snapshot = snapshot.clone();
+        let ph_snapshot = snapshot.clone();
+        let probe_snapshot = snapshot.clone();
+        Box::leak(Box::new(Self {
+            snapshot,
+            schema_for: Box::new(move |track_id, reference| {
+                let snapshot = schema_snapshot.lock().expect("seam port mutex");
+                controller::resolve_seam_schema_in(&snapshot.graphs, track_id, reference)
+            }),
+            source_ph: Box::new(move |source| {
+                ph_snapshot
+                    .lock()
+                    .expect("seam port mutex")
+                    .source_digests
+                    .get(source)
+                    .map(|digest| Some(digest.clone()))
+            }),
+            source_probe: Box::new(move |track_id, source, notes| {
+                let default_phonemes = {
+                    let snapshot = probe_snapshot.lock().expect("seam port mutex");
+                    if !snapshot.source_digests.contains_key(source) {
+                        None
+                    } else {
+                        Some(snapshot.default_phonemes.clone())
+                    }
+                };
+                match default_phonemes {
+                    Some(probe) => probe(track_id, notes),
+                    None => parhelion_app::TrackPhonemeProbe::unsupported(format!(
+                        "未配置接缝来源槽 {source} 的音素 probe"
+                    )),
+                }
+            }),
+        }))
+    }
+
+    fn refresh(
+        &self,
+        graphs: &project::TrackGraphs,
+        default_phonemes: parhelion_app::TrackPhonemeProbeFn<'static>,
+    ) {
+        let mut snapshot = self.snapshot.lock().expect("seam port mutex");
+        snapshot.source_digests = seam_source_digests(graphs);
+        snapshot.graphs = graphs.clone();
+        snapshot.default_phonemes = default_phonemes;
+    }
 }
 
 impl Editor {
@@ -514,6 +637,7 @@ impl Editor {
 
     fn with_audio_mode(offline: bool) -> Self {
         let host_mint = static_mint_port();
+        let seam_ports = SeamHostPorts::new();
         let session = SvsSession::new("parhelion-studio", "lead", TPQN_DEFAULT)
             .expect("default empty project is valid");
         let initial_pin = session.history_pin();
@@ -534,6 +658,7 @@ impl Editor {
             scene: DemoScene::Studio,
             frame_time: 0.0,
             host_mint,
+            seam_ports,
             guide: ui.guide,
             drags: ui.drags,
             view: ui.view,
@@ -581,11 +706,16 @@ impl Editor {
                     )),
                 }
             });
+        self.seam_ports
+            .refresh(&self.controller.track_graphs, phonemes.clone());
         PinHost {
             digest: &parhelion_host::pin_base_digest,
             voicebank_digest: adapter::dependencies::voicebank_digest(),
             phonology_digest: adapter::dependencies::phonology_digest(),
             phonemes,
+            seam_schema_for: Some(&*self.seam_ports.schema_for),
+            source_phonology: Some(&*self.seam_ports.source_ph),
+            source_phonemes: Some(&*self.seam_ports.source_probe),
             mint_id: self.host_mint,
         }
     }

@@ -45,6 +45,9 @@ fn reason_short_zh(reason: &PinIssueReason, channel: &str) -> String {
         PinIssueReason::StaticAnchor => "身份锚点未对齐当前版本".to_owned(),
         PinIssueReason::ModelProbe(message) => format!("模型探针提示：{message}"),
         PinIssueReason::Unsupported => "该手调类型暂不支持此操作".to_owned(),
+        PinIssueReason::SeamSchemaUnavailable(_) => "接缝 schema 不可用或不兼容".to_owned(),
+        PinIssueReason::SeamChannelUnrouted(_) => "手调通道未接入接缝".to_owned(),
+        PinIssueReason::UnknownSeamSource(source) => format!("未知接缝来源 {source}"),
     }
 }
 
@@ -73,6 +76,17 @@ fn reason_text_zh(reason: &PinIssueReason, channel: &str) -> String {
         PinIssueReason::StaticAnchor => "身份锚点尚未对齐当前空间版本。".to_owned(),
         PinIssueReason::ModelProbe(message) => format!("模型探针报告：{message}"),
         PinIssueReason::Unsupported => "该手调类型暂不支持当前操作。".to_owned(),
+        PinIssueReason::SeamSchemaUnavailable(message) => format!(
+            "轨道已绑定接缝，但宿主无法按当前快照的生成图解析到兼容的接缝 schema：{message}。不会退回默认音系。"
+        ),
+        PinIssueReason::SeamChannelUnrouted(channel) => {
+            format!("手调所在通道 {channel} 未在轨道接缝中声明或未接线到输入槽，未按默认来源生效。")
+        }
+        PinIssueReason::UnknownSeamSource(source) => {
+            format!(
+                "接缝槽显式指向逻辑来源 {source}，但来源表未提供该来源的音系摘要，未回退默认音系。"
+            )
+        }
     }
 }
 
