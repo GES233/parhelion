@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use num_bigint::BigInt;
 use parhelion::pin::PinNote;
 use parhelion::pin_lifecycle::{
-    PinPayload, SegmentDuration, derive_base, describe_payload_with_channels, pin_channel,
+    PinBase, PinPayload, SegmentDuration, derive_base, describe_payload_with_channels, pin_channel,
 };
-use parhelion::seam::{ChannelDecl, SeamInputSlot, SeamSchema, TrackSeam};
+use parhelion::seam::{ChannelDecl, SeamInputSlot, SeamIssue, SeamSchema, TrackSeam};
 use parhelion_app::{
     AppError, GenerationGraphRef, LocalPoint, NewNote, NoteView, PinCheckReport, PinDraft, PinHost,
     PinIssueReason, PinStatus, PinUpsert, SourcePhonologyFn, SvsSession, TrackPhonemeProbe,
@@ -807,4 +807,636 @@ fn a5_archive_restores_seam_history_without_host_and_repatch_uses_source_digest(
         after_repatch.issues
     );
     restored.undo(restored.history_pin()).unwrap();
+}
+
+#[test]
+fn exploration_graph_switch_keeps_track_seam_and_reports_schema_mismatch_nonfatally() {
+    let g_base = GenerationGraphRef {
+        graph_id: 61,
+        revision: 0,
+    };
+    let g_wrong_id = GenerationGraphRef {
+        graph_id: 61,
+        revision: 1,
+    };
+    let g_wrong_ver = GenerationGraphRef {
+        graph_id: 61,
+        revision: 2,
+    };
+    let mut schemas = BTreeMap::new();
+    schemas.insert(g_base, default_schema());
+    let mut wrong_id = default_schema();
+    wrong_id.id = "other-seam".to_owned();
+    schemas.insert(g_wrong_id, wrong_id);
+    let mut wrong_ver = default_schema();
+    wrong_ver.version = 2;
+    schemas.insert(g_wrong_ver, wrong_ver);
+    let kit = HostKit::new(schemas);
+    let host = kit.host();
+
+    let run_case = |target_graph: GenerationGraphRef, expected_issue: SeamIssue| {
+        let mut session = session_with_notes();
+        session
+            .set_generation_graph(session.history_pin(), "lead", Some(g_base))
+            .unwrap();
+        // 先在未绑定接缝时挂 pitch pin（随后成为未声明渠道 pin），再绑定只含 duration 的 TrackSeam
+        session
+            .upsert_pin(
+                session.history_pin(),
+                "lead",
+                "n2",
+                PinDraft::ScorePitch(vec![LocalPoint::from_midi_milli(0, 60_000)]),
+                &host,
+            )
+            .unwrap();
+        session
+            .bind_track_seam(
+                session.history_pin(),
+                "lead",
+                Some(track_seam(&[(pin_channel::DURATION, "dur_in")])),
+                Some(g_base),
+            )
+            .unwrap();
+        session
+            .upsert_pin(
+                session.history_pin(),
+                "lead",
+                "n1",
+                duration_draft(0, 160),
+                &host,
+            )
+            .unwrap();
+        let bound_seam = session
+            .snapshot()
+            .track("lead")
+            .unwrap()
+            .seam
+            .clone()
+            .unwrap();
+        let dur_digest_before = session
+            .inspect_pins("lead", &host)
+            .unwrap()
+            .pin_by_channel(pin_channel::DURATION)
+            .base_digest
+            .clone();
+
+        let pin_before_switch = session.history_pin();
+        let edges_before = session.history_nodes().len();
+        let switched = session
+            .set_generation_graph(pin_before_switch, "lead", Some(target_graph))
+            .unwrap();
+        assert!(switched.changed);
+        assert_eq!(
+            session.history_nodes().len(),
+            edges_before + 1,
+            "单独换图只落 1 条边"
+        );
+        let track = session.snapshot().track("lead").unwrap().clone();
+        assert_eq!(track.generation_graph, Some(target_graph));
+        assert_eq!(
+            track.seam.as_ref(),
+            Some(&bound_seam),
+            "换图不自动改写 TrackSeam/routes"
+        );
+
+        // 毒化默认 digest、默认 probe、来源 digest/probe：任何分支都不能偷调
+        let poison_phonemes: TrackPhonemeProbeFn<'_> =
+            std::sync::Arc::new(|_, _| panic!("默认 host.phonemes 不得被失配 pin 调用"));
+        let poison_digest =
+            |_: &PinBase| -> String { panic!("host.digest 不得被失配 pin 调用") };
+        let poison_source_ph = |_: &str| -> Option<Option<String>> {
+            panic!("失配渠道不得查询 source_phonology")
+        };
+        let poison_source_probe = |_: &str, _: &str, _: &[NoteView]| -> TrackPhonemeProbe {
+            panic!("失配渠道不得调用 source_phonemes")
+        };
+        let poison_host = PinHost {
+            digest: &poison_digest,
+            phonemes: poison_phonemes,
+            seam_schema_for: Some(&*kit.schema_lookup),
+            source_phonology: Some(&poison_source_ph),
+            source_phonemes: Some(&poison_source_probe),
+            ..kit.host()
+        };
+        let report = session.inspect_pins("lead", &poison_host).unwrap();
+        assert!(!report.track_passed);
+        assert_eq!(report.effective_count(), 0);
+        assert!(report.lowered_durations.is_empty() && report.lowered_score_pitch.is_empty());
+        let dur_pin = report.pin_by_channel(pin_channel::DURATION);
+        assert_eq!(dur_pin.status, PinStatus::NeedsReview);
+        assert_eq!(
+            dur_pin.reasons,
+            vec![PinIssueReason::SeamIncompatible(vec![expected_issue])]
+        );
+        assert_eq!(
+            dur_pin.base_digest, dur_digest_before,
+            "pin base_digest 原样保留"
+        );
+        assert_eq!(
+            report.pin_by_channel(pin_channel::PITCH).reasons,
+            vec![PinIssueReason::SeamChannelUnrouted(
+                pin_channel::PITCH.to_owned()
+            )],
+            "未声明渠道在全局失配时仍报 SeamChannelUnrouted"
+        );
+
+        // 失配下对受管失配 channel upsert 仍积极拒绝，0 边、patches 不变
+        let pin_at_bad = session.history_pin();
+        assert!(matches!(
+            session.upsert_pin(
+                pin_at_bad,
+                "lead",
+                "n1",
+                duration_draft(0, 180),
+                &poison_host,
+            ),
+            Err(AppError::Rejected(_))
+        ));
+        assert_eq!(session.history_pin(), pin_at_bad);
+        assert_eq!(session.history_nodes().len(), edges_before + 1);
+
+        // 历史失配节点经 inspect_pins_at 同样返回 Ok 结构化报告
+        let past_bad = session
+            .inspect_pins_at(pin_at_bad, "lead", &poison_host)
+            .unwrap();
+        assert_eq!(past_bad, report);
+        let past_good = session
+            .inspect_pins_at(pin_before_switch, "lead", &host)
+            .unwrap();
+        assert_eq!(
+            past_good.pin_by_channel(pin_channel::DURATION).status,
+            PinStatus::Effective,
+            "历史节点仍按当时图引用 schema 判定"
+        );
+
+        let undone = session.undo(session.history_pin()).unwrap();
+        assert_eq!(undone.history_pin, pin_before_switch);
+        assert_eq!(
+            session
+                .inspect_pins("lead", &host)
+                .unwrap()
+                .pin_by_channel(pin_channel::DURATION)
+                .status,
+            PinStatus::Effective,
+            "一次 undo 回旧图引用后恢复 Effective"
+        );
+    };
+
+    run_case(
+        g_wrong_id,
+        SeamIssue::SchemaIdMismatch {
+            expected: "mix-seam".to_owned(),
+            actual: "other-seam".to_owned(),
+        },
+    );
+    run_case(
+        g_wrong_ver,
+        SeamIssue::SchemaVersionMismatch {
+            expected: 1,
+            actual: 2,
+        },
+    );
+}
+
+fn two_channel_track_seam(duration_target: &str, pitch_target: &str) -> TrackSeam {
+    track_seam(&[
+        (pin_channel::DURATION, duration_target),
+        (pin_channel::PITCH, pitch_target),
+    ])
+}
+
+#[test]
+fn partial_route_mismatch_keeps_healthy_channel_and_upsert_and_routes_repair() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let g_a = GenerationGraphRef {
+        graph_id: 71,
+        revision: 0,
+    };
+    let g_b = GenerationGraphRef {
+        graph_id: 71,
+        revision: 1,
+    };
+    let g_missing_req = GenerationGraphRef {
+        graph_id: 72,
+        revision: 0,
+    };
+    let mut schemas = BTreeMap::new();
+    schemas.insert(
+        g_a,
+        seam_schema(vec![
+            slot("dur_a_in", "dur/v1", Some("srcA")),
+            slot("pitch_b_in", "pitch/v1", Some("srcB")),
+        ]),
+    );
+    // 图 B：dur_a_in 槽消失（duration 路由局部 UnknownTargetSlot），pitch_b_in 健康，另有可修复目标 dur_fixed
+    schemas.insert(
+        g_b,
+        seam_schema(vec![
+            slot("dur_fixed", "dur/v1", Some("srcA")),
+            slot("pitch_b_in", "pitch/v1", Some("srcB")),
+        ]),
+    );
+    // 图 C：所有路由目标都存在，但多出一个未接线的 required 槽
+    schemas.insert(
+        g_missing_req,
+        seam_schema(vec![
+            slot("dur_a_in", "dur/v1", Some("srcA")),
+            slot("pitch_b_in", "pitch/v1", Some("srcB")),
+            SeamInputSlot {
+                name: "extra_required".to_owned(),
+                value_schema: "dur/v1".to_owned(),
+                required: true,
+                source: Some("srcA".to_owned()),
+            },
+        ]),
+    );
+    let kit = HostKit::new(schemas);
+
+    let mut session = session_with_notes();
+    let seam_ab = two_channel_track_seam("dur_a_in", "pitch_b_in");
+    session
+        .bind_track_seam(
+            session.history_pin(),
+            "lead",
+            Some(seam_ab.clone()),
+            Some(g_a),
+        )
+        .unwrap();
+    let host = kit.host();
+    session
+        .upsert_pins(
+            session.history_pin(),
+            vec![
+                PinUpsert::new("lead", "n1", duration_draft(0, 150)),
+                PinUpsert::new(
+                    "lead",
+                    "n2",
+                    PinDraft::ScorePitch(vec![LocalPoint::from_midi_milli(0, 62_000)]),
+                ),
+            ],
+            &host,
+        )
+        .unwrap();
+    let before_report = session.inspect_pins("lead", &host).unwrap();
+    assert!(before_report.track_passed && before_report.effective_count() == 2);
+    let dur_id = before_report
+        .pin_by_channel(pin_channel::DURATION)
+        .id
+        .clone();
+    let dur_digest_saved = before_report
+        .pin_by_channel(pin_channel::DURATION)
+        .base_digest
+        .clone();
+
+    // 单独 set_generation_graph 换到图 B：落 1 条边、TrackSeam 原样保留、局部失配不连坐
+    let pin_before_g_b = session.history_pin();
+    let switch_b = session
+        .set_generation_graph(pin_before_g_b, "lead", Some(g_b))
+        .unwrap();
+    assert!(switch_b.changed);
+    let snap_b = session.snapshot();
+    assert_eq!(snap_b.track("lead").unwrap().seam.as_ref(), Some(&seam_ab));
+    assert_eq!(snap_b.track("lead").unwrap().generation_graph, Some(g_b));
+
+    let queried_ph_sources: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let probed_sources: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let ph_log = queried_ph_sources.clone();
+    let probe_log = probed_sources.clone();
+    let logging_ph = move |s: &str| -> Option<Option<String>> {
+        ph_log.borrow_mut().push(s.to_owned());
+        match s {
+            "srcA" => Some(Some("ph/srcA".to_owned())),
+            "srcB" => Some(Some("ph/srcB".to_owned())),
+            _ => None,
+        }
+    };
+    let logging_probe = move |_: &str, s: &str, notes: &[NoteView]| -> TrackPhonemeProbe {
+        probe_log.borrow_mut().push(s.to_owned());
+        source_probe(s, notes)
+    };
+    let poison_default_probe: TrackPhonemeProbeFn<'_> = std::sync::Arc::new(|_, _| {
+        panic!("partial 失配测试无 source=None 路由，不得调用默认 probe")
+    });
+    let partial_host = PinHost {
+        phonemes: poison_default_probe,
+        source_phonology: Some(&logging_ph),
+        source_phonemes: Some(&logging_probe),
+        ..kit.host()
+    };
+
+    let report_b = session.inspect_pins("lead", &partial_host).unwrap();
+    assert!(!report_b.track_passed);
+    let dur_pin_b = report_b.pin_by_channel(pin_channel::DURATION);
+    assert_eq!(dur_pin_b.status, PinStatus::NeedsReview);
+    assert_eq!(
+        dur_pin_b.reasons,
+        vec![PinIssueReason::SeamIncompatible(vec![
+            SeamIssue::UnknownTargetSlot("dur_a_in".to_owned())
+        ])]
+    );
+    assert_eq!(dur_pin_b.base_digest, dur_digest_saved);
+    let pitch_pin_b = report_b.pin_by_channel(pin_channel::PITCH);
+    assert_eq!(
+        pitch_pin_b.status,
+        PinStatus::Effective,
+        "健康 pitch 路由不被 duration 失配连坐"
+    );
+    assert_eq!(
+        report_b.lowered_score_pitch.len(),
+        1,
+        "健康来源 lowering 保留"
+    );
+    assert!(
+        !queried_ph_sources.borrow().iter().any(|s| s == "srcA")
+            && !probed_sources.borrow().iter().any(|s| s == "srcA"),
+        "失配的 srcA 路由既不查询 source_phonology 也不运行 probe，实际查询 {:?}",
+        queried_ph_sources.borrow()
+    );
+    assert!(queried_ph_sources.borrow().iter().any(|s| s == "srcB"));
+
+    // 失配状态下：不兼容目标 channel upsert 拒绝，且同批混入健康 channel 也整批原子失败
+    let pin_before_bad_upsert = session.history_pin();
+    let nodes_before_bad_upsert = session.history_nodes().len();
+    assert!(matches!(
+        session.upsert_pin(
+            pin_before_bad_upsert,
+            "lead",
+            "n1",
+            duration_draft(0, 140),
+            &partial_host,
+        ),
+        Err(AppError::Rejected(_))
+    ));
+    assert!(matches!(
+        session.upsert_pins(
+            pin_before_bad_upsert,
+            vec![
+                PinUpsert::new(
+                    "lead",
+                    "n1",
+                    PinDraft::ScorePitch(vec![LocalPoint::from_midi_milli(0, 60_000)]),
+                ),
+                PinUpsert::new("lead", "n2", duration_draft(0, 120)),
+            ],
+            &partial_host,
+        ),
+        Err(AppError::Rejected(_))
+    ));
+    assert_eq!(session.history_pin(), pin_before_bad_upsert);
+    assert_eq!(session.history_nodes().len(), nodes_before_bad_upsert);
+
+    // 0 边且 patches 未变化（报告与失配后初次读取一致）
+    let report_after_failed_batch = session.inspect_pins("lead", &host).unwrap();
+    assert_eq!(report_after_failed_batch, report_b);
+
+    // 只 upsert 健康 channel（n1 的 pitch）在部分失配下允许正常挂载落 1 条边
+    let healthy_upsert = session
+        .upsert_pin(
+            pin_before_bad_upsert,
+            "lead",
+            "n1",
+            PinDraft::ScorePitch(vec![LocalPoint::from_midi_milli(0, 60_000)]),
+            &partial_host,
+        )
+        .unwrap();
+    assert!(healthy_upsert.changed);
+
+    // 修复 routes：set_track_seam 指向图 B 的兼容槽 dur_fixed（同为 srcA 来源 digest），落恰好 1 条边
+    let pin_before_repair = session.history_pin();
+    let edges_before_repair = session.history_nodes().len();
+    let repaired_seam = two_channel_track_seam("dur_fixed", "pitch_b_in");
+    let repaired = session
+        .set_track_seam(pin_before_repair, "lead", Some(repaired_seam.clone()))
+        .unwrap();
+    assert!(repaired.changed);
+    assert_eq!(session.history_nodes().len(), edges_before_repair + 1);
+    assert_eq!(
+        session.snapshot().track("lead").unwrap().seam.as_ref(),
+        Some(&repaired_seam)
+    );
+    let report_repaired = session.inspect_pins("lead", &host).unwrap();
+    assert!(
+        report_repaired.track_passed && report_repaired.effective_count() == 3,
+        "修复到同源兼容槽后 pins 全部恢复 Effective: {:?}",
+        report_repaired.issues
+    );
+    assert_eq!(
+        report_repaired
+            .pins
+            .iter()
+            .find(|p| p.id == dur_id)
+            .expect("原 duration pin 未被替换")
+            .base_digest,
+        dur_digest_saved,
+        "修复到同来源槽位原 pin 直接恢复 Effective 且未重签"
+    );
+
+    // 历史栈逐步回退：一次 undo 回到 routes 修改前（仍是图 B 的部分失配），再一次 undo 回到 upsert 前
+    session.undo(session.history_pin()).unwrap();
+    assert_eq!(session.history_pin(), pin_before_repair);
+    assert_eq!(
+        session
+            .inspect_pins("lead", &host)
+            .unwrap()
+            .pin_by_channel(pin_channel::DURATION)
+            .status,
+        PinStatus::NeedsReview
+    );
+    session.undo(session.history_pin()).unwrap();
+    assert_eq!(session.history_pin(), pin_before_bad_upsert);
+    assert_eq!(
+        session.snapshot().track("lead").unwrap().seam.as_ref(),
+        Some(&seam_ab)
+    );
+
+    // MissingRequiredSlot：不阻断兼容路由 pin（仍 Effective），但 track_passed=false
+    let pin_before_req = session.history_pin();
+    session
+        .set_generation_graph(pin_before_req, "lead", Some(g_missing_req))
+        .unwrap();
+    let report_req = session.inspect_pins("lead", &host).unwrap();
+    assert!(
+        !report_req.track_passed,
+        "MissingRequiredSlot 令 track_passed=false"
+    );
+    let dur_req = report_req.pin_by_channel(pin_channel::DURATION);
+    assert_eq!(
+        dur_req.status,
+        PinStatus::Effective,
+        "MissingRequiredSlot 不打死健康 pin"
+    );
+    assert!(dur_req.reasons.is_empty());
+    assert!(!report_req.lowered_durations.is_empty());
+
+    // 历史失配节点 inspect_pins_at 不污染当前快照
+    let current_pin = session.history_pin();
+    let past_partial = session
+        .inspect_pins_at(switch_b.history_pin, "lead", &host)
+        .unwrap();
+    assert_eq!(past_partial, report_b);
+    assert_eq!(session.history_pin(), current_pin);
+}
+
+#[test]
+fn repatch_rejects_incompatible_target_and_allows_healthy_target_without_wrong_sign() {
+    let g_a = GenerationGraphRef {
+        graph_id: 81,
+        revision: 0,
+    };
+    let g_b = GenerationGraphRef {
+        graph_id: 81,
+        revision: 1,
+    };
+    let mut schemas = BTreeMap::new();
+    schemas.insert(
+        g_a,
+        seam_schema(vec![
+            slot("dur_in", "dur/v1", Some("srcA")),
+            slot("pitch_b_in", "pitch/v1", Some("srcB")),
+        ]),
+    );
+    schemas.insert(
+        g_b,
+        seam_schema(vec![slot("pitch_b_in", "pitch/v1", Some("srcB"))]),
+    );
+    let kit = HostKit::new(schemas);
+
+    let mut session = session_with_notes();
+    session
+        .bind_track_seam(
+            session.history_pin(),
+            "lead",
+            Some(two_channel_track_seam("dur_in", "pitch_b_in")),
+            Some(g_a),
+        )
+        .unwrap();
+    let host = kit.host();
+    session
+        .upsert_pins(
+            session.history_pin(),
+            vec![
+                PinUpsert::new("lead", "n1", duration_draft(0, 150)),
+                PinUpsert::new(
+                    "lead",
+                    "n2",
+                    PinDraft::ScorePitch(vec![LocalPoint::from_midi_milli(0, 62_000)]),
+                ),
+            ],
+            &host,
+        )
+        .unwrap();
+    let before = session.inspect_pins("lead", &host).unwrap();
+    let dur_id = before.pin_by_channel(pin_channel::DURATION).id.clone();
+    let dur_digest = before
+        .pin_by_channel(pin_channel::DURATION)
+        .base_digest
+        .clone();
+
+    session
+        .set_generation_graph(session.history_pin(), "lead", Some(g_b))
+        .unwrap();
+    // 健康 srcB 的 pitch pin 当前仍 Effective；对其选中 repatch 也应正常规划并换新 patch id
+    let stale_report = session.inspect_pins("lead", &host).unwrap();
+    assert_eq!(
+        stale_report.pin_by_channel(pin_channel::PITCH).status,
+        PinStatus::Effective
+    );
+    assert_eq!(
+        stale_report.pin_by_channel(pin_channel::DURATION).reasons,
+        vec![PinIssueReason::SeamIncompatible(vec![
+            SeamIssue::UnknownTargetSlot("dur_in".to_owned())
+        ])]
+    );
+
+    let good_pitch_id = stale_report.pin_by_channel(pin_channel::PITCH).id.clone();
+    let mixed_ids = vec![dur_id.clone(), good_pitch_id.clone()];
+    let pin_before_mixed = session.history_pin();
+    let nodes_before_mixed = session.history_nodes().len();
+    assert!(matches!(
+        session.preview_repatch(pin_before_mixed, "lead", &mixed_ids, &host),
+        Err(AppError::Rejected(_))
+    ));
+    assert!(matches!(
+        session.apply_repatch(pin_before_mixed, "lead", &mixed_ids, &host),
+        Err(AppError::Rejected(_))
+    ));
+    assert_eq!(session.history_pin(), pin_before_mixed);
+    assert_eq!(session.history_nodes().len(), nodes_before_mixed);
+
+    let good_ids = vec![good_pitch_id];
+    let outcome = session
+        .apply_repatch(pin_before_mixed, "lead", &good_ids, &host)
+        .unwrap();
+    assert!(outcome.edit.changed);
+    assert_eq!(
+        session.history_nodes().len(),
+        nodes_before_mixed + 1,
+        "健康目标 pin 单独重适配落一条原子边"
+    );
+    let after = session.inspect_pins("lead", &host).unwrap();
+    let pitch_after = after.pin_by_channel(pin_channel::PITCH);
+    assert_eq!(
+        pitch_after.status,
+        PinStatus::Effective,
+        "健康目标 pin 重签后保持 Effective"
+    );
+    assert_ne!(
+        pitch_after.id,
+        stale_report.pin_by_channel(pin_channel::PITCH).id,
+        "健康目标 pin 已被替换为新生成的重签 patch"
+    );
+    let dur_after = after.pin_by_channel(pin_channel::DURATION);
+    assert_eq!(dur_after.id, dur_id, "失配目标 pin 未被卸载或替换");
+    assert_eq!(dur_after.base_digest, dur_digest, "失配目标 pin 未被重签");
+    assert!(matches!(
+        dur_after.reasons.as_slice(),
+        [PinIssueReason::SeamIncompatible(_)]
+    ));
+
+    // TrackSeam schema_version 与图 schema 不匹配：受管 pin 统一 SeamIncompatible，upsert 拒绝 0 边，repatch 零边不重签
+    let mut wrong_ver_seam = two_channel_track_seam("dur_in", "pitch_b_in");
+    wrong_ver_seam.schema_version = 2;
+    session
+        .set_track_seam(session.history_pin(), "lead", Some(wrong_ver_seam))
+        .unwrap();
+    let ver_report = session.inspect_pins("lead", &host).unwrap();
+    assert!(!ver_report.track_passed);
+    assert_eq!(
+        ver_report.pin_by_channel(pin_channel::DURATION).reasons,
+        vec![PinIssueReason::SeamIncompatible(vec![
+            SeamIssue::SchemaVersionMismatch {
+                expected: 2,
+                actual: 1,
+            },
+            SeamIssue::UnknownTargetSlot("dur_in".to_owned()),
+        ])]
+    );
+    let pin_before = session.history_pin();
+    let nodes_before = session.history_nodes().len();
+    assert!(matches!(
+        session.upsert_pin(pin_before, "lead", "n1", duration_draft(0, 130), &host,),
+        Err(AppError::Rejected(_))
+    ));
+    let ver_ids = vec![dur_after.id.clone()];
+    assert!(matches!(
+        session.preview_repatch(pin_before, "lead", &ver_ids, &host),
+        Err(AppError::Rejected(_))
+    ));
+    assert!(matches!(
+        session.apply_repatch(pin_before, "lead", &ver_ids, &host),
+        Err(AppError::Rejected(_))
+    ));
+    assert_eq!(session.history_pin(), pin_before);
+    assert_eq!(session.history_nodes().len(), nodes_before);
+    assert_eq!(
+        session
+            .inspect_pins("lead", &host)
+            .unwrap()
+            .pin_by_channel(pin_channel::DURATION)
+            .base_digest,
+        dur_digest,
+        "version 失配下绝不重签 pin"
+    );
 }

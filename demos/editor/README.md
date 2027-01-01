@@ -20,13 +20,13 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 
 生成图已支持无界面编辑、变更重放、按目标执行、端口覆盖、缓存与两阶段检查。顶部基底唱法只改当前轨，支持撤销、重做和历史试听；未绑定的轨道沿用工程默认唱法。Chimera 试听、导出与录制共用八节点图。工程 JSON v6 保存完整历史窗口与图版本分支，重开恢复保留窗口内的撤销/分支历史与图绑定。后续验收见[双 DAG 施工计划](graph-plan.md)。
 
-- `src/main.rs` 负责启动与帧编排。`src/app/` 放编辑器状态、会话控制和操作：`state.rs` 组织选区、拖拽、视口、播放、缓存等状态；`controller.rs` 的 `SessionController` 持有会话、轨道生成图档案与 `AdapterRegistry`，桌面端与无头端共用这一实现；`actions/` 下的 `note_actions.rs`、`pin_actions.rs`、`history_actions.rs` 和 `generated_actions.rs` 负责写入与反馈。
+- `src/main.rs` 负责启动与帧编排。`src/app/` 放编辑器状态、会话控制和操作：`state.rs` 组织选区、拖拽、视口、播放、缓存等状态；`controller.rs` 与 `controller/graphs.rs` 的 `SessionController` 持有会话、轨道生成图档案与 `AdapterRegistry`，桌面端与无头端共用这一实现；`actions/` 下的 `note_actions.rs`、`pin_actions.rs` 和 `history_actions.rs` 负责写入与反馈；`curve_channels.rs` 是自定义标量曲线的元数据与 spec 工厂；`command.rs` 是 `EditorCommand` 分发。
 - `src/app/files.rs` 的 `install_project` 统一处理打开 JSON 和确认导入 MIDI 后的状态切换。仅预览时不切换会话。
-- `src/ui/` 放界面层：`theme.rs`、`icons.rs` 提供视觉 token 与图标，`chrome.rs`、`sidebar.rs` 是顶栏与侧栏，`roll/` 是钢琴卷帘（`roll/canvas.rs` 组织图层，`canvas/layers.rs` 只读绘制，`canvas/pointer.rs` 处理输入），`inspector/` 分开属性、对账列表、单项和页脚，`note_strip.rs` 是历史卡片与音轨概览共用的音符条带预览组件，`curve_channels.rs` 是自定义标量曲线的元数据注册表、spec 工厂与通用泳道。
-- `src/audio/` 放声乐与音频：`mix.rs` 离线混音，`synth.rs` 合成与播放，`curve.rs` 音高曲线求值，`phonetics.rs` 歌词与音素桥接。
-- `src/media/` 包含试听与导出共享的 `pipeline`，以及仅随 `demo-harness` 编译的 `Recorder`。录制器内部的 `automation` 管理截图和事件回放，`hero` 编排导览分镜。
-- `src/project/` 放工程与 MIDI：`mod.rs` 保存 JSON v6，`midi.rs` 负责 SMF 导入导出，`generated.rs` 与 `history.rs` 负责生成产物归档和历史载荷编码。
-- `src/adapter/` 放生成图适配、依赖核验与执行；`src/app/diagnostics.rs` 向交互回放提供只读 UI 状态投影。
+- `src/ui/` 放界面层：`theme.rs`、`icons.rs` 提供视觉 token 与图标，`chrome.rs`、`sidebar.rs` 是顶栏与侧栏，`roll/` 是钢琴卷帘（`roll/canvas.rs` 组织图层，`canvas/layers.rs` 只读绘制，`canvas/pointer.rs` 处理输入），`inspector/` 分开属性、对账列表、单项和页脚，`note_strip.rs` 是历史卡片与音轨概览共用的音符条带预览组件，`curve_channels.rs` 绘制自定义标量曲线泳道，`diagnostics.rs` 向交互回放提供只读 UI 状态投影。
+- 无 GUI 的宿主核心位于子 crate `crates/editor-core/`：`src/pipeline.rs` 与 `src/pipeline/` 是试听与导出共享的 DAG 管线，`src/audio/` 放声乐与音频（`mix.rs` 离线混音、`synth.rs` 合成与播放、`curve.rs` 音高曲线求值、`phonetics.rs` 歌词与音素桥接）。
+- `src/media/` 只放仅随 `demo-harness` 编译的 `Recorder`；录制器内部的 `automation` 管理截图和事件回放，`hero` 编排导览分镜。
+- `crates/editor-core/src/project/` 放工程与 MIDI：`mod.rs` 保存 JSON v6，`midi.rs` 负责 SMF 导入导出，`generated.rs` 与 `history.rs` 负责生成产物归档和历史载荷编码。
+- `crates/editor-core/src/adapter/` 放生成图适配、接缝声明镜像（`seam.rs`）、依赖核验与执行。
 
 ## 当前可用能力
 
@@ -92,7 +92,7 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 - **G2P Step 与普通话词表**：歌词 → 音素是默认 DAG 的独立节点 `chimera.phonemize`（`Score → Phonemes`），
   算子由 `ChimeraAdapter::register_stages` 提供（各引擎节点算子注册到 `AdapterRegistry`，不再由中央
   `match` 写死）。Chimera G2P 内嵌 mozillazg `pinyin-data` / `phrase-pinyin-data` 全量词表（26,712 个单字 +
-  8,941 个多音词组，MIT 许可，见 `src/audio/MANDARIN-PINYIN-LICENSE.txt`），后叠加
+  8,941 个多音词组，MIT 许可，见 `crates/editor-core/src/audio/MANDARIN-PINYIN-LICENSE.txt`），后叠加
   `mandarin_builtin.tsv`（保留示例曲默认音），再叠加 `CHIMERA_MANDARIN_DICT` 外部词典（进程内固定，
   修改后需重启）。连续汉字按词组最长匹配做跨音符多音字消歧，严格 1 音符 1 音节，显式音素优先级最高；
   上下文取自未按播放起点裁剪的完整轨音符，从句中点试听与从头播同一字读音一致。时长 pin 的音素 probe
@@ -110,7 +110,7 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
 宿主（引擎插件或演示代码）可通过 `Editor::register_custom_curve_channel(spec, meta)` 注册自定义标量曲线通道，
 无需改动内置 `pitch` / `pitch_offset` / `duration` 三个通道的绘制与交互路径。
 
-- **元数据与注册**：`ScalarCurveMeta`（`ui/curve_channels.rs`）字段为 `channel`（精确通道 id，须与 `spec.id` 一致）、
+- **元数据与注册**：`ScalarCurveMeta`（`src/app/curve_channels.rs`）字段为 `channel`（精确通道 id，须与 `spec.id` 一致）、
   `label`（底部 tab 与 Inspector 卡片标题）、`unit_label`（左 gutter 单位）、`min_value` / `max_value`（泳道显示量程与鼠标值域）、
   `zero_value`（参考虚线位置与量化锚点）、`value_step`（鼠标输入量化步长）。`register_custom_curve_channel` 拒绝空白 id、
   内置三通道名、`meta.channel != spec.id`、非有限或 `min >= max` 的量程及重复注册；成功后把
@@ -140,7 +140,7 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   `preview_repatch`/`apply_repatch`（底层 `*_by_channel` 不触发 `DuplicateChannel`），不伪造 `Redirect`；
   「按比例收进音符时长」只收集 `channel == pitch_offset` 的越界项，纯自定义越界时不显示重排主按钮，改为提示
   「不可按比例收进，可移除该手调」及卡片内「移除该手调」按钮；预览态下所有清除/对账/重排按钮只读禁用。
-- **栅格化与引擎消费声明**：`audio/curve.rs` 提供纯函数
+- **栅格化与引擎消费声明**：`crates/editor-core/src/audio/curve.rs` 提供纯函数
   `sample_scalar_curve_frames(points: &[(i64, Coord)], tick_to_sec: &dyn Fn(i64) -> f64, frame_times_sec: &[f64]) -> Vec<Option<f32>>`
   ——`points` 传 `lowered_curve` 的 `(乐谱绝对 tick, 精确值)`，`tick_to_sec` 由调用方传入与试听管线一致的 tick→秒映射；
   空点返回全 `None`，单点保持常量，多点转秒排序去重后用 PCHIP（`pchip_eval`）插值并夹紧首尾端点值，返回有限无 NaN 的逐帧 `Option<f32>`。

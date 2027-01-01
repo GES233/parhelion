@@ -368,3 +368,378 @@ fn session_controller_bind_switch_undo_and_project_persistence_keep_sources() {
         loaded_report
     );
 }
+
+fn multi_slot_spec(inputs: Vec<SeamInputSlotSpec>) -> SeamSchemaSpec {
+    SeamSchemaSpec {
+        id: "studio-mix-seam".to_owned(),
+        version: 1,
+        inputs,
+    }
+}
+
+fn slot_spec(name: &str, vs: &str, source: Option<&str>) -> SeamInputSlotSpec {
+    SeamInputSlotSpec {
+        name: name.to_owned(),
+        value_schema: vs.to_owned(),
+        required: false,
+        source: source.map(str::to_owned),
+    }
+}
+
+fn two_channel_track_seam() -> TrackSeam {
+    TrackSeam {
+        schema_id: "studio-mix-seam".to_owned(),
+        schema_version: 1,
+        channels: vec![
+            parhelion::seam::ChannelDecl {
+                id: "duration".to_owned(),
+                value_schema: "phoneme_duration_v2".to_owned(),
+            },
+            parhelion::seam::ChannelDecl {
+                id: "pitch".to_owned(),
+                value_schema: "pitch/v1".to_owned(),
+            },
+        ],
+        routes: vec![
+            ("duration".to_owned(), "dur_in".to_owned()),
+            ("pitch".to_owned(), "pitch_in".to_owned()),
+        ],
+    }
+}
+
+fn dag_with_seam(seam: Option<SeamSchemaSpec>) -> DagSpec {
+    DagSpec {
+        seam,
+        ..graph_dag("srcA")
+    }
+}
+
+#[test]
+fn controller_bind_track_seam_requires_declared_seam_and_strict_compatibility() {
+    let session = SvsSession::new("ctrl-strict-bind", "lead", 480).unwrap();
+    let mut ctrl = SessionController::new(session).unwrap();
+    ctrl.session
+        .insert_note(
+            ctrl.session.history_pin(),
+            "lead",
+            NewNote::new("n1", 0, 480, 60),
+        )
+        .unwrap();
+
+    let mut archive = GraphArchive::new(
+        101,
+        Template {
+            provider: "mock.seam".to_owned(),
+            version: "v1".to_owned(),
+            resources: BTreeMap::new(),
+            spec: graph_dag("srcA"),
+        },
+    )
+    .unwrap();
+    let ref_seam = GenerationGraphRef {
+        graph_id: 101,
+        revision: 0,
+    };
+    let ref_no_seam = archive.append(0, vec![Edit::Seam(None)]).unwrap().unwrap();
+    assert!(archive.resolve(ref_no_seam).unwrap().spec().seam.is_none());
+    ctrl.track_graphs.insert("lead".to_owned(), archive);
+
+    let graph_archive_json = |ctrl: &SessionController| {
+        serde_json::to_string(ctrl.track_graphs["lead"].saved()).unwrap()
+    };
+
+    let seam = track_seam();
+    let mut wrong_id = seam.clone();
+    wrong_id.schema_id = "other-seam-id".to_owned();
+    let mut wrong_ver = seam.clone();
+    wrong_ver.schema_version = 2;
+    let mut wrong_vs = seam.clone();
+    wrong_vs.channels[0].value_schema = "wrong_value_schema".to_owned();
+
+    for target in [
+        Some(ref_no_seam),
+        Some(GenerationGraphRef {
+            graph_id: 999_999,
+            revision: 42,
+        }),
+    ] {
+        let pin_before = ctrl.session.history_pin();
+        let snap_before = ctrl.session.snapshot();
+        let edges_before = ctrl.session.history_nodes().len();
+        let archive_before = graph_archive_json(&ctrl);
+        assert!(matches!(
+            ctrl.bind_track_seam(pin_before, "lead", Some(seam.clone()), target),
+            Err(AppError::Rejected(_))
+        ));
+        assert_eq!(ctrl.session.history_pin(), pin_before);
+        assert_eq!(ctrl.session.snapshot(), snap_before);
+        assert_eq!(ctrl.session.history_nodes().len(), edges_before);
+        assert_eq!(graph_archive_json(&ctrl), archive_before);
+    }
+
+    for bad_seam in [wrong_id, wrong_ver, wrong_vs] {
+        let pin_before = ctrl.session.history_pin();
+        let edges_before = ctrl.session.history_nodes().len();
+        let archive_before = graph_archive_json(&ctrl);
+        assert!(matches!(
+            ctrl.bind_track_seam(pin_before, "lead", Some(bad_seam), Some(ref_seam)),
+            Err(AppError::Rejected(_))
+        ));
+        assert_eq!(ctrl.session.history_pin(), pin_before);
+        assert_eq!(ctrl.session.history_nodes().len(), edges_before);
+        assert_eq!(graph_archive_json(&ctrl), archive_before);
+    }
+
+    // 纯 SvsSession::bind_track_seam 是纯数据原子写，不做图 schema 预检
+    let pure_outcome = ctrl
+        .session
+        .bind_track_seam(
+            ctrl.session.history_pin(),
+            "lead",
+            Some(track_seam()),
+            Some(ref_no_seam),
+        )
+        .unwrap();
+    assert!(pure_outcome.changed);
+    assert_eq!(
+        ctrl.session.snapshot().track("lead").unwrap().seam,
+        Some(track_seam())
+    );
+    ctrl.session.undo(ctrl.session.history_pin()).unwrap();
+
+    // target_seam = None 解绑允许通过，不要求目标图声明 seam
+    let unbind = ctrl
+        .bind_track_seam(ctrl.session.history_pin(), "lead", None, Some(ref_no_seam))
+        .unwrap();
+    assert!(unbind.changed);
+    let track = ctrl.session.snapshot().track("lead").unwrap().clone();
+    assert_eq!(track.seam, None);
+    assert_eq!(track.generation_graph, Some(ref_no_seam));
+}
+
+#[test]
+fn controller_graph_switch_exploration_keeps_seam_and_undo_restores_effective_pins() {
+    let mut session = SvsSession::new("ctrl-graph-explore", "lead", 480).unwrap();
+    session
+        .insert_note(
+            session.history_pin(),
+            "lead",
+            NewNote::new("n1", 0, 480, 60),
+        )
+        .unwrap();
+    session
+        .insert_note(
+            session.history_pin(),
+            "lead",
+            NewNote::new("n2", 480, 960, 62),
+        )
+        .unwrap();
+    let mut ctrl = SessionController::new(session).unwrap();
+
+    let initial_spec = multi_slot_spec(vec![
+        slot_spec("dur_in", "phoneme_duration_v2", Some("srcA")),
+        slot_spec("pitch_in", "pitch/v1", Some("srcA")),
+    ]);
+    let archive = GraphArchive::new(
+        102,
+        Template {
+            provider: "mock.seam".to_owned(),
+            version: "v1".to_owned(),
+            resources: BTreeMap::new(),
+            spec: dag_with_seam(Some(initial_spec.clone())),
+        },
+    )
+    .unwrap();
+    let ref_a = GenerationGraphRef {
+        graph_id: 102,
+        revision: 0,
+    };
+    ctrl.track_graphs.insert("lead".to_owned(), archive);
+
+    let ports = TestPorts::new();
+    let bind = ctrl
+        .bind_track_seam(
+            ctrl.session.history_pin(),
+            "lead",
+            Some(two_channel_track_seam()),
+            Some(ref_a),
+        )
+        .unwrap();
+    assert!(bind.changed);
+    let seam_pinned = ctrl
+        .session
+        .snapshot()
+        .track("lead")
+        .unwrap()
+        .seam
+        .clone()
+        .unwrap();
+
+    {
+        let phonemes = crate::phonetics::probe_from_per_note(&crate::phonetics::kernel_phonemes);
+        let host = ports.host(&ctrl.track_graphs, phonemes);
+        ctrl.session
+            .upsert_pins(
+                ctrl.session.history_pin(),
+                vec![
+                    parhelion_app::PinUpsert::new(
+                        "lead",
+                        "n1",
+                        PinDraft::Duration {
+                            index: 0,
+                            duration_tick: 150,
+                        },
+                    ),
+                    parhelion_app::PinUpsert::new(
+                        "lead",
+                        "n2",
+                        PinDraft::ScorePitch(vec![parhelion_app::LocalPoint::from_midi_milli(
+                            0, 62_000,
+                        )]),
+                    ),
+                ],
+                &host,
+            )
+            .unwrap();
+    }
+    let report0 = {
+        let phonemes = crate::phonetics::probe_from_per_note(&crate::phonetics::kernel_phonemes);
+        let host = ports.host(&ctrl.track_graphs, phonemes);
+        ctrl.session.inspect_pins("lead", &host).unwrap()
+    };
+    assert!(report0.track_passed && report0.effective_count() == 2);
+    let saved_digests: Vec<(String, String)> = report0
+        .pins
+        .iter()
+        .map(|p| (p.channel.clone(), p.base_digest.clone()))
+        .collect();
+
+    // 1. edit_graph 切到 schema id 不匹配的新 revision：落 1 边，TrackSeam/pin 原样保留
+    let mut wrong_id_spec = initial_spec.clone();
+    wrong_id_spec.id = "exploration-other-seam".to_owned();
+    let edit1 = ctrl
+        .edit_graph(
+            ctrl.session.history_pin(),
+            "lead",
+            vec![Edit::Seam(Some(wrong_id_spec))],
+        )
+        .unwrap();
+    assert!(edit1.changed);
+    assert_ne!(
+        ctrl.session
+            .snapshot()
+            .track("lead")
+            .unwrap()
+            .generation_graph,
+        Some(ref_a)
+    );
+    {
+        let phonemes = crate::phonetics::probe_from_per_note(&crate::phonetics::kernel_phonemes);
+        let host = ports.host(&ctrl.track_graphs, phonemes);
+        let report = ctrl.session.inspect_pins("lead", &host).unwrap();
+        assert!(!report.track_passed && report.effective_count() == 0);
+        assert_eq!(report.pins.len(), 2);
+        for pin in &report.pins {
+            assert_eq!(pin.status, PinStatus::NeedsReview);
+            assert_eq!(
+                pin.reasons,
+                vec![PinIssueReason::SeamIncompatible(vec![
+                    parhelion::seam::SeamIssue::SchemaIdMismatch {
+                        expected: "studio-mix-seam".to_owned(),
+                        actual: "exploration-other-seam".to_owned(),
+                    }
+                ])]
+            );
+            assert_eq!(
+                saved_digests
+                    .iter()
+                    .find(|(ch, _)| ch == &pin.channel)
+                    .map(|(_, d)| d),
+                Some(&pin.base_digest)
+            );
+        }
+        assert_eq!(
+            ctrl.session.snapshot().track("lead").unwrap().seam.as_ref(),
+            Some(&seam_pinned)
+        );
+    }
+
+    // 2. replace_template 换到局部 valueSchema 不匹配模板：落 1 边，duration 健康 Effective、pitch 局部失配
+    let partial_template = dag_with_seam(Some(multi_slot_spec(vec![
+        slot_spec("dur_in", "phoneme_duration_v2", Some("srcA")),
+        slot_spec("pitch_in", "pitch/other_v9", Some("srcA")),
+    ])));
+    let replace = ctrl
+        .replace_template(ctrl.session.history_pin(), "lead", &partial_template)
+        .unwrap();
+    assert!(replace.changed);
+    {
+        let phonemes = crate::phonetics::probe_from_per_note(&crate::phonetics::kernel_phonemes);
+        let host = ports.host(&ctrl.track_graphs, phonemes);
+        let report = ctrl.session.inspect_pins("lead", &host).unwrap();
+        assert!(!report.track_passed);
+        let dur = report
+            .pins
+            .iter()
+            .find(|p| p.channel == "duration")
+            .unwrap();
+        let pitch = report.pins.iter().find(|p| p.channel == "pitch").unwrap();
+        assert_eq!(dur.status, PinStatus::Effective);
+        assert_eq!(pitch.status, PinStatus::NeedsReview);
+        assert_eq!(
+            pitch.reasons,
+            vec![PinIssueReason::SeamIncompatible(vec![
+                parhelion::seam::SeamIssue::ValueSchemaMismatch {
+                    channel: "pitch".to_owned(),
+                    slot: "pitch_in".to_owned(),
+                    expected: "pitch/v1".to_owned(),
+                    actual: "pitch/other_v9".to_owned(),
+                }
+            ])]
+        );
+        assert!(!report.lowered_durations.is_empty());
+        assert_eq!(
+            ctrl.session.snapshot().track("lead").unwrap().seam.as_ref(),
+            Some(&seam_pinned)
+        );
+    }
+
+    // 3. edit_graph 把图 seam 清空为 None：落 1 边保留 TrackSeam，inspect 返回 Ok(SeamSchemaUnavailable) 不 panic
+    let clear = ctrl
+        .edit_graph(ctrl.session.history_pin(), "lead", vec![Edit::Seam(None)])
+        .unwrap();
+    assert!(clear.changed);
+    {
+        let phonemes = crate::phonetics::probe_from_per_note(&crate::phonetics::kernel_phonemes);
+        let host = ports.host(&ctrl.track_graphs, phonemes);
+        let report = ctrl.session.inspect_pins("lead", &host).unwrap();
+        assert!(!report.track_passed && report.effective_count() == 0);
+        assert!(report.pins.iter().all(|p| matches!(
+            p.reasons.as_slice(),
+            [PinIssueReason::SeamSchemaUnavailable(_)]
+        )));
+    }
+
+    // 线性链上连续三次 undo 逐节点真实回退：最终回到 rev0 且 pins 全 Effective
+    for _ in 0..3 {
+        ctrl.session.undo(ctrl.session.history_pin()).unwrap();
+    }
+    assert_eq!(
+        ctrl.session
+            .snapshot()
+            .track("lead")
+            .unwrap()
+            .generation_graph,
+        Some(ref_a)
+    );
+    assert_eq!(
+        ctrl.session.snapshot().track("lead").unwrap().seam.as_ref(),
+        Some(&seam_pinned)
+    );
+    {
+        let phonemes = crate::phonetics::probe_from_per_note(&crate::phonetics::kernel_phonemes);
+        let host = ports.host(&ctrl.track_graphs, phonemes);
+        let report = ctrl.session.inspect_pins("lead", &host).unwrap();
+        assert!(report.track_passed && report.effective_count() == 2);
+    }
+}

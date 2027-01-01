@@ -79,9 +79,14 @@ impl SessionController {
         target_seam: Option<parhelion::seam::TrackSeam>,
         target_graph: Option<parhelion_app::GenerationGraphRef>,
     ) -> Result<EditOutcome, AppError> {
-        if let Some(seam) = &target_seam
-            && let Some(schema) = self.seam_schema_for_ref(track_id, target_graph)
-        {
+        if let Some(seam) = &target_seam {
+            let schema = self
+                .seam_schema_for_ref(track_id, target_graph)
+                .ok_or_else(|| {
+                    AppError::Rejected(format!(
+                        "轨道 {track_id} 目标图未声明 seam 或图引用无法解析，拒绝绑定接缝"
+                    ))
+                })?;
             let issues = parhelion::seam::check_compatibility(seam, &schema);
             if !issues.is_empty() {
                 return Err(AppError::Rejected(format!(

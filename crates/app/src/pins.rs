@@ -23,7 +23,7 @@ use parhelion::{
         track_notes,
     },
     pitch::Pitch,
-    seam::{self, SeamError, SeamSchema, TrackSeam},
+    seam::{self, SeamError, SeamIssue, SeamSchema, TrackSeam},
     temporal::coord::Coord,
 };
 
@@ -248,6 +248,7 @@ pub enum PinIssueReason {
     ModelProbe(String),
     Unsupported,
     SeamSchemaUnavailable(String),
+    SeamIncompatible(Vec<SeamIssue>),
     SeamChannelUnrouted(String),
     UnknownSeamSource(String),
 }
@@ -969,23 +970,76 @@ fn append_lowered(report: &mut PinCheckReport, lowered: &LoweredPins) {
     }
 }
 
-fn seam_schema_and_routes(
+fn seam_candidate_schema(
     track: &SvsTrack,
     track_seam: &TrackSeam,
     host: &PinHost<'_>,
 ) -> Result<SeamSchema, String> {
-    let schema = host
-        .seam_schema_for
+    host.seam_schema_for
         .and_then(|resolve| resolve(&track.id, track.extras.generation_graph))
         .ok_or_else(|| {
             format!(
                 "轨道 {} 绑定接缝 {}@{}，但宿主无法按该快照的生成图引用解析到 SeamSchema",
                 track.id, track_seam.schema_id, track_seam.schema_version
             )
-        })?;
-    seam::resolve_routes(track_seam, &schema)
-        .map_err(|issues| format!("轨道接缝路由与图 schema 不兼容: {issues:?}"))?;
-    Ok(schema)
+        })
+}
+
+// 全局 schema/id/version 损坏阻断所有受管 channel；空槽名令按名定位歧义同样全局阻断。
+// 其他槽/路由问题只阻断目标槽或所属 channel 匹配的 pin；MissingRequiredSlot 不阻断已有路由，只影响 track_passed。
+fn seam_issue_related_to_channel(issue: &SeamIssue, channel: &str, target: &str) -> bool {
+    match issue {
+        SeamIssue::EmptyTrackSchemaId
+        | SeamIssue::EmptySchemaId
+        | SeamIssue::EmptySlotName
+        | SeamIssue::SchemaIdMismatch { .. }
+        | SeamIssue::SchemaVersionMismatch { .. } => true,
+        SeamIssue::DuplicateSlot(name) | SeamIssue::SlotValueSchemaEmpty(name) => name == target,
+        SeamIssue::EmptyChannelId => channel.is_empty(),
+        SeamIssue::DuplicateChannel(c)
+        | SeamIssue::ChannelValueSchemaEmpty(c)
+        | SeamIssue::UnknownRouteChannel(c)
+        | SeamIssue::DuplicateRouteChannel(c) => c == channel,
+        SeamIssue::DuplicateRouteTarget(t) | SeamIssue::UnknownTargetSlot(t) => t == target,
+        SeamIssue::ValueSchemaMismatch { channel: c, .. } => c == channel,
+        SeamIssue::MissingRequiredSlot(_) => false,
+    }
+}
+
+fn seam_channel_source(
+    track_seam: &TrackSeam,
+    schema: &SeamSchema,
+    all_issues: &[SeamIssue],
+    channel: &str,
+) -> Result<Option<String>, PinIssueReason> {
+    if !track_seam.channels.iter().any(|decl| decl.id == channel) {
+        return Err(PinIssueReason::SeamChannelUnrouted(channel.to_owned()));
+    }
+    let Some((_, target)) = track_seam.routes.iter().find(|(ch, _)| ch == channel) else {
+        return Err(PinIssueReason::SeamChannelUnrouted(channel.to_owned()));
+    };
+    let related: Vec<SeamIssue> = all_issues
+        .iter()
+        .filter(|issue| seam_issue_related_to_channel(issue, channel, target))
+        .cloned()
+        .collect();
+    if !related.is_empty() {
+        return Err(PinIssueReason::SeamIncompatible(related));
+    }
+    seam::resolve_probe_source(track_seam, schema, channel)
+        .map_err(|_| PinIssueReason::SeamChannelUnrouted(channel.to_owned()))
+}
+
+fn describe_seam_rejection(channel: &str, reason: &PinIssueReason) -> String {
+    match reason {
+        PinIssueReason::SeamChannelUnrouted(ch) => {
+            format!("通道 {ch} 未在轨道接缝声明或接线，拒绝操作")
+        }
+        PinIssueReason::SeamIncompatible(issues) => {
+            format!("通道 {channel} 接缝路由不兼容，拒绝操作: {issues:?}")
+        }
+        other => format!("通道 {channel} 接缝来源不可用: {other:?}"),
+    }
 }
 
 struct SeamGroupContext {
@@ -1080,7 +1134,7 @@ fn inspect_seam_pins(
 ) -> PinCheckReport {
     let track_id = &track.id;
     let digest: &BaseDigest<'_> = host.digest;
-    let schema = match seam_schema_and_routes(track, track_seam, host) {
+    let schema = match seam_candidate_schema(track, track_seam, host) {
         Ok(schema) => schema,
         Err(message) => {
             let reason = PinIssueReason::SeamSchemaUnavailable(message);
@@ -1092,6 +1146,7 @@ fn inspect_seam_pins(
             return assemble_pin_report(track_id, staged, Vec::new(), false, 0);
         }
     };
+    let all_issues = seam::check_compatibility(track_seam, &schema);
 
     let notes = track_notes(track);
     let env = SeamSourceEnv {
@@ -1113,9 +1168,9 @@ fn inspect_seam_pins(
         } else if !patch.semantics_implemented(&track.extras) {
             reasons.push(PinIssueReason::Unsupported);
         } else {
-            match seam::resolve_probe_source(track_seam, &schema, &patch.channel) {
-                Err(_) => {
-                    reasons.push(PinIssueReason::SeamChannelUnrouted(patch.channel.clone()));
+            match seam_channel_source(track_seam, &schema, &all_issues, &patch.channel) {
+                Err(reason) => {
+                    reasons.push(reason);
                 }
                 Ok(source) => {
                     let group = seam_group_for(&mut groups, &env, &source, &patch.channel, host);
@@ -1251,7 +1306,8 @@ fn inspect_seam_pins(
         }
     }
 
-    let track_passed = strict_passed && staged.iter().all(|item| item.local_ok);
+    let track_passed =
+        all_issues.is_empty() && strict_passed && staged.iter().all(|item| item.local_ok);
     let mut report = assemble_pin_report(
         track_id,
         staged,
@@ -1528,7 +1584,7 @@ impl SvsSession {
         let mut slots = HashSet::new();
         let mut discards = Vec::new();
         let mut attaches = Vec::new();
-        let mut seam_schemas: HashMap<String, SeamSchema> = HashMap::new();
+        let mut seam_schemas: HashMap<String, (SeamSchema, Vec<SeamIssue>)> = HashMap::new();
         let mut seam_caches: HashMap<String, BTreeMap<Option<String>, SeamGroupContext>> =
             HashMap::new();
 
@@ -1558,18 +1614,19 @@ impl SvsSession {
             let group_probe: Option<&TrackPhonemeProbe> = if let Some(track_seam) =
                 &track.extras.seam
             {
-                let schema = if let Some(schema) = seam_schemas.get(&item.track_id) {
-                    schema
+                let (schema, all_issues) = if let Some(cached) = seam_schemas.get(&item.track_id) {
+                    cached
                 } else {
-                    let schema = seam_schema_and_routes(track, track_seam, host)
+                    let schema = seam_candidate_schema(track, track_seam, host)
                         .map_err(AppError::Rejected)?;
-                    seam_schemas.entry(item.track_id.clone()).or_insert(schema)
+                    let issues = seam::check_compatibility(track_seam, &schema);
+                    seam_schemas
+                        .entry(item.track_id.clone())
+                        .or_insert((schema, issues))
                 };
-                let source =
-                    seam::resolve_probe_source(track_seam, schema, &channel).map_err(|error| {
-                        AppError::Rejected(format!(
-                            "通道 {channel} 未在轨道接缝声明或接线: {error:?}"
-                        ))
+                let source = seam_channel_source(track_seam, schema, all_issues, &channel)
+                    .map_err(|reason| {
+                        AppError::Rejected(describe_seam_rejection(&channel, &reason))
                     })?;
                 let cache = seam_caches.entry(item.track_id.clone()).or_default();
                 let env = SeamSourceEnv {
@@ -1796,19 +1853,17 @@ impl SvsSession {
     ) -> Result<RepatchPlan, AppError> {
         if let Some(track_seam) = &track.extras.seam {
             let schema =
-                seam_schema_and_routes(track, track_seam, host).map_err(AppError::Rejected)?;
+                seam_candidate_schema(track, track_seam, host).map_err(AppError::Rejected)?;
+            let all_issues = seam::check_compatibility(track_seam, &schema);
             let notes = track_notes(track);
             let mut groups: BTreeMap<Option<String>, SeamGroupContext> = BTreeMap::new();
             let mut plan = RepatchPlan::default();
             for (old_id, new_id) in targets {
                 let patch = find_alive_patch(&track.patches, old_id)
                     .ok_or_else(|| AppError::Pin(LifecycleError::PatchNotAlive(old_id.clone())))?;
-                let source = seam::resolve_probe_source(track_seam, &schema, &patch.channel)
-                    .map_err(|error| {
-                        AppError::Rejected(format!(
-                            "通道 {} 接缝来源解析失败，拒绝重适配: {error:?}",
-                            patch.channel
-                        ))
+                let source = seam_channel_source(track_seam, &schema, &all_issues, &patch.channel)
+                    .map_err(|reason| {
+                        AppError::Rejected(describe_seam_rejection(&patch.channel, &reason))
                     })?;
                 let env = SeamSourceEnv {
                     track_seam,

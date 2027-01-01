@@ -99,7 +99,10 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 接缝绑定与来源槽 pin 底料已在应用层与编辑器宿主落地：`SvsSession` 提供 `set_track_seam` / `bind_track_seam` 原子历史窄用例，
 `PinHost` 新增 `seam_schema_for` / `source_phonology` / `source_phonemes` 可选端口（显式来源不 fallback、按来源隔离 probe 与 digest、
 `inspect_pins_at` 按历史 `generation_graph` 解析 schema、多来源 repatch 一次原子提交）；编辑器 `DagSpec` 可选声明 `seam`
-（`editor-core/src/adapter/seam.rs` 可 serde 镜像），工程 JSON v6 的 `SvsExtras` 编解码含 `seam`，`SessionController` 提供 schema 解析与兼容预检绑定封装。
+（`editor-core/src/adapter/seam.rs` 可 serde 镜像），工程 JSON v6 的 `SvsExtras` 编解码含 `seam`。宿主区分表单严格绑定与探索换图：
+`SessionController::bind_track_seam` 要求目标图声明 seam 且 `check_compatibility` 通过才落边；单独 `set_generation_graph`/`edit_graph`/
+`replace_template` 允许在接缝不兼容时保留存量 `TrackSeam`/pin 落 1 条边，`inspect_pins`/`inspect_pins_at` 按单 channel 规则区分全局/局部失配
+（`SeamIncompatible(Vec<SeamIssue>)`、`SeamSchemaUnavailable`、`SeamChannelUnrouted`）返回非致命报告，健康路由仍生效，`upsert_pins` 对失配目标渠道在提交前拒绝。
 
 未完成工作：
 

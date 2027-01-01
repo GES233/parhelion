@@ -22,15 +22,15 @@ Lean NeumeCore 仍是编辑语义真值源。Orchid 系列只提供宿主架构�
 
 | 阶段 | 入口 | 已落地行为 |
 | --- | --- | --- |
-| G1 可编辑图 | `src/adapter/graph.rs` | 模板实例化为独立 `GraphInstance`，增删/替换/重接线经批量 `commit` 在私有副本校验后原子发布 `ChangeSet`，支持 `replay`；草稿不校验，提交校验端口、必填输入、环路等。 |
-| G2 目标执行 | `src/adapter/execution.rs` | `DagSpec::compile` 校验整图并按目标反向裁剪；`Plan::execute` 解析注册表实现执行，共享上游单次计算，失败/取消不发布半成品。 |
-| G3 缓存与两阶段检查 | `src/adapter/execution/runtime.rs` | 依赖传播待查状态，`preview` 允许覆盖短路但不裁决；`render_raw`/`check` 绕过覆盖用 `pin_binding::inspect_aligned` 比对原底料；节点缓存键含声明、实现、资源与实际输入。 |
-| G3.5 / G4 Chimera 走图 | `src/media/pipeline/graph.rs`、`src/media/pipeline/phrase.rs` | 试听、WAV 导出与录制统一经 `run_pipeline` 编译轨道图（八节点拆分音素化、规划、时长手调、时间轴、手势投影、基底音高、音高手调与物理合成）；时长改动复用原始规划。 |
-| G5.1–G5.3 图引用与历史 | `src/adapter/`、会话控制层 | 每声乐轨绑定可选 `(graph_id, revision)`，修改与撤销/分支重访走普通历史边；顶部基底唱法只改当前轨预测节点。 |
-| G5.4 JSON v6 全历史 | `src/project/mod.rs`、`src/project/history.rs`、`parhelion-app` `archive`/`from_archive` | 保存保留窗口内全部分支、checkpoint、游标、原签名手调及所有历史分支引用的图；无原声库可恢复编辑，不重签手调；只读 v6，未发布旧格式不迁移。 |
-| G5.5 依赖核验与隔离 | `src/adapter/dependencies.rs` | 节点 `dependency` 锁定实现与资源摘要，只核验目标依赖且热缓存不能绕过；外部词典按实际文本锁定；「执行依赖」显式换依赖落历史边；上下文变化取消并隔离迟到的渲染结果。 |
-| G5.6 选择性生成归档 | `src/project/generated.rs` | 顶部「生成归档」逐项保留音素序列、基底曲线、时间表与单轨 PCM（内容寻址、独立于缓存），支持离线查看/播放；不充当 pin 证据、不自动重签或自动归档手调底料；f32 位模式内嵌 JSON。 |
-| G5.7 组合验收 | `src/audio/synth/g5_7_tests.rs` | 无头覆盖改词→换预测器→手调→分支重访→移走声库重开→迟到结果隔离，不依赖声卡或线程时序。 |
+| G1 可编辑图 | `crates/editor-core/src/adapter/graph.rs` | 模板实例化为独立 `GraphInstance`，增删/替换/重接线经批量 `commit` 在私有副本校验后原子发布 `ChangeSet`，支持 `replay`；草稿不校验，提交校验端口、必填输入、环路等。 |
+| G2 目标执行 | `crates/editor-core/src/adapter/execution.rs` | `DagSpec::compile` 校验整图并按目标反向裁剪；`Plan::execute` 解析注册表实现执行，共享上游单次计算，失败/取消不发布半成品。 |
+| G3 缓存与两阶段检查 | `crates/editor-core/src/adapter/execution/runtime.rs` | 依赖传播待查状态，`preview` 允许覆盖短路但不裁决；`render_raw`/`check` 绕过覆盖用 `pin_binding::inspect_aligned` 比对原底料；节点缓存键含声明、实现、资源与实际输入。 |
+| G3.5 / G4 Chimera 走图 | `crates/editor-core/src/pipeline/graph.rs`、`crates/editor-core/src/pipeline/phrase.rs` | 试听、WAV 导出与录制统一经 `run_pipeline` 编译轨道图（八节点拆分音素化、规划、时长手调、时间轴、手势投影、基底音高、音高手调与物理合成）；时长改动复用原始规划。 |
+| G5.1–G5.3 图引用与历史 | `crates/editor-core/src/adapter/`、`src/app/controller/graphs.rs` | 每声乐轨绑定可选 `(graph_id, revision)`，修改与撤销/分支重访走普通历史边；顶部基底唱法只改当前轨预测节点。 |
+| G5.4 JSON v6 全历史 | `crates/editor-core/src/project/mod.rs`、`crates/editor-core/src/project/history.rs`、`parhelion-app` `archive`/`from_archive` | 保存保留窗口内全部分支、checkpoint、游标、原签名手调及所有历史分支引用的图；无原声库可恢复编辑，不重签手调；只读 v6，未发布旧格式不迁移。 |
+| G5.5 依赖核验与隔离 | `crates/editor-core/src/adapter/dependencies.rs` | 节点 `dependency` 锁定实现与资源摘要，只核验目标依赖且热缓存不能绕过；外部词典按实际文本锁定；「执行依赖」显式换依赖落历史边；上下文变化取消并隔离迟到的渲染结果。 |
+| G5.6 选择性生成归档 | `crates/editor-core/src/project/generated.rs` | 顶部「生成归档」逐项保留音素序列、基底曲线、时间表与单轨 PCM（内容寻址、独立于缓存），支持离线查看/播放；不充当 pin 证据、不自动重签或自动归档手调底料；f32 位模式内嵌 JSON。 |
+| G5.7 组合验收 | `src/app/g5_7_tests.rs` | 无头覆盖改词→换预测器→手调→分支重访→移走声库重开→迟到结果隔离，不依赖声卡或线程时序。 |
 
 用户操作说明（生成归档、执行依赖等）统一见 [README.md](README.md)。
 

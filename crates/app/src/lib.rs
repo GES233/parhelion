@@ -19,7 +19,7 @@ mod timeline;
 pub use archive::SessionArchive;
 pub use parhelion::editing::workspace::{TimeSig, TimeSigEvent};
 pub use parhelion::pin_lifecycle::GenerationGraphRef;
-pub use parhelion::seam::TrackSeam;
+pub use parhelion::seam::{SeamIssue, TrackSeam};
 pub use timeline::{MeterMap, MeterPosition, TempoMap, TimelineEventChange};
 
 pub use pins::{
