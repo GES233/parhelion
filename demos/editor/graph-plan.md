@@ -53,6 +53,36 @@ Lean NeumeCore 仍是编辑语义真值源。Orchid 系列只提供宿主架构�
   （接缝子集现状记录：Inspector「声库」页签默认展示当前轨道声库与手调交付，正式「为当前轨道启用手调接口」通过 `SessionController::bind_track_seam_template` 在候选图归档上预检，把模板替换与推荐接缝绑定合成 1 条历史边，不新增轨道/音符，旧 revision 保留且一次 undo 恢复；高级接线的草稿绑定走 `SessionController::bind_track_seam`、保留 routes 换图走 `set_generation_graph`。无头指针测试覆盖正式操作不新增 Demo 内容、旧分支/手调签名保留及 UI/API 检查结论一致，但通用节点/端口连线画布 UI 仍未完成，故本项复选框保持未勾选。原「装载接缝演示」已退出日常 UI，`src/app/seam_demo.rs` 的新轨、5 条历史边与 4 个兄弟 revision 仅作为 `demo-harness` 活跃时高级接线中的自动化验收夹具及 Rust 测试 fixture，`tools/seam_play_accept.py` 先断言普通视图无 Demo 再进入夹具。同时已完成五项语义收口：节点级 `verified_identity_for` 与 `commit` 词表依赖同步、宿主类型改名 `GraphBoundarySpec` 与唯一纯校验 `check_track_boundary_binding`、自定义曲线 `ChannelSpecSignature` 防同 id 偷换、宿主 v6 缺 `seam` 键宽容读（向量编解码不变）、演示非破坏可撤销。）
 - [ ] UX 验收覆盖首次选声库并试听、修改后比较、手调冲突处理、历史重访和缺依赖恢复。
 
+### G6 注意事项：pin 挂点、`pin → target` 因果与 UI 探针边界（已确认方向）
+
+后续 pin / probe 落地按这个方向推进；交互示意存档见 [`docs/pin-probe-dag.html`](../docs/pin-probe-dag.html)（纯 HTML + SVG，无外部依赖，可切换两种挂点与失配状态）。
+
+**线型与职责约定**：
+
+- **实线 = 数据流**：即 DAG 端口之间的数据边（`DagEdge`）及外部乐谱输入（`Score` / 速度映射等喂给 `from_request` 口的数据）。执行图内只有纯计算节点与静态参数，不为 pin 摆 `*_pins` 专用算子节点。
+- **`pin → target` 虚线 = 因果**：不是数据输入线、不传数据、不对应任何 DAG 节点或边。它表达「这颗钉在某个宿主上的 pin，因果地作用在 target（图上的**生产者输出端口**，并对该端口的全部扇出下游一致生效）上」。**挂点（pin 依附、用来定底料的对象）与 target（虚线指向的作用输出端口）是两个不同的概念，不要混为一个字段。**
+- **UI 观测探针（tap / observer）= 只读观测**：从输出端口 `(node, port)` 取干预前/后双切面产物（全图渲染后读 `PipelineOutput.inner_port_outputs` / `port_outputs`，或局部调 `evaluate_port` 取 `PortEvaluation { inner, effective, .. }` 只跑到目标子图），交给**用户/扩展自己写的 UI 组件**（代码级按类型注册绘制回调，不绑死 egui）展示，如原始/生效曲线对比、波形、Mel 频谱。探针不改端口值、不进历史、不做 pin 有效性判定，也不需要往图契约或 Lean 里预声明一张 `probes` 表。注意区分 **内核语义 probe**（G2P 音素可表达性探测与模型错误归因）与给用户看的 **UI 观测探针**，二者不是一回事。
+
+**pin 的两种挂点（底料归属）**：
+
+1. **挂在乐谱语义源上（`Score` / `tempo_map`）**：须区分两种形态——① **挂在 `Score` 音符上、渲染时经 `tempo_map` 投影到物理时间**（对应现有 `PinBase::ScoreRegionV1`，修改速度段只重投影时间而不使底料失配）；② **直接以 `tempo_map` 或拍位区间为底料/锚点**（需要时在乐谱语义体系内扩展脱离单 `note_id` 的区间/时间轴锚点表达，不新建平行 pin 体系）。
+2. **挂在上游生成的原始数据通道下**：底料是上游算子产出的 **干预前原始产物（`inner`）**（不局限于 G2P 音素，可以是上游曲线、特征或其他原始输出通道）；上游 `inner` 产出变化即底料失配。其内核真值原型是已落地的 **`PinPayload::ModelOutputV1` / `OutputPin` / `OutputBase`**（`crates/svs/src/output.rs`，配合 `pin_binding`）而非 `PinBase::PhonemeCorrespondenceV1`（后者只含音节结构与 `phonology_digest`，不含物化上游产物值）；后续直接泛化并接入 `OutputPin` 体系，不在宿主侧另造语义。
+
+**核对默认、容差与级联/组合边界**：
+
+- **精确 `base_digest` 比对只是当前工程默认，不是 pitch 本体的专属铁律**。哈希摘要不可逆，天然只能精确相等（省事、无 epsilon 选择、无容差传递性问题）；不要为了「pitch 本体零容忍」在 Lean 或内核里写特殊分支。
+- 若未来需要容差，直接复用内核**底料值比较层**（`OutputPin.feature: Some((reference, tolerance))` + `OutputStageSpec.feature_accept` / `PinBinding.Adapter.accepts(expected, observed)`），绝不对哈希字符串加容差，也不把原始浮点误差写入身份（神经上游须在提取底料前做固定精度规范化量化 + RNG seed 锁定，或保存按音符/区间切片的局部参考值与精确 `Coord` 容差）。`Intervention.realize` 的「非 `matched` 不落地」原则不变。
+- **同层不连坐、跨阶段按因果传播**：同层各 pin 独立检查、独立失配，健康 pin 继续生效（沿用 `Effective` 非致命部分存活）；但若上游端口被健康 pin 改动导致下游节点的 `inner` 原始产出变化，挂在下游原始通道下的 pin 必须按新 `inner` 重新核对并在底料变化时失配（对齐内核 `OutputStageSpec.upstream_blockers` 级联语义）。
+- **未物化/缺模型显式态**：历史预览（`inspect_pins_at`）或缺模型打开工程时，若上游原始通道尚未物化或执行依赖不可用，上游通道 pin 必须显式报告未核验/上游不可用（对齐 `OutputPacket.available == false`），既不静默生效、也不伪装为 `BaseChanged` 误导 repatch。
+- **单端口多干预有序叠加**：当多条因果干预作用于同一生产者输出端口时，执行层按确定顺序串联 `Merge` 链（复用缓存的 `inner_outputs`），`Override` 仅允许作为链首短路上游后接 `Merge`；若同一端口出现非首位 `Override` 冲突，编译期显式拒绝，不静默覆盖。
+
+**与当前实现（`358ebfa` 端口干预 overlay）的关系与 G7 施工检查点**：
+
+- 当前 `delivery`（`{ kind, node, port }`）+ `Plan::compile_intervened` 已经把「外部手调作用于哪个端口、节点本身不感知 pin」解耦落地，执行层已补齐 **`inner` / `effective` 双输出切面**（`Execution.inner_port_outputs` / `port_outputs`、`PortEvaluation`、`PipelineOutput.inner_port_outputs`）与**单端口有序多干预栈**（`PortInterventions::push`）。但宿主 `GraphBoundarySpec` 尚未把 **挂点（底料来源/乐谱锚点）** 与 **target（因果作用输出端口）** 显式分开建模，仍把 `delivery` 绑定到内置三枚举；后续深化时先补这层区分（尤其「挂在 Score、作用在下游端口」时挂点 ≠ target），不要默认挂点即合并点。
+- G7 接入 DiffSinger / 其他声库服务时：① 将 `GraphBoundarySpec` 的 `delivery` 与 `sources` 从 Chimera 内置三通道特化泛化为按 `value_schema` + `PortType` 注册的端口合并器（merger）与底料提取器（extractor），同步承接 P3 自定义标量曲线并支撑「A 声库 foo 接 B 声库 bar」的跨引擎逻辑槽路由；② 若允许 pin 挂在上游生成通道下作底料，宿主按指定历史 `graph_ref` 复现/切片目标端口的 `inner` 原始产物并经规范化后交给内核 `OutputPin` / `pin_binding` 裁决（复用目标子图编译与缓存，不可用显式报告，不用缓存外旧结果冒充）；③ DiffSinger 的典型观测产物（如 Mel spectrum）如需给用户看，走 UI 观测探针「端口双切面 + 用户注册的频谱查看组件」即可，不侵入图拓扑与 pin 生命周期。
+
+每批改动在 `demos/editor` 跑 `cargo fmt --all --check`、`cargo test --offline` 与 `cargo check --no-default-features --offline`。
+
 ### G6 特性 · 工程时间轴：变速、变拍与历史（无头验收已完成，GUI/声卡人工验证待做）
 
 `SvsSession` 已开放 `set_tempo_at_milli_bpm` / `remove_tempo_at`（`set_tempo_milli_bpm` 委托 tick 0）与 `set_time_sig_at_bar` / `remove_time_sig_at_bar` / `set_time_sigs`，全部经 `SvsCommand` 落 `History` 边并沿用内核校验；`TimelineSnapshot.time_sigs` 投影拍号事件，`TempoMap` / `MeterMap` 提供精确 tick↔秒与小节↔tick 映射，`timeline_changes_at` 供历史卡片读取位置与新旧值。编辑器顶栏 BPM 拖动仍写 tick 0（松手一次提交），拍号按钮（显示当前位置拍号）打开时间轴窗口编辑分段速度与小节拍号；标尺/画布网格/小节编号/播放时间码按当前 `MeterMap` 计算；试听、显示曲线与 WAV 导出经 `RenderTempoMap` 使用同一份分段速度映射（试听倍率缩放有效速度，不写工程历史），音符 tick 不随变速/变拍重写。JSON v6 已验证非零 tick 速度、`SetTimeSigs` 与多分支往返一致。
@@ -68,5 +98,3 @@ Lean NeumeCore 仍是编辑语义真值源。Orchid 系列只提供宿主架构�
 - [ ] 先用模拟服务验证资源绑定、按需启动、取消、故障恢复与不同工程间的状态隔离，再选一个授权声库验证真实推理。
 - [ ] 预制图可独立请求分析和合成；逻辑阶段允许在服务内合并执行，不要求中间张量逐个跨进程传输。
 - [ ] 验收：加载默认图、独立分析、手调后合成、换节点、重开工程；缺模型时仍能打开和检查工程，不能静默回退到 Chimera。
-
-每批改动在 `demos/editor` 跑 `cargo fmt --all --check`、`cargo test --offline` 与 `cargo check --no-default-features --offline`。

@@ -342,6 +342,8 @@ pub struct PipelineOutput {
     pub duration_sec: f64,
     /// 本次渲染参与计算的输出端口的生效产物（含已合并的端口干预），供探针直接读取。
     pub port_outputs: std::collections::BTreeMap<(String, String), Value>,
+    /// 本次渲染参与计算的输出端口的干预前原始产物，供上游通道底料核对与双线 UI 探针读取。
+    pub inner_port_outputs: std::collections::BTreeMap<(String, String), Value>,
 }
 
 /// 单调分段线性时间映射（用于把时长覆盖精确作用到规划手势与音素时间轴上，同时锁住音符拍点）。

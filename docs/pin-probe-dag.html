@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>Pin 与 Probe 在 DAG 中的位置（因果虚线 / 数据实线）</title>
+<style>
+  :root {
+    --bg: #14171c;
+    --panel: #1c2129;
+    --border: #323b48;
+    --text: #e8edf4;
+    --muted: #9aa7b8;
+    --pin: #f0a848;
+    --bad: #ef6f6c;
+    --good: #6bd89b;
+    --probe: #38d2e6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 26px 32px;
+    background: var(--bg); color: var(--text);
+    font-family: "Microsoft YaHei", "Segoe UI", "PingFang SC", sans-serif;
+  }
+  .wrap { max-width: 1440px; margin: 0 auto; }
+  h1 { margin: 0 0 8px; font-size: 24px; font-weight: 650; }
+  .sub { margin: 0 0 16px; color: var(--muted); font-size: 14px; line-height: 1.65; }
+  .sub b { color: var(--text); }
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 16px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 11px 16px; margin-bottom: 14px;
+  }
+  .group { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .group-label { font-size: 13px; color: var(--muted); margin-right: 2px; }
+  button {
+    background: #262e3a; color: #cfd8e3; border: 1px solid #3c4756;
+    border-radius: 8px; padding: 7px 12px; font-size: 13px; cursor: pointer; font-family: inherit;
+  }
+  button:hover { border-color: #66778f; color: #fff; }
+  button.on { background: rgba(240,168,72,0.18); border-color: var(--pin); color: var(--pin); }
+  button.ok { background: rgba(107,216,155,0.16); border-color: var(--good); color: var(--good); }
+  button.bad { background: rgba(239,111,108,0.18); border-color: var(--bad); color: var(--bad); }
+  button.probe-on { background: rgba(56,210,230,0.16); border-color: var(--probe); color: var(--probe); }
+  .card {
+    background: #171b22; border: 1px solid var(--border);
+    border-radius: 14px; overflow: hidden;
+  }
+  svg.diagram { display: block; width: 100%; height: auto; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Pin 与 Probe 在 DAG 里的位置：数据实线 · 因果虚线 · 观测点线</h1>
+  <p class="sub">
+    <b>pin 的挂点</b>（底料来源）可以在乐谱语义源（<b>Score</b>，或未来独立的 <b>tempo_map</b> 区间锚点）上，也可以在<b>上游生成的原始数据通道（inner 切面）</b>下；<b>pin → target 虚线只表示因果</b>，指向<b>生产者输出端口</b>（对该端口全部扇出下游一致生效），不是数据边、也不产生 pin 节点。
+    上游通道 pin 对应内核已有的 <b>OutputPin / ModelOutputV1</b> 体系：默认走<b>精确 digest 比对</b>，需要容差时走底料值比较层。
+  </p>
+
+  <div class="toolbar">
+    <div class="group">
+      <span class="group-label">Pin A（挂 Score，经 tempo_map 投影）：</span>
+      <button id="btn-a-ok" onclick="setPinA('ok')">乐谱语义仍对齐 · 生效</button>
+      <button id="btn-a-bad" onclick="setPinA('bad')">乐谱锚点失配 · 不作用</button>
+    </div>
+    <div class="group">
+      <span class="group-label">Pin B（挂 pitch_stage.base inner 切面）：</span>
+      <button id="btn-b-exact" onclick="setPinB('exact')">上游产出未变 · 生效</button>
+      <button id="btn-b-tol" onclick="setPinB('tolerance')">上游产出变化（底料变）· 失配</button>
+    </div>
+    <div class="group">
+      <span class="group-label">Probe 观测端口：</span>
+      <button id="btn-p-base" onclick="setProbe('base')">pitch_stage.base</button>
+      <button id="btn-p-pcm" onclick="setProbe('pcm')">terminal.pcm</button>
+    </div>
+  </div>
+
+  <div class="card">
+  <svg class="diagram" viewBox="0 0 1420 745" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <marker id="m-data" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#7b8ca3" />
+      </marker>
+      <marker id="m-pin" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#f0a848" />
+      </marker>
+      <marker id="m-pin-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#ef6f6c" />
+      </marker>
+      <marker id="m-probe" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#38d2e6" />
+      </marker>
+    </defs>
+
+    <!-- Left score-semantic source zone -->
+    <rect x="14" y="30" width="162" height="336" rx="14" fill="#191e26" stroke="#2f3947" stroke-dasharray="5 4" />
+    <text x="28" y="54" fill="#9aa7b8" font-size="11.5">乐谱语义源（随历史）</text>
+
+    <ellipse cx="95" cy="115" rx="62" ry="29" fill="#252c37" stroke="#7b8ca3" stroke-width="1.8" />
+    <text x="95" y="121" fill="#e8edf4" font-size="15" font-weight="700" text-anchor="middle">Score</text>
+
+    <ellipse cx="95" cy="292" rx="72" ry="29" fill="#252c37" stroke="#7b8ca3" stroke-width="1.8" />
+    <text x="95" y="298" fill="#e8edf4" font-size="14.5" font-weight="700" text-anchor="middle">tempo_map</text>
+
+    <!-- DAG panel -->
+    <rect x="195" y="24" width="935" height="542" rx="14" fill="#181d25" stroke="#323b48" />
+    <text x="214" y="48" fill="#e8edf4" font-size="13.5" font-weight="700">执行图 DAG（方框 = 纯计算节点；内部连线全为数据实线）</text>
+
+    <!-- Pin A 挂签 badge attached to Score / tempo_map -->
+    <rect x="20" y="332" width="150" height="34" rx="7" fill="#2a241b" stroke="#f0a848" id="pinA-badge" />
+    <text x="95" y="353" text-anchor="middle" font-size="10.5" font-weight="700" fill="#f0a848" id="pinA-badge-text">Pin A · Score 挂点</text>
+
+    <!-- Solid data edges -->
+    <!-- Score -> phonemize -->
+    <path d="M157,118 C188,118 198,142 230,142" fill="none" stroke="#7b8ca3" stroke-width="2" marker-end="url(#m-data)" />
+    <text x="177" y="124" fill="#9aa7b8" font-size="10" font-family="Consolas, monospace">score</text>
+    <!-- Score -> duration_predict (arc over phonemize) -->
+    <path d="M124,89 C195,64 405,64 472,120" fill="none" stroke="#7b8ca3" stroke-width="1.8" marker-end="url(#m-data)" />
+    <text x="205" y="69" fill="#9aa7b8" font-size="10" font-family="Consolas, monospace">score</text>
+
+    <!-- phonemize -> duration_predict -->
+    <path d="M360,152 L405,152" fill="none" stroke="#7b8ca3" stroke-width="2" marker-end="url(#m-data)" />
+    <text x="364" y="145" fill="#9aa7b8" font-size="9.5" font-family="Consolas, monospace">phones</text>
+
+    <!-- duration_predict raw -> timeline -->
+    <path d="M545,136 L595,136" fill="none" stroke="#7b8ca3" stroke-width="2" marker-end="url(#m-data)" />
+    <text x="564" y="129" fill="#9aa7b8" font-size="10" font-family="Consolas, monospace">raw</text>
+
+    <!-- duration_predict native -> artic_plan (orthogonal corridor) -->
+    <polyline points="475,184 475,230 730,230 730,334 775,334" fill="none" stroke="#7b8ca3" stroke-width="1.8" marker-end="url(#m-data)" />
+    <text x="483" y="224" fill="#9aa7b8" font-size="10" font-family="Consolas, monospace">native</text>
+
+    <!-- timeline -> pitch_stage and artic_plan -->
+    <path d="M711,118 C740,118 748,102 775,102" fill="none" stroke="#7b8ca3" stroke-width="2" marker-end="url(#m-data)" />
+    <path d="M653,168 C653,252 718,310 775,310" fill="none" stroke="#7b8ca3" stroke-width="1.8" marker-end="url(#m-data)" />
+
+    <!-- pitch_stage base -> vocal_tract_render f0_curve -->
+    <path d="M901,103 C938,103 936,192 970,192" fill="none" stroke="#7b8ca3" stroke-width="2.2" marker-end="url(#m-data)" />
+
+    <!-- artic_plan gestures -> vocal_tract_render -->
+    <path d="M901,322 C938,322 936,222 970,222" fill="none" stroke="#7b8ca3" stroke-width="2" marker-end="url(#m-data)" />
+    <text x="906" y="342" fill="#9aa7b8" font-size="9.5" font-family="Consolas, monospace">gestures</text>
+
+    <!-- Nodes -->
+    <g font-family="Consolas, 'Microsoft YaHei', monospace">
+      <rect x="230" y="120" width="130" height="64" rx="9" fill="#252c37" stroke="#465265" />
+      <text x="243" y="147" fill="#e8edf4" font-size="13" font-weight="700">音素化 G2P</text>
+      <text x="243" y="168" fill="#9aa7b8" font-size="10.5">chimera.phonemize</text>
+      <circle cx="230" cy="142" r="4" fill="#7b8ca3" />
+      <circle cx="360" cy="152" r="4" fill="#7b8ca3" />
+
+      <rect x="405" y="120" width="140" height="64" rx="9" fill="#252c37" stroke="#465265" />
+      <text x="418" y="147" fill="#e8edf4" font-size="13" font-weight="700">原始时长预测</text>
+      <text x="418" y="168" fill="#9aa7b8" font-size="10.5">duration_predict</text>
+      <circle cx="405" cy="152" r="4" fill="#7b8ca3" />
+      <circle cx="472" cy="120" r="4" fill="#7b8ca3" />
+      <circle cx="545" cy="136" r="4" fill="#7b8ca3" />
+      <circle cx="475" cy="184" r="4" fill="#7b8ca3" />
+
+      <rect x="595" y="104" width="116" height="64" rx="9" fill="#252c37" stroke="#465265" />
+      <text x="610" y="131" fill="#e8edf4" font-size="13" font-weight="700">发声时间轴</text>
+      <text x="610" y="152" fill="#9aa7b8" font-size="10.5">timeline</text>
+      <circle cx="595" cy="136" r="4" fill="#7b8ca3" />
+      <circle cx="711" cy="118" r="4" fill="#7b8ca3" />
+
+      <rect x="775" y="72" width="126" height="62" rx="9" fill="#252c37" stroke="#465265" />
+      <text x="789" y="99" fill="#e8edf4" font-size="13" font-weight="700">基底音高</text>
+      <text x="789" y="120" fill="#9aa7b8" font-size="10.5">pitch_stage</text>
+      <circle cx="775" cy="102" r="4" fill="#7b8ca3" />
+      <circle cx="901" cy="103" r="4.5" fill="#252c37" stroke="#d5dee9" stroke-width="1.8" />
+
+      <rect x="775" y="290" width="126" height="62" rx="9" fill="#252c37" stroke="#465265" />
+      <text x="789" y="317" fill="#e8edf4" font-size="13" font-weight="700">声道手势投影</text>
+      <text x="789" y="338" fill="#9aa7b8" font-size="10.5">artic_plan</text>
+      <circle cx="775" cy="310" r="4" fill="#7b8ca3" />
+      <circle cx="775" cy="334" r="4" fill="#7b8ca3" />
+      <circle cx="901" cy="322" r="4" fill="#7b8ca3" />
+
+      <rect x="970" y="175" width="136" height="66" rx="9" fill="#252c37" stroke="#465265" />
+      <text x="983" y="202" fill="#e8edf4" font-size="13" font-weight="700">物理声道合成</text>
+      <text x="983" y="223" fill="#9aa7b8" font-size="10.5">vocal_tract_render</text>
+      <circle cx="970" cy="192" r="4" fill="#7b8ca3" />
+      <circle cx="970" cy="222" r="4" fill="#7b8ca3" />
+      <circle cx="1106" cy="208" r="5" fill="#252c37" stroke="#6bd89b" stroke-width="2.2" />
+      <text x="1088" y="198" fill="#6bd89b" font-size="10" font-family="Consolas, monospace">pcm</text>
+    </g>
+
+    <!-- pcm solid data line to Wave oval -->
+    <path d="M1106,208 L1150,208" stroke="#7b8ca3" stroke-width="2.2" fill="none" marker-end="url(#m-data)" />
+    <ellipse cx="1202" cy="208" rx="48" ry="27" fill="#252c37" stroke="#6bd89b" stroke-width="1.8" />
+    <text x="1202" y="204" text-anchor="middle" fill="#e8edf4" font-size="12.5" font-weight="700">wave</text>
+    <text x="1202" y="220" text-anchor="middle" fill="#9aa7b8" font-size="9.5">音频波形</text>
+
+    <!-- Explanation box in open left-bottom DAG space -->
+    <rect x="214" y="346" width="468" height="148" rx="10" fill="#1d232d" stroke="#344052" />
+    <text x="228" y="368" fill="#e8edf4" font-size="12.5" font-weight="700">挂点 ≠ target · 同一输出端口可有序叠加多条因果干预</text>
+    <text x="228" y="391" fill="#aeb9c8" font-size="11">Pin A 挂 Score（经 tempo_map 投影；改 BPM 不失配）→ target = pitch_stage.base</text>
+    <text x="228" y="413" fill="#aeb9c8" font-size="11">Pin B 挂上游 inner 切面（对应内核 OutputPin）→ target = pitch_stage.base</text>
+    <text x="228" y="438" fill="#f0a848" font-size="11.5" font-weight="600">精确 digest 只是默认 · 容差在 OutputPin / PinBinding 底料值层</text>
+    <text x="228" y="460" fill="#aeb9c8" font-size="11">同层不连坐；跨阶段随上游 effective 变化触发下游 inner 重检</text>
+    <text x="228" y="480" fill="#9aa7b8" font-size="10.5">上游未物化或依赖不可用时显式报 Unavailable，不伪装成 BaseChanged</text>
+
+    <!-- Dynamic pin layers -->
+    <g id="pinA-layer"></g>
+    <g id="pinB-layer"></g>
+    <g id="probe-layer"></g>
+
+    <!-- Right probe viewer box (static frame) -->
+    <rect x="1148" y="296" width="258" height="270" rx="10" fill="#202731" stroke="#38d2e6" id="probe-box" />
+    <g id="probe-content"></g>
+
+    <!-- Bottom legend strip -->
+    <rect x="14" y="586" width="1392" height="144" rx="12" fill="#1b212a" stroke="#323b48" />
+    <text x="32" y="614" fill="#e8edf4" font-size="13" font-weight="700">图例与语义约定</text>
+
+    <line x1="34" y1="640" x2="98" y2="640" stroke="#7b8ca3" stroke-width="2.4" marker-end="url(#m-data)" />
+    <text x="112" y="645" fill="#e8edf4" font-size="13" font-weight="600">实线 = 数据流</text>
+    <text x="112" y="666" fill="#9aa7b8" font-size="11.5">数据沿图端口和边流动（乐谱进节点、raw/native/timeline 传递、pcm 输出）</text>
+
+    <line x1="540" y1="640" x2="604" y2="640" stroke="#f0a848" stroke-width="2.6" stroke-dasharray="9 6" marker-end="url(#m-pin)" />
+    <text x="618" y="645" fill="#f0a848" font-size="13" font-weight="600">pin → target 虚线 = 因果</text>
+    <text x="618" y="666" fill="#9aa7b8" font-size="11.5">钉子钉住底料宿主，虚线指向目标生产者输出端口（有序叠加 Merge，扇出一致）；虚线不传数据</text>
+
+    <line x1="540" y1="700" x2="604" y2="700" stroke="#38d2e6" stroke-width="3" stroke-dasharray="2 6" stroke-linecap="round" marker-end="url(#m-probe)" />
+    <text x="618" y="705" fill="#38d2e6" font-size="13" font-weight="600">tap / probe → UI 点线 = 只读观测</text>
+    <text x="618" y="723" fill="#9aa7b8" font-size="11.5">从端口同时读取 inner（原始）与 effective（生效）双切面给 UI 组件；不改值、不进历史、不裁决 pin</text>
+
+    <text x="34" y="692" fill="#aeb9c8" font-size="11.5">为什么 pin 不画成实线节点？</text>
+    <text x="34" y="712" fill="#9aa7b8" font-size="11.5">把 pin 画成图内节点就会逼图拓扑为它让路（多一个 *_pins 算子）；</text>
+    <text x="34" y="729" fill="#9aa7b8" font-size="11.5">画成「挂在宿主上 + 虚线指向 target」则图只管算子与数据边。</text>
+  </svg>
+  </div>
+</div>
+
+<script>
+  let pinA = 'ok';          // 'ok' | 'bad'
+  let pinB = 'exact';       // 'exact' | 'tolerance'
+  let probe = 'base';       // 'base' | 'pcm'
+
+  function setPinA(v) { pinA = v; render(); }
+  function setPinB(v) { pinB = v; render(); }
+  function setProbe(v) { probe = v; render(); }
+
+  function render() {
+    const btn = (id, cls, text) => {
+      const el = document.getElementById(id);
+      el.className = cls;
+      if (text) el.textContent = text;
+    };
+    btn('btn-a-ok', pinA === 'ok' ? 'on' : '');
+    btn('btn-a-bad', pinA === 'bad' ? 'bad' : '');
+    btn('btn-b-exact', pinB === 'exact' ? 'ok' : '');
+    btn('btn-b-tol', pinB === 'tolerance' ? 'bad' : '');
+    btn('btn-p-base', probe === 'base' ? 'probe-on' : '');
+    btn('btn-p-pcm', probe === 'pcm' ? 'probe-on' : '');
+
+    // Pin A causal dashed lines (hung on Score, projected via tempo_map -> target = pitch_stage.base output port)
+    const aOk = pinA === 'ok';
+    const aColor = aOk ? '#f0a848' : '#ef6f6c';
+    const markerA = aOk ? 'url(#m-pin)' : 'url(#m-pin-bad)';
+    const aTrunkPath = aOk
+      ? 'M62,530 L935,530 L935,146 C935,120 920,108 908,104'
+      : 'M62,530 L935,530 L935,230';
+    const aSvg = `
+      <!-- Score dashed branch -->
+      <path d="M78,143 C36,222 34,430 62,530" fill="none" stroke="${aColor}" stroke-width="2" stroke-dasharray="8 7" opacity="${aOk ? 0.85 : 0.55}" />
+      <line x1="95" y1="321" x2="95" y2="332" stroke="#7b8ca3" stroke-width="1.6" stroke-dasharray="3 3" />
+      <!-- Pin A badge down to bottom trunk -->
+      <path d="M95,366 L95,530" fill="none" stroke="${aColor}" stroke-width="2.4" stroke-dasharray="8 7" opacity="${aOk ? 0.95 : 0.6}" />
+      <!-- Long bottom trunk -->
+      <path d="${aTrunkPath}" fill="none" stroke="${aColor}" stroke-width="2.8" stroke-dasharray="9 7" marker-end="${aOk ? markerA : 'none'}" opacity="${aOk ? 0.95 : 0.55}" />
+      <rect x="470" y="517" width="260" height="26" rx="6" fill="#1a1f28" stroke="${aColor}" stroke-opacity="0.7" />
+      <text x="600" y="535" text-anchor="middle" fill="${aColor}" font-size="12" font-weight="600">pin A → target 虚线（因果：${aOk ? '生效作用' : '失配·不生效'}）</text>
+      ${aOk
+        ? `<circle cx="901" cy="103" r="11" fill="rgba(240,168,72,0.16)" stroke="#f0a848" stroke-width="2" />
+           <text x="942" y="138" fill="#f0a848" font-size="11.5" font-weight="700">pitch_offset → base</text>
+           <text x="942" y="154" fill="#c8b08a" font-size="10">target = 生产者输出端口</text>
+           <text x="942" y="169" fill="#c8b08a" font-size="9.5">（对其所有扇出下游生效）</text>`
+        : `<circle cx="935" cy="230" r="12" fill="#241c1e" stroke="#ef6f6c" stroke-width="2.2" />
+           <line x1="928" y1="223" x2="942" y2="237" stroke="#ef6f6c" stroke-width="2.2" />
+           <line x1="942" y1="223" x2="928" y2="237" stroke="#ef6f6c" stroke-width="2.2" />
+           <text x="948" y="266" fill="#ef6f6c" font-size="11.5" font-weight="600">钉子失配：因果虚线中断</text><text x="948" y="284" fill="#ef6f6c" font-size="11" font-weight="600">不作用 target</text>`}
+    `;
+    document.getElementById('pinA-layer').innerHTML = aSvg;
+
+    // Pin B: hung under upstream raw pitch channel, target = pitch 本体 port (zero tolerance)
+    const bOk = pinB === 'exact';
+    const bColor = bOk ? '#6bd89b' : '#ef6f6c';
+    const bSvg = `
+      <!-- Anchor dot on pitch_stage raw output channel (hanging point) -->
+      <circle cx="901" cy="103" r="7" fill="#1a1f27" stroke="${bColor}" stroke-width="2.6" />
+      <!-- Pin B small tag in corridor below pitch_stage -->
+      <path d="M790,146 L810,128 L876,107" fill="none" stroke="${bColor}" stroke-width="1.4" />
+      <rect x="742" y="146" width="158" height="64" rx="8" fill="#1f2622" stroke="${bColor}" />
+      <text x="752" y="165" fill="${bColor}" font-size="11.5" font-weight="700">Pin B · OutputPin</text>
+      <text x="752" y="183" fill="#c8d2de" font-size="10">核对 base 的 inner 切面</text>
+      <!-- Short causal dashed arrow to pitch 本体 port -->
+      <path d="M876,146 C888,132 896,118 900,111" fill="none" stroke="${bColor}" stroke-width="2.8" stroke-dasharray="5 4" marker-end="${bOk ? 'url(#m-pin)' : 'url(#m-pin-bad)'}" />
+      ${bOk
+        ? `<text x="752" y="202" fill="#6bd89b" font-size="10.5" font-weight="600">底料一致 · 生效</text>`
+        : `<text x="752" y="202" fill="#ef6f6c" font-size="10" font-weight="700">底料变了（失配）· 不生效</text>`}
+    `;
+    document.getElementById('pinB-layer').innerHTML = bSvg;
+
+    // Probe dotted cyan line from selected port to viewer box
+    let probeLine = '';
+    if (probe === 'base') {
+      probeLine = `<path d="M904,99 C948,34 1108,34 1156,318" fill="none" stroke="#38d2e6" stroke-width="2.8" stroke-dasharray="2 6" stroke-linecap="round" marker-end="url(#m-probe)" />
+                   <circle cx="901" cy="103" r="10" fill="none" stroke="#38d2e6" stroke-width="2" stroke-opacity="0.8" />`;
+    } else {
+      probeLine = `<path d="M1112,214 C1136,236 1132,330 1156,348" fill="none" stroke="#38d2e6" stroke-width="2.8" stroke-dasharray="2 6" stroke-linecap="round" marker-end="url(#m-probe)" />
+                   <circle cx="1106" cy="208" r="10" fill="none" stroke="#38d2e6" stroke-width="2" stroke-opacity="0.8" />`;
+    }
+
+    let viewerInner = '';
+    if (probe === 'base') {
+      let basePts = [], effPts = [];
+      for (let i = 0; i <= 56; i++) {
+        const x = 1168 + i * 3.85;
+        const y = 456 - Math.sin(i / 56 * Math.PI * 2) * 22 - 32;
+        basePts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+        let dy = 0;
+        if (aOk) dy += Math.sin(i / 56 * Math.PI * 3) * 16;
+        if (bOk) dy -= 14 * Math.cos(i / 56 * Math.PI * 2);
+        effPts.push(`${x.toFixed(1)},${(y + dy).toFixed(1)}`);
+      }
+      viewerInner = `
+        <text x="1162" y="321" fill="#38d2e6" font-size="12.5" font-weight="700">UI 探针 · 音高曲线查看组件</text>
+        <text x="1162" y="340" fill="#9aa7b8" font-size="10" font-family="Consolas, monospace">evaluate_port("pitch_stage","base")</text>
+        <rect x="1162" y="350" width="230" height="132" rx="6" fill="#151a21" stroke="#2d3847" />
+        <line x1="1162" y1="386" x2="1392" y2="386" stroke="#232d3a" />
+        <line x1="1162" y1="426" x2="1392" y2="426" stroke="#232d3a" />
+        <polyline points="${basePts.join(' ')}" fill="none" stroke="#8a99ad" stroke-width="1.6" stroke-dasharray="4 4" />
+        <polyline points="${effPts.join(' ')}" fill="none" stroke="#f0a848" stroke-width="2.4" />
+        <text x="1162" y="502" fill="#b9c4d2" font-size="10.5">灰虚线=inner 切面 · 橙实线=effective</text>
+        <text x="1162" y="523" fill="#9aa7b8" font-size="10.5">（把端口数据读出来画，不参与 pin 核对）</text>
+        <text x="1162" y="545" fill="#38d2e6" font-size="10.5">只读 · 不进 History</text>
+      `;
+    } else {
+      let wave = [];
+      for (let i = 0; i <= 110; i++) {
+        const t = i / 110;
+        const env = Math.sin(Math.min(1, t * 1.2) * Math.PI);
+        const a = (Math.sin(i * 0.95) * 32 + Math.sin(i * 2.3) * 14) * env;
+        wave.push(`${(1162 + t * 230).toFixed(1)},${(418 + a).toFixed(1)}`);
+      }
+      viewerInner = `
+        <text x="1162" y="321" fill="#38d2e6" font-size="12.5" font-weight="700">UI 探针 · 波形查看组件</text>
+        <text x="1162" y="340" fill="#9aa7b8" font-size="10" font-family="Consolas, monospace">port_outputs[("vocal","pcm")]</text>
+        <rect x="1162" y="350" width="230" height="132" rx="6" fill="#151a21" stroke="#2d3847" />
+        <line x1="1162" y1="418" x2="1392" y2="418" stroke="#232d3a" />
+        <polyline points="${wave.join(' ')}" fill="none" stroke="#38d2e6" stroke-width="1.6" />
+        <text x="1162" y="502" fill="#b9c4d2" font-size="10.5">同一份端口产物 → 换组件即换看法</text>
+        <text x="1162" y="523" fill="#b9c4d2" font-size="10.5">（以后 Mel 频谱也走这里挂组件）</text>
+        <text x="1162" y="545" fill="#38d2e6" font-size="10.5">只读 · 不进 History</text>
+      `;
+    }
+    document.getElementById('probe-layer').innerHTML = probeLine;
+    document.getElementById('probe-content').innerHTML = viewerInner;
+  }
+
+  const params = new URLSearchParams(location.search);
+  if (params.get('a')) pinA = params.get('a');
+  if (params.get('b')) pinB = params.get('b');
+  if (params.get('p')) probe = params.get('p');
+  render();
+</script>
+</body>
+</html>

@@ -606,34 +606,69 @@ fn port_intervention_rejects_bad_targets_keys_and_result_types_explicitly() {
     let graph = diamond();
     let cancel = AtomicBool::new(false);
 
-    let wrong_target = BTreeMap::from([(
+    let wrong_target = PortInterventions::from(BTreeMap::from([(
         ("left".to_owned(), "missing".to_owned()),
         PortIntervention::override_value("k1", curve(5)),
-    )]);
+    )]));
     assert!(
         graph
             .compile_intervened(Target::Terminal, &registry, wrong_target)
             .is_err()
     );
 
-    let wrong_type = BTreeMap::from([(
+    let wrong_type = PortInterventions::from(BTreeMap::from([(
         ("left".to_owned(), "out".to_owned()),
         PortIntervention::override_value("k2", Sample(PortType::Score, 5)),
-    )]);
+    )]));
     assert!(
         graph
             .compile_intervened(Target::Terminal, &registry, wrong_type)
             .is_err()
     );
 
-    let empty_key = BTreeMap::from([(
+    let empty_key = PortInterventions::from(BTreeMap::from([(
         ("left".to_owned(), "out".to_owned()),
         PortIntervention::override_value("", curve(5)),
-    )]);
+    )]));
     assert!(
         graph
             .compile_intervened(Target::Terminal, &registry, empty_key)
             .is_err()
+    );
+
+    let mut merge_then_override = PortInterventions::new();
+    merge_then_override.push(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::merge(
+            "m1",
+            std::sync::Arc::new(|inner: &Sample| Ok(Sample(PortType::PitchCurve, inner.1 + 1))),
+        ),
+    );
+    merge_then_override.push(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::override_value("o2", curve(9)),
+    );
+    assert!(
+        graph
+            .compile_intervened(Target::Terminal, &registry, merge_then_override)
+            .is_err(),
+        "非首位 Override 冲突必须显式拒绝"
+    );
+
+    let mut double_override = PortInterventions::new();
+    double_override.push(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::override_value("o1", curve(8)),
+    );
+    double_override.push(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::override_value("o2", curve(9)),
+    );
+    assert!(
+        graph
+            .compile_intervened(Target::Terminal, &registry, double_override)
+            .is_err(),
+        "重复 Override 冲突必须显式拒绝"
     );
 
     let mut merge_bad_type = PortInterventions::new();
@@ -653,6 +688,10 @@ fn port_intervention_rejects_bad_targets_keys_and_result_types_explicitly() {
         .cached(&SCORE, &cancel, &mut cache);
     assert!(matches!(run.output, Err(Failure::Invalid(_))));
     assert!(run.port_outputs.is_empty(), "失败执行不发布端口产物");
+    assert!(
+        run.inner_port_outputs.is_empty(),
+        "失败执行不发布原始端口产物"
+    );
     assert!(cache.is_empty(), "失败执行不写入缓存");
     assert!(!calls.borrow().contains(&"synth".to_string()));
 }
@@ -673,7 +712,7 @@ fn evaluate_port_reads_target_subgraph_without_running_terminal_synthesis() {
             }),
         ),
     );
-    let (value, ports) = graph
+    let eval = graph
         .evaluate_port(
             ("left", "out"),
             &SCORE,
@@ -683,7 +722,140 @@ fn evaluate_port_reads_target_subgraph_without_running_terminal_synthesis() {
             &AtomicBool::new(false),
         )
         .unwrap();
-    assert_eq!(value, Sample(PortType::PitchCurve, 106));
-    assert_eq!(ports.len(), 2);
+    assert_eq!(eval.effective, Sample(PortType::PitchCurve, 106));
+    assert_eq!(eval.inner, Some(Sample(PortType::PitchCurve, 6)));
+    assert_eq!(eval.port_outputs.len(), 2);
+    assert_eq!(eval.inner_port_outputs.len(), 2);
     assert_eq!(calls.take(), vec!["source", "left"]);
+
+    // 纯 Override 短路时 inner 为 None，effective 为覆盖值且不重跑 left
+    let mut over = PortInterventions::new();
+    over.push(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::override_value("over-1", curve(50)),
+    );
+    over.push(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::merge(
+            "merge-after-over",
+            std::sync::Arc::new(|v: &Sample| Ok(Sample(PortType::PitchCurve, v.1 + 5))),
+        ),
+    );
+    let short_eval = graph
+        .evaluate_port(
+            ("left", "out"),
+            &SCORE,
+            &registry,
+            over,
+            &mut cache,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+    assert_eq!(short_eval.effective, Sample(PortType::PitchCurve, 55));
+    assert_eq!(short_eval.inner, None);
+    assert!(calls.take().is_empty());
+}
+
+#[test]
+fn ordered_multi_merge_stack_preserves_inner_and_reuses_cache() {
+    use std::sync::Arc;
+
+    let calls = Calls::default();
+    let registry = registry(&calls);
+    let graph = diamond();
+    let cancel = AtomicBool::new(false);
+    let mut cache = Cache::new();
+    graph
+        .compile(Target::Terminal, &registry)
+        .unwrap()
+        .cached(&SCORE, &cancel, &mut cache);
+    assert_eq!(calls.take(), vec!["source", "left", "right", "synth"]);
+
+    // (6 + 10) * 2 = 32
+    let mut stack_ab = PortInterventions::new();
+    stack_ab.push(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::merge(
+            "add10",
+            Arc::new(|v: &Sample| Ok(Sample(PortType::PitchCurve, v.1 + 10))),
+        ),
+    );
+    stack_ab.push(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::merge(
+            "mul2",
+            Arc::new(|v: &Sample| Ok(Sample(PortType::PitchCurve, v.1 * 2))),
+        ),
+    );
+    let plan_ab = graph
+        .compile_intervened(Target::Terminal, &registry, stack_ab)
+        .unwrap();
+    let run_ab = plan_ab.cached(&SCORE, &cancel, &mut cache);
+    assert_eq!(run_ab.output, Ok(Sample(PortType::Waveform, 36)));
+    assert_eq!(run_ab.invoked, vec!["synth".to_owned()]);
+    assert_eq!(
+        run_ab
+            .inner_port_outputs
+            .get(&("left".to_owned(), "out".to_owned())),
+        Some(&Sample(PortType::PitchCurve, 6)),
+        "inner 切面始终保留干预前原始产物"
+    );
+    assert_eq!(
+        run_ab
+            .port_outputs
+            .get(&("left".to_owned(), "out".to_owned())),
+        Some(&Sample(PortType::PitchCurve, 32)),
+        "effective 切面为有序叠加结果"
+    );
+
+    // 命中 effective 缓存时也完整返回 inner 与 effective 双切面
+    let run_ab_hit = plan_ab.cached(&SCORE, &cancel, &mut cache);
+    assert!(run_ab_hit.invoked.is_empty());
+    assert_eq!(
+        run_ab_hit
+            .inner_port_outputs
+            .get(&("left".to_owned(), "out".to_owned())),
+        Some(&Sample(PortType::PitchCurve, 6))
+    );
+    assert_eq!(
+        run_ab_hit
+            .port_outputs
+            .get(&("left".to_owned(), "out".to_owned())),
+        Some(&Sample(PortType::PitchCurve, 32))
+    );
+
+    // 调换顺序：(6 * 2) + 10 = 22，不同顺序命中不同 key、不重跑 left
+    let mut stack_ba = PortInterventions::new();
+    stack_ba.push(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::merge(
+            "mul2",
+            Arc::new(|v: &Sample| Ok(Sample(PortType::PitchCurve, v.1 * 2))),
+        ),
+    );
+    stack_ba.push(
+        ("left".to_owned(), "out".to_owned()),
+        PortIntervention::merge(
+            "add10",
+            Arc::new(|v: &Sample| Ok(Sample(PortType::PitchCurve, v.1 + 10))),
+        ),
+    );
+    let run_ba = graph
+        .compile_intervened(Target::Terminal, &registry, stack_ba)
+        .unwrap()
+        .cached(&SCORE, &cancel, &mut cache);
+    assert_eq!(run_ba.output, Ok(Sample(PortType::Waveform, 26)));
+    assert_eq!(run_ba.invoked, vec!["synth".to_owned()]);
+    assert_eq!(
+        run_ba
+            .inner_port_outputs
+            .get(&("left".to_owned(), "out".to_owned())),
+        Some(&Sample(PortType::PitchCurve, 6))
+    );
+    assert_eq!(
+        run_ba
+            .port_outputs
+            .get(&("left".to_owned(), "out".to_owned())),
+        Some(&Sample(PortType::PitchCurve, 22))
+    );
 }

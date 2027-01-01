@@ -192,6 +192,7 @@ pub fn run_pipeline_with_adapters(
     let completed = plan.stages().map(str::to_owned).collect();
     let execution = plan.cached(&score, cancel, &mut cache.entries);
     let port_outputs = execution.port_outputs.clone();
+    let inner_port_outputs = execution.inner_port_outputs.clone();
     let output = execution.output.map_err(|error| match error {
         Failure::Cancelled => "渲染已取消".to_owned(),
         Failure::Invalid(reason) => reason,
@@ -224,6 +225,7 @@ pub fn run_pipeline_with_adapters(
         cache,
         duration_sec,
         port_outputs,
+        inner_port_outputs,
     })
 }
 

@@ -1118,6 +1118,17 @@ fn seam_delivery_controls_pcm_and_distinguishes_effective_from_delivered() {
     let pitch_out = run_pipeline(&pitch_job, base.cache.clone(), &cancel).unwrap();
     assert_eq!(pitch_out.invoked, vec!["vocal_tract_render".to_owned()]);
     assert_ne!(pitch_out.samples, base.samples);
+    let pitch_port = ("pitch_stage".to_owned(), "base".to_owned());
+    assert!(
+        pitch_out.inner_port_outputs.contains_key(&pitch_port)
+            && pitch_out.inner_port_outputs.get(&pitch_port)
+                == base.inner_port_outputs.get(&pitch_port),
+        "端口干预后 inner 切面仍保留未干预的原始基底曲线"
+    );
+    assert!(
+        pitch_out.port_outputs.get(&pitch_port) != base.port_outputs.get(&pitch_port),
+        "端口干预后 effective 切面反映合并后的生效音高曲线"
+    );
 
     // 2. 时长交付投影 -> 端口合并作用于 duration_predict.raw 输出并改变 PCM；duration_predict 本身不重跑
     let mut dur_only_seam = track_seam.clone();
