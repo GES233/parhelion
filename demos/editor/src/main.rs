@@ -75,6 +75,7 @@ pub enum BottomLane {
 pub enum InspectorTab {
     Props,
     Receipt,
+    Seam,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

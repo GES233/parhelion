@@ -3,3 +3,4 @@
 pub(crate) mod history_actions;
 pub(crate) mod note_actions;
 pub(crate) mod pin_actions;
+pub(crate) mod seam_actions;

@@ -10,6 +10,7 @@ pub(crate) mod files;
 pub(crate) mod playback;
 pub(crate) mod projections;
 pub(crate) mod scenes;
+pub(crate) mod seam_form;
 pub(crate) mod selection;
 pub(crate) mod state;
 
@@ -21,5 +22,7 @@ mod project_switch_tests;
 mod seam_binding_tests;
 #[cfg(test)]
 mod seam_delivery_tests;
+#[cfg(test)]
+mod seam_form_tests;
 #[cfg(test)]
 mod seam_source_tests;

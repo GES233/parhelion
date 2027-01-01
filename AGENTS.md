@@ -105,6 +105,7 @@ lake exe neume_core --emit-vectors D:/CodeRepo/Qy/parhelion/conformance/vectors/
 （`SeamIncompatible(Vec<SeamIssue>)`、`SeamSchemaUnavailable`、`SeamChannelUnrouted`）返回非致命报告，健康路由仍生效，`upsert_pins` 对失配目标渠道在提交前拒绝。
 S1 已落地：图槽位可选宿主扩展 `delivery`（不进内核）驱动内置手调桶经 `project_seam_delivery` 送入 Chimera DAG 消费节点并改变 PCM（`NoDeliveryTarget` 时即使 `Effective` 也不注入），共享单渠道解析公开为 `parhelion_app::resolve_seam_channel_source`；投影缓存 key 纳入图引用与解析出的 seam schema 并在失效时联动 `curves`/`receipt`；打开工程改为在 `refresh_caches` 前先装好图档案。
 S2 已落地：`chimera.phonemize` 节点支持自包含纯数据参数 `mandarin_overlay`（`ExtraValue::Text` TSV，full+builtin+该参数且不叠环境词典，节点 DAG G2P 与来源 probe 共用 `g2p_track_with_lexicon` 与内容哈希缓存词表），窄化 `phonology_digest_for_node` 只含词表内容哈希与 G2P 版本戳；宿主 `SeamSchemaSpec.sources`（`SeamSourceSpec { name, node, port }`）绑定逻辑来源到 `Phonemes` 端口；`PinHost.source_phonology`/`source_phonemes` 回调新增 `Option<GenerationGraphRef>` 参数，`Editor::pin_host` 按传入 `graph_ref` 解析对应图 revision 的来源节点词表与 probe（历史 `inspect_pins_at` 不串源）。
+S3 已落地：Inspector 第三个「接缝」页签（`InspectorTab::Seam`）提供本地 `SeamPanelDraft` 表单（改 routes/目标图不落 History）、原子绑定（`bind_track_seam` 严格预检失败保留草稿）、仅换图探索（`set_generation_graph` 保留已提交 routes，支持先换图再修线两步）、解绑接缝、陈旧草稿保护（`user_edited` + `opened_pin` 防偷换游标，按钮点击走 `StaleHistory` 拒绝）与历史预览只读；`GraphArchive::revision_refs` 供目标图枚举；自动化 hit rect（`seam_*`）与 `debug_ui_state.seam` / `model` 扩展字段回读已由无头指针测试覆盖。
 
 未完成工作：
 

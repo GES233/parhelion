@@ -1,6 +1,6 @@
 # Studio 双 DAG 计划
 
-状态：G1–G5.7 已完成无头验收（接入 Chimera 八节点图）；G6 部分进行中，G7 未开始。GUI 与声卡人工验证仍待做。生成图内容归编辑器，轨道引用的历史语义由 NeumeCore 定义。
+状态：G1–G5.7 已完成无头验收（接入 Chimera 八节点图）；G6 部分进行中，G7 未开始。GUI 与声卡人工验证仍待做。生成图内容归编辑器，轨道引用的历史语义由 NeumeCore 定义。接缝宿主机制已部分落地：图槽位 `delivery` 驱动内置手调送入 Chimera 消费节点，`mandarin_overlay` 节点词表参数与 `sources` 来源端口映射支持按图 revision 隔离的来源 probe/digest（详见 `docs/application.md` 接缝小节）。
 
 目标：选声库即用默认图；创作者能在工程里改图、重访修改前后的版本，并知道哪些手调需要复核。DiffSinger 是第二个使用者，不是图协议本身。
 
@@ -50,6 +50,7 @@ Lean NeumeCore 仍是编辑语义真值源。Orchid 系列只提供宿主架构�
   G1 `Edit::Parameter` → `edit_graph` 一次提交并预检参数 schema；顶栏声道体格与基底唱法都走图历史。G2P 作为
   `chimera.phonemize` 独立 Step，词表/上下文消歧与 pin probe 由同一 Chimera 实现提供，见 `docs/g2p-dag-step-plan.md`。）
 - [ ] 所有图写入走 G1，不另写连线规则；UI 与无头 API 完成相同替换得到相同图和检查结论，拖动布局不触发推理，无效连线不破坏可用版本。
+  （接缝子集现状记录：Inspector「接缝」页签的原子绑定走 `SessionController::bind_track_seam`、仅换图走 `set_generation_graph`；无头测试已覆盖部分场景下 UI 本地草稿经指针点击绑定后与无头 `SessionController` API 得到相同绑定结果与接缝检查/交付结论，但通用节点/端口连线画布 UI 仍未完成，故本项复选框保持未勾选。）
 - [ ] UX 验收覆盖首次选声库并试听、修改后比较、手调冲突处理、历史重访和缺依赖恢复。
 
 ### G6 特性 · 工程时间轴：变速、变拍与历史（无头验收已完成，GUI/声卡人工验证待做）

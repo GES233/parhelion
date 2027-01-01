@@ -165,6 +165,30 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   槽位无 `delivery`（`NoDeliveryTarget`）时即使 pin `Effective` 也不注入图。普通 `seam=None` 轨道仍按 `job_for_track` 交付全部 `lowered_*`。
   自定义曲线 `ValuePoints` 本轮仍只画线，除非未来接入真实消费节点。
 
+### 接缝与图接口（Inspector 第三个页签）
+
+- 右侧 Inspector 第三个页签「接缝」（`InspectorTab::Seam`，hit key `inspector_tab_seam`；前两个键 `inspector_tab_props`、
+  `inspector_tab_receipt` 不变，三个页签等宽且 Receipt 角标按 `r.right()` 定位）展示已提交 `TrackSeam` 的 `schema_id@version`、
+  当前图引用、图声明的 `DagSpec.seam`、`check_compatibility` 问题数与前 5 条中文原因，以及各渠道图交付状态
+  （`Delivered` 已送入图节点 / `NoDeliveryTarget` 图槽未配置交付 · 手调保留 / `Incompatible` 接缝失配 · 未送入）。
+- 表单按钮 hit key 一览（所有按钮 `ui_hit_rects` 均登记）：
+  - `seam_apply_bind`「原子绑定」：走 `SessionController::bind_track_seam` 严格预检（目标图须声明 seam、`check_compatibility` 为空、
+    delivery 槽 channel 匹配）；成功落 1 条边（或无变化不落边）并同步草稿；失败返回 Err、0 边，**保留草稿里选错的 routes 与 `user_edited`**，可继续改路由再点。
+  - `seam_switch_graph`「仅换图」：走 `SvsSession::set_generation_graph` 只改图引用，落 1 条边，保留已提交 `TrackSeam`/`routes` 与 pin，
+    不带入草稿未提交的 route 修改。典型两步流：先改目标图「仅换图」探索 → 在仍兼容当前游标的草稿里修 routes → 再点「原子绑定」落第二条边。
+  - `seam_unbind`「解绑接缝」：走 `SvsSession::set_track_seam(..., None)` 清空已提交接缝（图引用不动，可撤销；仅当前已绑定接缝时可用）。
+  - `seam_target_graph_cycle`：在 `None`（未绑定默认，解析到档案 revision 0）与当前轨图档案 `revision_refs()`（按 revision 升序）之间循环目标图引用；
+    `seam_form_from_target`「按目标图生成接线草稿」：按目标图 `seam_spec` 重建本地 `schema_id`/`channels`/`routes`（目标图无 seam 时不动草稿并提示）。
+  - `seam_route_cycle:<channel>`：把该 channel 在「未接线 + 目标图全部输入槽」之间循环（只改本地草稿 routes，不改已声明 `ChannelDecl.value_schema`）。
+  - `seam_form_reset`「从当前重载草稿」：仅在草稿陈旧横幅出现，按当前游标与已提交状态强制重建草稿。
+- **本地草稿纪律**：改下拉/按钮只改 `PanelState.seam`（`SeamPanelDraft`），不立即写 History。`user_edited == false` 时外部游标移动会自动同步草稿；
+  一旦用户手改（`user_edited == true`）后游标被外部 undo/编辑改变，显示「历史已变化 · 表单草稿已保留」横幅，不偷换 `opened_pin`，
+  此时点提交传 `draft.opened_pin` 被 `StaleHistory` 拒绝（0 边），须点「从当前重载草稿」显式重载。
+  `preview_node` 非空时接缝页签仍可查看状态，但顶部显示「历史预览中 · 只读」，表单与提交按钮全部禁用且不执行写入。
+- **自动化回读**：`debug_ui_state` 顶层新增 `"seam"`（`committed`、`graph_seam`、`target_graph_ref`、`compatibility_issue_count`、
+  `delivery` 状态名映射、`draft` 含 `opened_pin`/`user_edited`/`stale`/`routes`、`form_buttons_visible`）；`model.tracks[*]` 补
+  `generation_graph` 与 `seam` 布尔，`model.tracks[*].pins[*]` 补 `channel` 与 `status`（`Effective`/`NeedsReview`/`Inapplicable`/`Paused`）。
+
 ## 快捷键
 
 `V` 选择、`B` 手绘音高、`S` 拆分工具（点选切点，不与轨道独奏冲突）、`M` 合并相邻音符、

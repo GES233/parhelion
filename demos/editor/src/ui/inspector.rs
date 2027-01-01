@@ -281,13 +281,13 @@ impl Editor {
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
                     ui.set_width(content_width);
-                    if self.preview_node.is_some() {
-                        self.draw_preview_snapshot_content(ui, ctx);
-                    } else {
-                        match self.panels.inspector_tab {
-                            InspectorTab::Props => self.draw_props_content(ui, ctx),
-                            InspectorTab::Receipt => self.draw_receipt_content(ui, ctx),
+                    match (self.panels.inspector_tab, self.preview_node.is_some()) {
+                        (InspectorTab::Seam, _) => self.draw_seam_content(ui, ctx),
+                        (InspectorTab::Props | InspectorTab::Receipt, true) => {
+                            self.draw_preview_snapshot_content(ui, ctx);
                         }
+                        (InspectorTab::Props, false) => self.draw_props_content(ui, ctx),
+                        (InspectorTab::Receipt, false) => self.draw_receipt_content(ui, ctx),
                     }
                 });
             });
@@ -455,39 +455,37 @@ impl Editor {
             })
             .unwrap_or(0);
 
-        let tab_w = (rect.width() / 2.0).floor();
-        for (i, (tab, title)) in [
-            (InspectorTab::Props, "音符属性".to_owned()),
-            (InspectorTab::Receipt, "手调对账".to_owned()),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let r = Rect::from_min_size(
-                Pos2::new(rect.left() + tab_w * i as f32, rect.top()),
-                Vec2::new(tab_w, rect.height()),
-            );
+        let tab_w = (rect.width() / 3.0).floor();
+        let tabs = [
+            (InspectorTab::Props, "音符属性", "inspector_tab_props"),
+            (InspectorTab::Receipt, "手调对账", "inspector_tab_receipt"),
+            (InspectorTab::Seam, "接缝", "inspector_tab_seam"),
+        ];
+        let tab_count = tabs.len();
+        for (i, (tab, title, key)) in tabs.into_iter().enumerate() {
+            let right = if i + 1 == tab_count {
+                rect.right()
+            } else {
+                rect.left() + tab_w * (i + 1) as f32
+            };
+            let left = rect.left() + tab_w * i as f32;
+            let r =
+                Rect::from_min_max(Pos2::new(left, rect.top()), Pos2::new(right, rect.bottom()));
             let active = self.panels.inspector_tab == tab;
             let resp = ui.interact(r, ui.id().with(("inspector_tab", i)), Sense::click());
-            let key = if tab == InspectorTab::Props {
-                "inspector_tab_props"
-            } else {
-                "inspector_tab_receipt"
-            };
             self.ui_hit_rects.insert(key.to_owned(), r);
             if resp.clicked() {
                 self.panels.inspector_tab = tab;
             }
-            ui.painter().text(
+            let has_badge = tab == InspectorTab::Receipt && non_effective > 0;
+            let badge_center_x = r.right() - 15.0;
+            let text_center_pos = if has_badge {
+                Pos2::new((r.left() + (badge_center_x - 10.0)) * 0.5, r.center().y)
+            } else {
                 r.center()
-                    + Vec2::new(
-                        if tab == InspectorTab::Receipt && non_effective > 0 {
-                            -10.0
-                        } else {
-                            0.0
-                        },
-                        0.0,
-                    ),
+            };
+            ui.painter().text(
+                text_center_pos,
                 Align2::CENTER_CENTER,
                 title,
                 if active {
@@ -497,9 +495,9 @@ impl Editor {
                 },
                 if active { TEXT_PRIMARY } else { TEXT_SECONDARY },
             );
-            if tab == InspectorTab::Receipt && non_effective > 0 {
+            if has_badge {
                 let badge = Rect::from_center_size(
-                    r.center() + Vec2::new(36.0, 0.0),
+                    Pos2::new(badge_center_x, r.center().y),
                     Vec2::new(20.0, 17.0),
                 );
                 ui.painter().rect_filled(badge, cr(8.0), CORAL_BG);
@@ -534,6 +532,7 @@ mod footer;
 mod item;
 mod properties;
 mod receipt;
+mod seam;
 
 fn now_elapsed(editor: &Editor, _ctx: &egui::Context, started_at: f64) -> f64 {
     editor.now_seconds() - started_at

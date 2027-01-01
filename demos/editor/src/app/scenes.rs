@@ -19,6 +19,7 @@ impl EditorApp {
         self.view.view_start_tick = 0.0;
         self.view.auto_fit_view = true;
         self.cache = ProjectionCache::new();
+        self.panels.seam = SeamPanelDraft::default();
     }
 
     pub fn load_scene(&mut self, scene: DemoScene) {

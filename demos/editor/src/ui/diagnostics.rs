@@ -2,6 +2,15 @@
 
 use crate::*;
 
+fn pin_status_str(status: parhelion_app::PinStatus) -> &'static str {
+    match status {
+        parhelion_app::PinStatus::Effective => "Effective",
+        parhelion_app::PinStatus::NeedsReview => "NeedsReview",
+        parhelion_app::PinStatus::Inapplicable => "Inapplicable",
+        parhelion_app::PinStatus::Paused => "Paused",
+    }
+}
+
 fn pin_model_json(pin: &parhelion_app::PinView) -> Option<serde_json::Value> {
     let (kind, duration) = match pin.kind {
         parhelion_app::PinKind::PitchOffset
@@ -22,6 +31,8 @@ fn pin_model_json(pin: &parhelion_app::PinView) -> Option<serde_json::Value> {
     Some(serde_json::json!({
         "note_id": pin.note_id,
         "kind": kind,
+        "channel": pin.channel,
+        "status": pin_status_str(pin.status),
         "points": pin
             .points
             .iter()
@@ -65,6 +76,8 @@ fn session_model_json(
             serde_json::json!({
                 "id": track.id,
                 "name": track.name,
+                "generation_graph": track.generation_graph.map(|r| (r.graph_id, r.revision)),
+                "seam": track.seam.is_some(),
                 "notes": notes,
                 "pins": pins,
             })
@@ -129,6 +142,71 @@ impl Editor {
             Ok(loaded) => (Some(session_model_json(&loaded.session, &host)), None),
             Err(error) => (None, Some(error)),
         };
+        let seam_track = snap.track(&self.editing.track);
+        let committed_ts = seam_track.and_then(|t| t.seam.as_ref());
+        let seam_spec = seam_track.and_then(|track| {
+            crate::app::controller::graphs::resolve_seam_spec_in(
+                &self.controller.track_graphs,
+                &track.id,
+                track.generation_graph,
+            )
+            .cloned()
+        });
+        let graph_seam_json = seam_spec
+            .as_ref()
+            .map(|spec| serde_json::json!({ "id": &spec.id, "version": spec.version }));
+        let (compatibility_count, delivery) = match (committed_ts, &seam_spec) {
+            (Some(ts), Some(spec)) => {
+                let issues = parhelion::seam::check_compatibility(ts, &spec.to_kernel());
+                let projection = crate::adapter::project_seam_delivery(ts, spec, &check);
+                let mut map = std::collections::BTreeMap::new();
+                for (channel, status) in &projection.channels {
+                    let label = match status {
+                        crate::adapter::SeamChannelDelivery::Delivered => "Delivered",
+                        crate::adapter::SeamChannelDelivery::NoDeliveryTarget => "NoDeliveryTarget",
+                        crate::adapter::SeamChannelDelivery::Incompatible => "Incompatible",
+                    };
+                    map.insert(channel.clone(), label);
+                }
+                (issues.len(), map)
+            }
+            _ => (0, std::collections::BTreeMap::new()),
+        };
+        let committed_json = committed_ts.map(|s| {
+            serde_json::json!({
+                "schema_id": &s.schema_id,
+                "schema_version": s.schema_version,
+                "channels": s.channels.iter().map(|c| serde_json::json!({
+                    "id": &c.id,
+                    "value_schema": &c.value_schema,
+                })).collect::<Vec<_>>(),
+                "routes": &s.routes,
+            })
+        });
+        let draft = &self.panels.seam;
+        let draft_stale =
+            draft.user_edited && draft.opened_pin != self.controller.session.history_pin();
+        let draft_json = serde_json::json!({
+            "initialized": draft.initialized,
+            "opened_pin": draft.opened_pin.value(),
+            "user_edited": draft.user_edited,
+            "stale": draft_stale,
+            "target_graph": draft.target_graph.map(|r| (r.graph_id, r.revision)),
+            "schema_id": &draft.seam.schema_id,
+            "schema_version": draft.seam.schema_version,
+            "routes": &draft.seam.routes,
+        });
+        let seam_json = serde_json::json!({
+            "track_id": &self.editing.track,
+            "committed": committed_json,
+            "target_graph_ref": draft.target_graph.map(|r| (r.graph_id, r.revision)),
+            "graph_seam": graph_seam_json,
+            "compatibility_issue_count": compatibility_count,
+            "delivery": delivery,
+            "draft": draft_json,
+            "form_buttons_visible": self.ui_hit_rects.contains_key("seam_apply_bind"),
+        });
+
         let mut out = serde_json::json!({
             "project_path": self.files.project_path,
             "model": session_model_json(&self.controller.session, &host),
@@ -178,6 +256,7 @@ impl Editor {
             "has_rendered_audio": self.playback.player.has_rendered_audio(),
         });
         if let Some(obj) = out.as_object_mut() {
+            obj.insert("seam".to_owned(), seam_json);
             obj.insert("bpm_milli".to_owned(), self.project_bpm_milli().into());
             obj.insert(
                 "solo_tracks".to_owned(),

@@ -141,6 +141,16 @@ impl GraphArchive {
         &self.instances[self.saved.current as usize]
     }
 
+    /// 全部已持久化图 revision 引用（按 revision 升序确定顺序）。
+    pub fn revision_refs(&self) -> Vec<GenerationGraphRef> {
+        (0..self.instances.len())
+            .map(|index| GenerationGraphRef {
+                graph_id: self.saved.graph_id,
+                revision: index as u64,
+            })
+            .collect()
+    }
+
     fn instance(&self, revision: u64) -> Result<&GraphInstance, String> {
         usize::try_from(revision)
             .ok()

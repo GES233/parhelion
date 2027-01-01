@@ -1,6 +1,7 @@
 use crate::app::curve_channels::ScalarCurveMeta;
 use crate::*;
 use parhelion::temporal::coord::Coord;
+use parhelion_app::GenerationGraphRef;
 
 pub(crate) struct TrackDialog {
     pub(crate) pin: HistoryPin,
@@ -226,6 +227,29 @@ impl Default for TimelinePanelDraft {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SeamPanelDraft {
+    pub initialized: bool,
+    pub track_id: String,
+    pub opened_pin: HistoryPin,
+    pub target_graph: Option<GenerationGraphRef>,
+    pub seam: parhelion::seam::TrackSeam,
+    pub user_edited: bool,
+}
+
+impl Default for SeamPanelDraft {
+    fn default() -> Self {
+        Self {
+            initialized: false,
+            track_id: String::new(),
+            opened_pin: HistoryPin::new(0),
+            target_graph: None,
+            seam: parhelion::seam::TrackSeam::default(),
+            user_edited: false,
+        }
+    }
+}
+
 pub(crate) struct PanelState {
     pub tool: ToolMode,
     pub bottom_lane: BottomLane,
@@ -236,6 +260,7 @@ pub(crate) struct PanelState {
     pub phoneme_ipa_mode: bool,
     pub history_open: bool,
     pub timeline: TimelinePanelDraft,
+    pub seam: SeamPanelDraft,
 }
 
 impl PanelState {
@@ -254,6 +279,7 @@ impl PanelState {
             phoneme_ipa_mode: false,
             history_open: false,
             timeline: TimelinePanelDraft::default(),
+            seam: SeamPanelDraft::default(),
         }
     }
 }
