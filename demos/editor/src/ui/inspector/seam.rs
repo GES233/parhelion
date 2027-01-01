@@ -18,9 +18,18 @@ fn graph_ref_text(reference: Option<GenerationGraphRef>) -> String {
 
 fn delivery_style(status: &SeamChannelDelivery) -> (&'static str, Color32) {
     match status {
-        SeamChannelDelivery::Delivered => ("已送入图端口", GOOD_GREEN),
-        SeamChannelDelivery::NoDeliveryTarget => ("图槽未配置交付 · 手调保留", SAND),
-        SeamChannelDelivery::Incompatible => ("接缝失配 · 未送入", CORAL),
+        SeamChannelDelivery::Delivered => ("参与试听", GOOD_GREEN),
+        SeamChannelDelivery::NoDeliveryTarget => ("已保留 · 当前模板未使用", SAND),
+        SeamChannelDelivery::Incompatible => ("连接待修复 · 未参与试听", CORAL),
+    }
+}
+
+fn channel_label(channel: &str) -> &str {
+    match channel {
+        "pitch_offset" => "音高偏移",
+        "pitch" => "音高",
+        "duration" => "音素时长",
+        other => other,
     }
 }
 
@@ -107,29 +116,49 @@ impl Editor {
             channel_rows.push((decl.id.clone(), target));
         }
 
+        let track_name = crate::track_display_name(&viewed, &self.editing.track);
+        let provider_name = self
+            .controller
+            .adapter_for_track(&self.editing.track)
+            .map(|adapter| adapter.display_name())
+            .unwrap_or("Chimera 物理建模声道");
         well_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                if draw_seam_button(
-                    self,
-                    ui,
-                    "装载接缝演示",
-                    !preview_mode,
-                    false,
-                    "seam_load_demo",
-                ) {
-                    let _ = self.load_seam_demo();
-                }
-                ui.add_space(6.0);
+            ui.label(rich(format!("当前轨道 · {track_name}"), 11.0, TEXT_MUTED));
+            ui.add_space(3.0);
+            ui.label(rich_semi(provider_name, 14.0, TEXT_PRIMARY));
+            ui.add_space(4.0);
+            if has_committed_seam {
+                ui.label(rich("手调接口已连接 · 修改可撤销", 11.5, GOOD_GREEN));
+            } else {
+                ui.label(rich("使用默认手调链路", 11.5, TEXT_SECONDARY));
+                ui.add_space(3.0);
                 ui.add(
                     egui::Label::new(rich(
-                        "临时演示入口 · 后续并入图模板/声库正式入口",
-                        10.5,
-                        TEXT_MUTED,
+                        "为当前轨道启用标准手调接口，不新增轨道、音符或手调。",
+                        11.0,
+                        TEXT_SECONDARY,
                     ))
                     .wrap(),
                 );
-            });
+                ui.add_space(6.0);
+                if draw_seam_button(
+                    self,
+                    ui,
+                    "为当前轨道启用手调接口",
+                    !preview_mode,
+                    true,
+                    "seam_use_chimera_template",
+                ) {
+                    let _ = self.use_chimera_seam_template();
+                }
+            }
+            if !self.panels.developer_mode {
+                ui.add_space(6.0);
+                if draw_seam_button(self, ui, "高级接线", true, false, "seam_open_advanced") {
+                    self.panels.developer_mode = true;
+                }
+            }
         });
         ui.add_space(6.0);
 
@@ -138,7 +167,7 @@ impl Editor {
                 ui.set_width(ui.available_width());
                 ui.label(rich_semi("历史预览中 · 只读", 13.0, SKY));
                 ui.label(rich(
-                    "接缝页签仅展示当前查看版本状态，所有表单编辑与提交按钮已禁用。",
+                    "声库页签仅展示当前查看版本状态，所有表单编辑与提交按钮已禁用。",
                     11.5,
                     TEXT_SECONDARY,
                 ));
@@ -170,164 +199,198 @@ impl Editor {
             ui.add_space(6.0);
         }
 
-        // 提交动作放在最上方靠前位置，便于用户与自动化命中。
-        well_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                if draw_seam_button(self, ui, "原子绑定", !preview_mode, true, "seam_apply_bind")
-                {
-                    let _ = self.submit_seam_form_bind();
-                }
+        if self.panels.developer_mode {
+            #[cfg(feature = "demo-harness")]
+            if self.recorder.is_active() {
+                well_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(rich_semi("自动化验收夹具", 12.0, TEXT_MUTED));
+                    ui.label(rich(
+                        "仅在录制或交互回放模式显示，不属于日常编辑流程。",
+                        10.5,
+                        TEXT_MUTED,
+                    ));
+                    ui.add_space(4.0);
+                    if draw_seam_button(
+                        self,
+                        ui,
+                        "装载接缝验收夹具",
+                        !preview_mode,
+                        false,
+                        "seam_load_demo",
+                    ) {
+                        let _ = self.load_seam_demo();
+                    }
+                });
+                ui.add_space(6.0);
+            }
+
+            well_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    if draw_seam_button(
+                        self,
+                        ui,
+                        "应用接线",
+                        !preview_mode,
+                        true,
+                        "seam_apply_bind",
+                    ) {
+                        let _ = self.submit_seam_form_bind();
+                    }
+                    ui.add_space(4.0);
+                    if draw_seam_button(
+                        self,
+                        ui,
+                        "切换到此版本",
+                        !preview_mode,
+                        false,
+                        "seam_switch_graph",
+                    ) {
+                        let _ = self.submit_seam_form_explore_switch();
+                    }
+                    ui.add_space(4.0);
+                    if draw_seam_button(
+                        self,
+                        ui,
+                        "恢复默认手调链路",
+                        !preview_mode && has_committed_seam,
+                        false,
+                        "seam_unbind",
+                    ) {
+                        let _ = self.submit_seam_form_unbind();
+                    }
+                });
+            });
+            ui.add_space(6.0);
+
+            well_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(rich_semi("高级接线 · 本地草稿", 13.0, TEXT_PRIMARY));
                 ui.add_space(4.0);
                 if draw_seam_button(
                     self,
                     ui,
-                    "仅换图",
+                    &format!("目标版本: {target_label}"),
                     !preview_mode,
                     false,
-                    "seam_switch_graph",
+                    "seam_target_graph_cycle",
                 ) {
-                    let _ = self.submit_seam_form_explore_switch();
+                    self.cycle_seam_form_target_graph();
                 }
-                ui.add_space(4.0);
+                ui.add_space(3.0);
                 if draw_seam_button(
                     self,
                     ui,
-                    "解绑接缝",
-                    !preview_mode && has_committed_seam,
+                    "按所选版本重建接线",
+                    !preview_mode,
                     false,
-                    "seam_unbind",
+                    "seam_form_from_target",
                 ) {
-                    let _ = self.submit_seam_form_unbind();
+                    self.seam_form_reset_to_target();
+                }
+                ui.add_space(4.0);
+                ui.label(rich(
+                    format!(
+                        "草稿 schema: {}@v{}",
+                        draft.seam.schema_id, draft.seam.schema_version
+                    ),
+                    11.0,
+                    TEXT_SECONDARY,
+                ));
+                if draft.user_edited {
+                    ui.label(rich(
+                        "本地修改尚未应用 · 点击「应用接线」一次提交",
+                        11.0,
+                        HUMAN_GOLD,
+                    ));
+                }
+                if draft_binding_issues.is_empty() {
+                    ui.add(
+                        egui::Label::new(rich(
+                            "草稿原子绑定预检：通过（与提交同一校验）",
+                            10.5,
+                            GOOD_GREEN,
+                        ))
+                        .wrap(),
+                    );
+                } else {
+                    ui.add(
+                        egui::Label::new(rich(
+                            format!(
+                                "草稿原子绑定预检未通过（{} 项）",
+                                draft_binding_issues.len()
+                            ),
+                            10.5,
+                            CORAL,
+                        ))
+                        .wrap(),
+                    );
+                    for issue in draft_binding_issues.iter().take(2) {
+                        ui.add(
+                            egui::Label::new(rich(draft_issue_label_zh(issue), 10.0, CORAL)).wrap(),
+                        );
+                    }
+                }
+                ui.add_space(4.0);
+                if channel_rows.is_empty() {
+                    ui.label(rich("草稿暂无渠道接线行", 11.5, TEXT_MUTED));
+                }
+                for (channel, target) in channel_rows {
+                    let text = format!("{channel} → {target}（点击循环槽位）");
+                    if draw_seam_button(
+                        self,
+                        ui,
+                        &text,
+                        !preview_mode,
+                        false,
+                        &format!("seam_route_cycle:{channel}"),
+                    ) {
+                        self.cycle_seam_form_route(&channel);
+                    }
+                    ui.add_space(2.0);
                 }
             });
-        });
-        ui.add_space(6.0);
+            ui.add_space(6.0);
+        }
 
         well_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(rich_semi("接缝表单 · 本地草稿", 13.0, TEXT_PRIMARY));
+            ui.label(rich_semi("手调交付状态", 13.0, TEXT_PRIMARY));
             ui.add_space(4.0);
-            if draw_seam_button(
-                self,
-                ui,
-                &format!("目标图: {target_label}"),
-                !preview_mode,
-                false,
-                "seam_target_graph_cycle",
-            ) {
-                self.cycle_seam_form_target_graph();
-            }
-            ui.add_space(3.0);
-            if draw_seam_button(
-                self,
-                ui,
-                "按目标图生成接线草稿",
-                !preview_mode,
-                false,
-                "seam_form_from_target",
-            ) {
-                self.seam_form_reset_to_target();
-            }
-            ui.add_space(4.0);
-            ui.label(rich(
-                format!(
-                    "草稿 schema: {}@v{}",
-                    draft.seam.schema_id, draft.seam.schema_version
-                ),
-                11.0,
-                TEXT_SECONDARY,
-            ));
-            if draft.user_edited {
+            if self.panels.developer_mode {
                 ui.label(rich(
-                    "本地草稿未提交 · 点原子绑定落一条边",
+                    format!(
+                        "已提交图引用：{} · 草稿目标图：{}",
+                        graph_ref_text(track_graph_ref),
+                        graph_ref_text(draft.target_graph)
+                    ),
                     11.0,
-                    HUMAN_GOLD,
+                    TEXT_MUTED,
                 ));
             }
-            if draft_binding_issues.is_empty() {
-                ui.add(
-                    egui::Label::new(rich(
-                        "草稿原子绑定预检：通过（与提交同一校验）",
-                        10.5,
-                        GOOD_GREEN,
-                    ))
-                    .wrap(),
-                );
-            } else {
-                ui.add(
-                    egui::Label::new(rich(
-                        format!(
-                            "草稿原子绑定预检未通过（{} 项）",
-                            draft_binding_issues.len()
-                        ),
-                        10.5,
-                        CORAL,
-                    ))
-                    .wrap(),
-                );
-                for issue in draft_binding_issues.iter().take(2) {
-                    ui.add(egui::Label::new(rich(draft_issue_label_zh(issue), 10.0, CORAL)).wrap());
-                }
-            }
-            ui.add_space(4.0);
-            if channel_rows.is_empty() {
-                ui.label(rich("草稿暂无渠道接线行", 11.5, TEXT_MUTED));
-            }
-            for (channel, target) in channel_rows {
-                let text = format!("{channel} → {target}（点击循环槽位）");
-                if draw_seam_button(
-                    self,
-                    ui,
-                    &text,
-                    !preview_mode,
-                    false,
-                    &format!("seam_route_cycle:{channel}"),
-                ) {
-                    self.cycle_seam_form_route(&channel);
-                }
-                ui.add_space(2.0);
-            }
-        });
-        ui.add_space(6.0);
-
-        well_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(rich_semi("已提交状态与图交付", 13.0, TEXT_PRIMARY));
-            ui.add_space(4.0);
-            ui.label(rich(
-                format!(
-                    "已提交图引用：{} · 草稿目标图：{}",
-                    graph_ref_text(track_graph_ref),
-                    graph_ref_text(draft.target_graph)
-                ),
-                11.0,
-                TEXT_MUTED,
-            ));
             match &committed_seam {
                 Some(ts) => {
-                    ui.label(rich_semi(
-                        format!("已提交接缝：{}@v{}", ts.schema_id, ts.schema_version),
-                        12.0,
-                        SKY,
-                    ));
-                    ui.label(rich(
-                        format!("当前图接缝契约：{graph_seam_text}"),
-                        11.5,
-                        TEXT_SECONDARY,
-                    ));
+                    if self.panels.developer_mode {
+                        ui.label(rich_semi(
+                            format!("已提交接缝：{}@v{}", ts.schema_id, ts.schema_version),
+                            12.0,
+                            SKY,
+                        ));
+                        ui.label(rich(
+                            format!("当前图接缝契约：{graph_seam_text}"),
+                            11.5,
+                            TEXT_SECONDARY,
+                        ));
+                    }
                     ui.add_space(3.0);
                     if graph_seam_spec.is_none() {
-                        ui.label(rich("图未声明 seam · 手调未送入图", 11.5, CORAL));
+                        ui.label(rich("当前模板没有手调接口 · 手调保留", 11.5, CORAL));
                     } else if issues.is_empty() {
-                        ui.label(rich(
-                            "check_compatibility：兼容（0 项问题）",
-                            11.5,
-                            GOOD_GREEN,
-                        ));
+                        ui.label(rich("接口连接正常", 11.5, GOOD_GREEN));
                     } else {
                         ui.label(rich(
-                            format!("check_compatibility：{} 项问题", issues.len()),
+                            format!("{} 项接线问题需要处理", issues.len()),
                             11.5,
                             CORAL,
                         ));
@@ -348,10 +411,14 @@ impl Editor {
                         let (label, color) = delivery_map
                             .get(&decl.id)
                             .map(delivery_style)
-                            .unwrap_or(("接缝失配 · 未送入", CORAL));
+                            .unwrap_or(("连接待修复 · 未参与试听", CORAL));
                         ui.add(
                             egui::Label::new(rich(
-                                format!("{} → {} · {label}", decl.id, target),
+                                if self.panels.developer_mode {
+                                    format!("{} → {} · {label}", decl.id, target)
+                                } else {
+                                    format!("{} · {label}", channel_label(&decl.id))
+                                },
                                 11.5,
                                 color,
                             ))
@@ -360,19 +427,21 @@ impl Editor {
                     }
                 }
                 None => {
-                    ui.label(rich("未绑定接缝", 12.0, TEXT_SECONDARY));
-                    ui.label(rich("未绑定接缝 · 走默认内置手调链路", 11.5, GOOD_GREEN));
+                    ui.label(rich("默认手调链路", 12.0, TEXT_SECONDARY));
+                    ui.label(rich("音高与音素时长手调可直接参与试听", 11.5, GOOD_GREEN));
                 }
             }
-            ui.add_space(4.0);
-            ui.add(
-                egui::Label::new(rich(
-                    "Effective 只代表手调底料检查通过；是否送入图节点由槽位 delivery 决定。",
-                    10.5,
-                    TEXT_MUTED,
-                ))
-                .wrap(),
-            );
+            if self.panels.developer_mode {
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(rich(
+                        "Effective 只代表手调底料检查通过；是否送入图节点由槽位 delivery 决定。",
+                        10.5,
+                        TEXT_MUTED,
+                    ))
+                    .wrap(),
+                );
+            }
         });
     }
 }
@@ -448,6 +517,10 @@ mod tests {
 
         click_key(editor, &ctx, "inspector_tab_seam");
         assert_eq!(editor.panels.inspector_tab, InspectorTab::Seam);
+        assert!(editor.ui_hit_rects.contains_key("seam_open_advanced"));
+        assert!(!editor.ui_hit_rects.contains_key("seam_apply_bind"));
+        assert!(!editor.ui_hit_rects.contains_key("seam_load_demo"));
+        click_key(editor, &ctx, "seam_open_advanced");
         for key in [
             "seam_apply_bind",
             "seam_switch_graph",
@@ -576,11 +649,47 @@ mod tests {
     }
 
     #[test]
-    fn seam_demo_button_visible_at_1440x960_clickable_and_disabled_in_preview() {
+    fn seam_template_action_edits_current_track_without_demo_content() {
         let ctx = egui::Context::default();
         crate::theme::configure(&ctx);
         let mut editor = Editor::with_audio_mode(true);
+        editor.load_scene(crate::DemoScene::Studio);
         editor.panels.inspector_tab = InspectorTab::Seam;
+        editor
+            .controller
+            .edit_graph(
+                editor.controller.session.history_pin(),
+                "lead",
+                vec![crate::adapter::graph::Edit::Parameter {
+                    stage: "duration_predict".into(),
+                    key: "voice_body".into(),
+                    value: Some(crate::adapter::ExtraValue::Enum("male".into())),
+                }],
+            )
+            .unwrap();
+        editor.refresh_caches();
+        let before = editor.controller.session.snapshot();
+        let before_nodes = editor.controller.session.history_nodes().len();
+        let before_notes = before.track("lead").unwrap().notes.clone();
+        let before_track_count = before.tracks.len();
+        let before_pins = editor
+            .controller
+            .session
+            .inspect_pins("lead", &editor.pin_host())
+            .unwrap()
+            .pins;
+        let before_graph_revisions = editor.controller.track_graphs["lead"]
+            .revision_refs()
+            .into_iter()
+            .map(|reference| {
+                let spec = editor.controller.track_graphs["lead"]
+                    .resolve(reference)
+                    .unwrap()
+                    .spec()
+                    .clone();
+                (reference, spec)
+            })
+            .collect::<Vec<_>>();
 
         let sized_frame = |editor: &mut Editor, ctx: &egui::Context, events: Vec<egui::Event>| {
             let _ = ctx.run(
@@ -603,12 +712,14 @@ mod tests {
         sized_frame(&mut editor, &ctx, vec![]);
         let r = editor
             .ui_hit_rects
-            .get("seam_load_demo")
+            .get("seam_use_chimera_template")
             .copied()
-            .expect("seam_load_demo hit rect 已注册");
+            .expect("正式声库模板按钮已注册");
         assert!(r.min.x >= 0.0 && r.min.y >= 0.0);
         assert!(r.max.x <= 1440.0 && r.max.y <= 960.0);
         assert!(r.width() > 40.0 && r.height() > 15.0);
+        assert!(!editor.ui_hit_rects.contains_key("seam_load_demo"));
+        assert!(!editor.ui_hit_rects.contains_key("seam_apply_bind"));
 
         let click_sized = |editor: &mut Editor, ctx: &egui::Context| {
             let pos = r.center();
@@ -631,16 +742,21 @@ mod tests {
         };
         click_sized(&mut editor, &ctx);
         assert_eq!(editor.panels.inspector_tab, InspectorTab::Seam);
-        assert_eq!(editor.editing.track, "seam_demo");
+        assert_eq!(editor.editing.track, "lead");
+        let after = editor.controller.session.snapshot();
+        assert_eq!(after.tracks.len(), before_track_count, "不得新增演示轨");
+        assert_eq!(
+            after.track("lead").unwrap().notes,
+            before_notes,
+            "不得增删音符"
+        );
+        assert_eq!(
+            editor.controller.session.history_nodes().len(),
+            before_nodes + 1
+        );
         assert!(
-            editor
-                .controller
-                .session
-                .snapshot()
-                .track(&editor.editing.track)
-                .unwrap()
-                .seam
-                .is_some()
+            after.track("lead").unwrap().seam.is_some(),
+            "当前轨道已绑定正式手调接口"
         );
         assert!(
             editor
@@ -651,34 +767,47 @@ mod tests {
                 .track_passed
         );
 
-        let pin_before = editor.controller.session.history_pin();
-        let nodes_before = editor.controller.session.history_nodes().len();
-        editor.preview_node = Some((pin_before, editor.controller.session.snapshot()));
+        assert!(
+            editor.ui_hit_rects.contains_key("seam_open_advanced"),
+            "已绑定状态仍可进入高级接线"
+        );
+        assert!(!editor.ui_hit_rects.contains_key("seam_load_demo"));
+        editor.panels.developer_mode = true;
         sized_frame(&mut editor, &ctx, vec![]);
-        assert!(editor.ui_hit_rects.contains_key("seam_load_demo"));
-        let rp = editor.ui_hit_rects["seam_load_demo"].center();
-        for pressed in [true, false] {
-            sized_frame(
-                &mut editor,
-                &ctx,
-                vec![
-                    egui::Event::PointerMoved(rp),
-                    egui::Event::PointerButton {
-                        pos: rp,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
+        assert!(editor.ui_hit_rects.contains_key("seam_apply_bind"));
+        assert!(
+            !editor.ui_hit_rects.contains_key("seam_load_demo"),
+            "非自动化模式即使打开高级接线也不显示 Demo"
+        );
+
+        let after_pins = editor
+            .controller
+            .session
+            .inspect_pins("lead", &editor.pin_host())
+            .unwrap()
+            .pins;
+        assert_eq!(after_pins, before_pins, "手调内容、签名与状态不变");
+        for (reference, old_spec) in before_graph_revisions {
+            assert_eq!(
+                editor.controller.track_graphs["lead"]
+                    .resolve(reference)
+                    .unwrap()
+                    .spec(),
+                &old_spec,
+                "旧图 revision 必须保留且内容不变"
             );
         }
-        sized_frame(&mut editor, &ctx, vec![]);
-        assert_eq!(editor.controller.session.history_pin(), pin_before);
+        editor.controller.session.undo(after.history_pin).unwrap();
+        let restored = editor.controller.session.snapshot();
+        assert_eq!(restored.track("lead").unwrap().notes, before_notes);
         assert_eq!(
-            editor.controller.session.history_nodes().len(),
-            nodes_before
+            restored.track("lead").unwrap().generation_graph,
+            before.track("lead").unwrap().generation_graph
         );
-        assert!(r.max.y <= 960.0);
+        assert_eq!(
+            restored.track("lead").unwrap().seam,
+            before.track("lead").unwrap().seam
+        );
     }
 
     #[test]
@@ -688,6 +817,7 @@ mod tests {
         let mut f = crate::app::seam_form::test_seam_editor_fixture();
         let editor = &mut f.editor;
         editor.panels.inspector_tab = InspectorTab::Seam;
+        editor.panels.developer_mode = true;
         editor.refresh_caches();
         frame(editor, &ctx, vec![]);
 

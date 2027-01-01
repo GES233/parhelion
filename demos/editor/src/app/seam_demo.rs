@@ -1,5 +1,5 @@
-//! 临时接缝演示装载脚手架：在当前会话同一棵可撤销 History 上新增独立演示轨、4 个兄弟图 revision 与绑定/手调。
-//! 不替换会话、不清空其它轨道或图档案；后续并入正式图模板/声库入口后移除本模块与 `seam_load_demo` 按钮。
+//! 自动化接缝验收夹具：在当前会话同一棵可撤销 History 上新增独立验收轨、4 个兄弟图 revision 与绑定/手调。
+//! 不替换会话、不清空其它轨道或图档案；日常编辑走 `use_chimera_seam_template`，本模块不出现在普通 UI 或无 demo-harness 构建中。
 
 use std::collections::BTreeMap;
 
@@ -207,7 +207,7 @@ impl EditorApp {
         self.reload_seam_form();
         self.refresh_caches();
         self.flash(
-            "已在当前工程新增接缝演示轨（临时脚手架，可连续撤销退回）",
+            "已装载接缝自动化验收夹具（新增验收轨，可连续撤销退回）",
             StatusKind::Good,
         );
         Ok(last)

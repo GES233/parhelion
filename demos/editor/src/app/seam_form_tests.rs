@@ -409,6 +409,7 @@ fn preview_mode_rejects_all_seam_submit_methods_without_edges() {
     assert!(editor.submit_seam_form_bind().is_err());
     assert!(editor.submit_seam_form_explore_switch().is_err());
     assert!(editor.submit_seam_form_unbind().is_err());
+    assert!(editor.use_chimera_seam_template().is_err());
     assert_eq!(editor.controller.session.history_pin(), pin);
     assert_eq!(
         editor.controller.session.history_nodes().len(),

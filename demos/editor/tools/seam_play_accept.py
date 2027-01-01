@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""接缝演示一键真实窗口验收（--play-ctl，纯标准库，不依赖 numpy/PIL）。
+"""接缝自动化夹具真实窗口验收（--play-ctl，纯标准库，不依赖 numpy/PIL）。
 
 默认在 gitignored 的 `demos/editor/target/seam-play-accept` 下创建带时间戳的运行目录（该目录下子进程写
 JSON 不受安全软件拦截），通过真实 move/down/up 鼠标事件点击接缝页签按钮完成装载、探索换图、
@@ -181,7 +181,7 @@ def close_process(runner):
 
 
 def run_acceptance(runner):
-    # 0. 1440x960 初始帧 -> 接缝页签 -> 装载演示
+    # 0. 1440x960 初始帧 -> 声库页签 -> 高级接线 -> 装载自动化夹具
     runner.step(
         [{"op": "resize", "pos": [1440, 960], "wait": 8}, {"op": "wait", "wait": 24}],
         shot="00_initial.png",
@@ -192,11 +192,19 @@ def run_acceptance(runner):
     if abs(lw - 1440) > 4 or abs(lh - 960) > 4:
         raise AssertionError(f"窗口 resize 后逻辑尺寸异常: {lw}x{lh}")
 
-    runner.click_key("inspector_tab_seam", extra_wait=6, name="open_seam_tab")
+    runner.click_key(
+        "inspector_tab_seam",
+        extra_wait=6,
+        shot="01_voice_page.png",
+        name="open_seam_tab",
+    )
     if runner.ui["inspector_tab"] != "Seam":
         raise AssertionError("点击 inspector_tab_seam 后未进入 Seam 页签")
+    if "seam_load_demo" in runner.ui["ui_rects"]:
+        raise AssertionError("日常声库页不应直接显示 seam_load_demo")
+    runner.click_key("seam_open_advanced", extra_wait=6, name="open_seam_advanced")
     if "seam_load_demo" not in runner.ui["ui_rects"]:
-        raise AssertionError("首屏 ui_rects 未包含 seam_load_demo")
+        raise AssertionError("自动化模式的高级接线中未包含 seam_load_demo")
 
     pre_tracks_map = {tr["id"]: tr for tr in runner.ui["model"]["tracks"]}
     if "lead" not in pre_tracks_map:

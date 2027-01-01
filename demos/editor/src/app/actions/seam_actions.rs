@@ -1,6 +1,7 @@
 use parhelion::seam::{ChannelDecl, TrackSeam};
 use parhelion_app::GenerationGraphRef;
 
+use crate::adapter::chimera::ChimeraAdapter;
 use crate::app::controller::graphs::resolve_seam_spec_in;
 use crate::app::seam_form::{default_track_seam_for_spec, empty_draft_track_seam};
 use crate::app::state::SeamPanelDraft;
@@ -140,6 +141,40 @@ impl EditorApp {
         } else {
             None
         }
+    }
+
+    /// 正式声库入口：只切换当前轨道的模板与接缝，不新增演示轨、音符或手调。
+    pub(crate) fn use_chimera_seam_template(&mut self) -> Result<EditOutcome, AppError> {
+        if let Some(err) = self.seam_form_readonly_rejection() {
+            return Err(err);
+        }
+        let track_id = self.editing.track.clone();
+        let expected = self.controller.session.history_pin();
+        let snapshot = self.controller.session.snapshot();
+        let track = snapshot
+            .track(&track_id)
+            .ok_or_else(|| AppError::TrackNotFound {
+                track_id: track_id.clone(),
+            })?
+            .clone();
+        let template = ChimeraAdapter::new().seam_dag_spec();
+        let boundary = template.seam.as_ref().ok_or_else(|| {
+            AppError::InvariantViolation("Chimera 手调接口模板缺少接缝声明".into())
+        })?;
+        let seam = default_track_seam_for_spec(&track, boundary);
+        let result = self
+            .controller
+            .bind_track_seam_template(expected, &track_id, &template, seam);
+        let copy = result.clone();
+        self.report_edit(
+            result,
+            "已为当前轨道启用 Chimera 手调接口 · 未新增轨道或音符",
+        );
+        if let Ok(outcome) = &copy {
+            self.reload_seam_form();
+            self.panels.seam.opened_pin = outcome.history_pin;
+        }
+        copy
     }
 
     pub(crate) fn submit_seam_form_bind(&mut self) -> Result<EditOutcome, AppError> {

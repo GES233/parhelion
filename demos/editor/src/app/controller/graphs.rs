@@ -25,22 +25,17 @@ impl SessionController {
         self.adapter_for_track(track_id)?.dag_spec().instantiate()
     }
 
-    /// Replace a template in one graph revision; the source template and old branches remain intact.
-    pub(crate) fn replace_template(
-        &mut self,
-        expected: HistoryPin,
-        id: &str,
+    /// 在当前图归档的私有副本上准备模板替换；只有调用方成功提交会话后才发布归档。
+    fn template_replacement_candidate(
+        &self,
+        track: &TrackView,
         template: &crate::adapter::DagSpec,
-    ) -> Result<EditOutcome, AppError> {
+    ) -> Result<(GraphArchive, Option<parhelion_app::GenerationGraphRef>), AppError> {
         template.validate().map_err(AppError::Rejected)?;
-        let snapshot = self.session.snapshot();
-        let track = snapshot.track(id).ok_or_else(|| AppError::TrackNotFound {
-            track_id: id.into(),
-        })?;
         let current = match self.graph_for(track).map_err(AppError::Rejected)? {
             Some(graph) => graph,
             None => self
-                .default_graph_for_track(id)
+                .default_graph_for_track(&track.id)
                 .map_err(AppError::Rejected)?,
         };
         let mut edits: Vec<_> = current
@@ -56,7 +51,122 @@ impl SessionController {
             port: template.terminal_port.clone(),
         });
         edits.push(Edit::Seam(template.seam.clone()));
-        self.edit_graph(expected, id, edits)
+
+        let parent = track
+            .generation_graph
+            .map_or(0, |reference| reference.revision);
+        let mut archive = if let Some(existing) = self.track_graphs.get(&track.id) {
+            existing.clone()
+        } else {
+            let graph_id = self
+                .track_graphs
+                .values()
+                .map(|archive| archive.reference().graph_id)
+                .max()
+                .unwrap_or(0)
+                .checked_add(1)
+                .ok_or_else(|| AppError::Rejected("生成图身份耗尽".into()))?;
+            let adapter = self
+                .adapter_for_track(&track.id)
+                .map_err(AppError::Rejected)?;
+            GraphArchive::new(
+                graph_id,
+                Template {
+                    provider: adapter.id().into(),
+                    version: "chimera.v1".into(),
+                    resources: BTreeMap::new(),
+                    spec: adapter.dag_spec(),
+                },
+            )
+            .map_err(AppError::Rejected)?
+        };
+        let reference = archive.append(parent, edits).map_err(AppError::Rejected)?;
+        if let Some(reference) = reference {
+            let candidate = archive.resolve(reference).map_err(AppError::Rejected)?;
+            self.adapters
+                .validate_node_params(candidate.spec())
+                .map_err(AppError::Rejected)?;
+        }
+        Ok((archive, reference))
+    }
+
+    /// Replace a template in one graph revision; the source template and old branches remain intact.
+    pub(crate) fn replace_template(
+        &mut self,
+        expected: HistoryPin,
+        id: &str,
+        template: &crate::adapter::DagSpec,
+    ) -> Result<EditOutcome, AppError> {
+        let current = self.session.history_pin();
+        if current != expected {
+            return Err(AppError::StaleHistory { expected, current });
+        }
+        let snapshot = self.session.snapshot();
+        let track = snapshot.track(id).ok_or_else(|| AppError::TrackNotFound {
+            track_id: id.into(),
+        })?;
+        let (archive, reference) = self.template_replacement_candidate(track, template)?;
+        let Some(reference) = reference else {
+            return Ok(EditOutcome {
+                history_pin: expected,
+                changed: false,
+            });
+        };
+        let outcome = self
+            .session
+            .set_generation_graph(expected, id, Some(reference))?;
+        self.track_graphs.insert(id.into(), archive);
+        Ok(outcome)
+    }
+
+    /// 为当前轨道原子更换模板并绑定接缝；旧图分支保留，失败不发布候选归档。
+    pub(crate) fn bind_track_seam_template(
+        &mut self,
+        expected: HistoryPin,
+        track_id: &str,
+        template: &crate::adapter::DagSpec,
+        target_seam: parhelion::seam::TrackSeam,
+    ) -> Result<EditOutcome, AppError> {
+        let current = self.session.history_pin();
+        if current != expected {
+            return Err(AppError::StaleHistory { expected, current });
+        }
+        let snapshot = self.session.snapshot();
+        let track = snapshot
+            .track(track_id)
+            .ok_or_else(|| AppError::TrackNotFound {
+                track_id: track_id.into(),
+            })?;
+        let (archive, graph_change) = self.template_replacement_candidate(track, template)?;
+        let reference = graph_change.or(track.generation_graph).unwrap_or_else(|| {
+            parhelion_app::GenerationGraphRef {
+                graph_id: archive.reference().graph_id,
+                revision: 0,
+            }
+        });
+        let boundary = archive
+            .resolve(reference)
+            .map_err(AppError::Rejected)?
+            .spec()
+            .seam
+            .as_ref();
+        let issues = crate::adapter::check_track_boundary_binding(&target_seam, boundary);
+        if !issues.is_empty() {
+            let detail = issues
+                .iter()
+                .map(crate::adapter::boundary_binding_issue_zh)
+                .collect::<Vec<_>>()
+                .join("；");
+            return Err(AppError::Rejected(format!(
+                "轨道 {track_id} 模板与接缝绑定预检未通过（{} 项）：{detail}",
+                issues.len()
+            )));
+        }
+        let outcome =
+            self.session
+                .bind_track_seam(expected, track_id, Some(target_seam), Some(reference))?;
+        self.track_graphs.insert(track_id.into(), archive);
+        Ok(outcome)
     }
 
     pub(crate) fn seam_spec_for_ref(

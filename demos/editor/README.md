@@ -169,36 +169,42 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   `lowered_*`（`port_deliveries: None` 走默认端口）。端口产物表通过 `PipelineOutput.port_outputs` / `DagSpec::evaluate_port` 暴露（纯 `editor-core`、零 egui），
   供探针 UI 直接按 `(node, port)` 读取。自定义曲线 `ValuePoints` 本轮仍只画线，除非未来接入真实消费节点。
 
-### 接缝与图接口（Inspector 第三个页签）
+### 声库与手调接口（Inspector 第三个页签）
 
-- 右侧 Inspector 第三个页签「接缝」（`InspectorTab::Seam`，hit key `inspector_tab_seam`；前两个键 `inspector_tab_props`、
-  `inspector_tab_receipt` 不变，三个页签等宽且 Receipt 角标按 `r.right()` 定位）展示已提交 `TrackSeam` 的 `schema_id@version`、
-  当前图引用、图声明的 `DagSpec.seam`、`check_compatibility` 问题数与前 5 条中文原因，以及各渠道图交付状态
-  （`Delivered` 已送入图端口 / `NoDeliveryTarget` 图槽未配置交付 · 手调保留 / `Incompatible` 接缝失配 · 未送入）。
+- 右侧 Inspector 第三个页签显示为「声库」（内部枚举与 hit key 仍为 `InspectorTab::Seam` / `inspector_tab_seam`；前两个键
+  `inspector_tab_props`、`inspector_tab_receipt` 不变）。默认视图只显示当前轨道、声库名称、手调是否参与试听及问题摘要；
+  音高偏移 / 音高 / 音素时长分别标为「参与试听 / 已保留 · 当前模板未使用 / 连接待修复 · 未参与试听」。
+- **正式声库入口**：未绑定接缝时，「为当前轨道启用手调接口」（hit key `seam_use_chimera_template`）使用 Chimera 的
+  `seam_dag_spec()` 标准模板与推荐 routes，只修改当前选中轨道，**不新增演示轨、音符或手调**。候选模板先在图归档副本中完成
+  结构、参数与 `check_track_boundary_binding` 预检，再由 `SessionController::bind_track_seam_template` 把图引用与 `TrackSeam`
+  合成 **1 条历史边**；旧图 revisions 与手调签名保留，一次 undo 同时恢复原图引用和接缝。绑定失败不发布候选归档。
+- 「高级接线」（hit key `seam_open_advanced`）打开现有本地草稿表单；schema、图引用、`check_compatibility`、逐槽 routes 与原始
+  `Effective` / `delivery` 说明只在高级视图显示。普通视图没有空白 schema 表单，也没有 Demo 装载按钮。
 - 草稿预检预览：表单内「草稿原子绑定预检」直接调用与提交同一个 `check_track_boundary_binding(draft.seam, target_boundary)` 纯函数展示通过/问题数与明细；
   正式提交（`SessionController::bind_track_seam`）也只调这一个预检函数（分层：`SvsSession::bind_track_seam` 是内核纯数据写入，宿主完整图边界校验只在宿主纯函数）。
 - 表单按钮 hit key 一览（所有按钮 `ui_hit_rects` 均登记）：
-  - `seam_apply_bind`「原子绑定」：走 `SessionController::bind_track_seam` 严格预检（目标图须声明 seam、`check_compatibility` 为空、
+  - `seam_apply_bind`「应用接线」：走 `SessionController::bind_track_seam` 严格预检（目标图须声明 seam、`check_compatibility` 为空、
     delivery 槽 channel 匹配）；成功落 1 条边（或无变化不落边）并同步草稿；失败返回 Err、0 边，**保留草稿里选错的 routes 与 `user_edited`**，可继续改路由再点。
-  - `seam_switch_graph`「仅换图」：走 `SvsSession::set_generation_graph` 只改图引用，落 1 条边，保留已提交 `TrackSeam`/`routes` 与 pin，
-    不带入草稿未提交的 route 修改。典型两步流：先改目标图「仅换图」探索 → 在仍兼容当前游标的草稿里修 routes → 再点「原子绑定」落第二条边。
-  - `seam_unbind`「解绑接缝」：走 `SvsSession::set_track_seam(..., None)` 清空已提交接缝（图引用不动，可撤销；仅当前已绑定接缝时可用）。
+  - `seam_switch_graph`「切换到此版本」：走 `SvsSession::set_generation_graph` 只改图引用，落 1 条边，保留已提交 `TrackSeam`/`routes` 与 pin，
+    不带入草稿未提交的 route 修改。典型两步流：先选目标版本并切换探索 → 在仍兼容当前游标的草稿里修 routes → 再点「应用接线」落第二条边。
+  - `seam_unbind`「恢复默认手调链路」：走 `SvsSession::set_track_seam(..., None)` 清空已提交接缝（图引用不动，可撤销；仅当前已绑定接缝时可用）。
   - `seam_target_graph_cycle`：在 `None`（未绑定默认，解析到档案 revision 0）与当前轨图档案 `revision_refs()`（按 revision 升序）之间循环目标图引用；
-    `seam_form_from_target`「按目标图生成接线草稿」：按目标图 `seam_spec` 重建本地 `schema_id`/`channels`/`routes`（目标图无 seam 时不动草稿并提示）。
+    `seam_form_from_target`「按所选版本重建接线」：按目标图 `seam_spec` 重建本地 `schema_id`/`channels`/`routes`（目标图无 seam 时不动草稿并提示）。
   - `seam_route_cycle:<channel>`：把该 channel 在「未接线 + 目标图全部输入槽」之间循环（只改本地草稿 routes，不改已声明 `ChannelDecl.value_schema`）。
   - `seam_form_reset`「从当前重载草稿」：仅在草稿陈旧横幅出现，按当前游标与已提交状态强制重建草稿。
 - **本地草稿纪律**：改下拉/按钮只改 `PanelState.seam`（`SeamPanelDraft`），不立即写 History。`user_edited == false` 时外部游标移动会自动同步草稿；
   一旦用户手改（`user_edited == true`）后游标被外部 undo/编辑改变，显示「历史已变化 · 表单草稿已保留」横幅，不偷换 `opened_pin`，
   此时点提交传 `draft.opened_pin` 被 `StaleHistory` 拒绝（0 边），须点「从当前重载草稿」显式重载。
-  `preview_node` 非空时接缝页签仍可查看状态，但顶部显示「历史预览中 · 只读」，表单与提交按钮全部禁用且不执行写入。
+  `preview_node` 非空时声库页签仍可查看状态，但顶部显示「历史预览中 · 只读」，正式模板按钮、表单与提交按钮全部禁用且不执行写入。
 - **自动化回读**：`debug_ui_state` 顶层新增 `"seam"`（`committed`、`graph_seam`、`target_graph_ref`、`compatibility_issue_count`、
   `delivery` 状态名映射、`draft` 含 `opened_pin`/`user_edited`/`stale`/`routes`、`form_buttons_visible`）；`model.tracks[*]` 补
   `generation_graph` 与 `seam` 布尔，`model.tracks[*].pins[*]` 补 `channel` 与 `status`（`Effective`/`NeedsReview`/`Inapplicable`/`Paused`）。
 
-#### 临时接缝演示入口（后续并入正式入口后移除）
+#### 自动化接缝验收夹具（非日常编辑入口）
 
-「接缝」页签顶部有临时按钮 **「装载接缝演示」**（hit key `seam_load_demo`），旁标「临时演示入口 · 后续并入图模板/声库正式入口」。
-它**不替换会话、不调用 `load_scene`、不清空已有轨道、图档案或生成归档**，而是在**当前工程同一棵可撤销 History** 上用生产用例新建一条独立演示轨
+日常启动与 `--no-default-features` 构建均没有 Demo 入口。只有编译 `demo-harness` 且录制器处于 `--play-ctl` / 捕获等活跃状态时，
+高级接线才显示 **「装载接缝验收夹具」**（hit key `seam_load_demo`）。该夹具**不替换会话、不调用 `load_scene`、不清空已有轨道、图档案或生成归档**，
+而是在**当前工程同一棵可撤销 History** 上用生产用例新建一条独立验收轨
 （`seam_demo`，重名时递增 `seam_demo_2`…）：插入两个音符 `d_xing`（歌词「行」）与 `d_feng`（歌词「风」），新建独立 `GraphArchive`
 （`graph_id` 取现有最大 +1，不覆盖任何其他轨的档案），走生产 `bind_track_seam` 严格绑定到 rev0，再用 `upsert_pins` 批量挂一笔 `duration`
 （`d_xing` 音素 0 时长 108 tick）和一笔 `pitch_offset`（`d_feng` 偏移点）pin。净增 **5 条可撤销历史边**（加轨 1 + 插音符 2 + 绑定 1 + 批量挂手调 1）；
@@ -215,26 +221,17 @@ rustup run 1.91.0 cargo run --manifest-path demos/editor/Cargo.toml --release --
   （使从 rev0 原路由或 rev2 修线后路由切到 rev3 都保持兼容）——duration pin **仍 `Effective`** 且 `track_passed = true`，
   但 `delivery.duration` 为 `NoDeliveryTarget`，演示轨 `RenderJob.duration_overrides` 为空（内核有效 ≠ 送入图端口）。
 
-**6 步人工验收路线**（1440×960 窗口，右栏宽度内首屏可见；装载后自动切到新演示轨 `seam_demo`）：
-1. 切到「接缝」页签点「装载接缝演示」→ 左栏看到新增 `seam_demo` 轨（原轨道仍在）并自动选中，右栏确认兼容、两渠道「已送入图端口」、2 笔手调生效；
-2. 循环「目标图」到 `#gid rev1` → 点「仅换图」→ 时长手调进入待确认（`BaseChanged`），音高偏移仍生效；此时按 `Space` 试听听感变化；
-3. 循环 `duration` 槽位错接到 `pitch_offset_in` → 点「原子绑定」→ 被拒（预检提示值契约不符、历史不变）且草稿保留错路由（表单内实时草稿预检提示同步变红）；
-4. 循环目标图到 rev2 → 点「按目标图生成接线草稿」→ 点「仅换图」→ 出现 `duration_in` 目标槽缺失失配 → 再点「按目标图生成接线草稿」
-   → 点「原子绑定」→ 路由改为 `duration_fix_in` 并恢复全部生效（原签名未重签）；
-5. 循环目标图到 rev3 → 点「仅换图」→ 时长手调仍生效但状态卡显示「图槽未配置交付 · 手调保留」；按 `Space` 试听对比时长手调未送入时的效果；
-6. 改任意本地路由后按 `Ctrl+Z` → 出现「历史已变化 · 表单草稿已保留」横幅，点「原子绑定」被 `StaleHistory` 拒绝，点「从当前重载草稿」恢复；
-   也可再连续撤销把整条演示轨从工程中干净撤掉。
-
-**一键真窗自动验收脚本**（纯标准库，无需 numpy/PIL）：先构建 release exe，再执行：
+**真窗自动验收脚本**（纯标准库，无需 numpy/PIL）覆盖上述四个 revision、失配拒绝、修线恢复与陈旧保护；
+脚本会先断言日常声库页没有 Demo 按钮，再进入高级接线装载夹具。先构建 release exe，再执行：
 
 ```bash
 rustup run 1.91.0 cargo build --release --offline --bin parhelion-studio   # cwd: demos/editor
 python -B -X utf8 demos/editor/tools/seam_play_accept.py                  # cwd: 仓库根（在 demos/editor 下用 tools/seam_play_accept.py）
 ```
 
-脚本启动 `<exe> --play-ctl <ctl_dir>`（cwd 设为 `demos/editor`），从 `ui["seam"]["track_id"]` 动态读取演示轨 id、按 channel 与记录的 `note_id` 精确匹配 pin（不硬编码音符 id），
-先验证原 `lead` 轨 notes/pins 未被改动，再用真实鼠标 move/down/up 点击完成上述断言与失配拒绝、rev1/rev2/rev3 切换、
-陈旧保护，共保存 `00_initial.png` 至 `07_stale_draft.png` 八张截图与 `summary.json`，结束时用 `close` 正常关闭窗口并校验退出码 0。
+脚本启动 `<exe> --play-ctl <ctl_dir>`（cwd 设为 `demos/editor`），从 `ui["seam"]["track_id"]` 动态读取验收轨 id、按 channel 与记录的 `note_id` 精确匹配 pin（不硬编码音符 id），
+先验证原 `lead` 轨 notes/pins 未被改动，再用真实鼠标 move/down/up 点击完成失配拒绝、rev1/rev2/rev3 切换、
+陈旧保护，共保存日常声库页 `01_voice_page.png`、`00_initial.png` 至 `07_stale_draft.png` 等九张截图与 `summary.json`，结束时用 `close` 正常关闭窗口并校验退出码 0。
 默认 `--out-dir` 为 `demos/editor/target/seam-play-accept`（gitignored，自动建 `run_YYYYmmdd_HHMMSS` 时间戳子目录，路径可经 `--out-dir`/`--exe` 覆盖；
 不要用 `target/tmp` 或系统临时目录，子进程写 ack JSON 可能被安全软件拒绝）。脚本只验证模型/状态与截图，**不自动播放声音到音箱**；听感验证请人工按 `Space`。
 

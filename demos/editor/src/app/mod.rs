@@ -10,6 +10,7 @@ pub(crate) mod files;
 pub(crate) mod playback;
 pub(crate) mod projections;
 pub(crate) mod scenes;
+#[cfg(any(test, feature = "demo-harness"))]
 pub(crate) mod seam_demo;
 pub(crate) mod seam_form;
 pub(crate) mod selection;

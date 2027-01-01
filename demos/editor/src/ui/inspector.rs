@@ -459,7 +459,7 @@ impl Editor {
         let tabs = [
             (InspectorTab::Props, "音符属性", "inspector_tab_props"),
             (InspectorTab::Receipt, "手调对账", "inspector_tab_receipt"),
-            (InspectorTab::Seam, "接缝", "inspector_tab_seam"),
+            (InspectorTab::Seam, "声库", "inspector_tab_seam"),
         ];
         let tab_count = tabs.len();
         for (i, (tab, title, key)) in tabs.into_iter().enumerate() {
